@@ -29,6 +29,9 @@ Also apply [the class tool policy migration](supabase/migrations/20261112000000_
 Apply [the assessment details migration](supabase/migrations/20261113000000_assessment_editing_and_details.sql) for personalized corrections and submission breakdowns.
 Apply [the correction exemption migration](supabase/migrations/20261115000000_correction_auto_exempt.sql) after the earlier migrations. It records missed-step arrays and securely creates automatic exemption submissions.
 
+## Sign-in setup
+Enable the email/password provider in Supabase Auth to use email sign-in and account creation. If email confirmation is enabled, users must follow the confirmation link before signing in. Configure the Supabase site URL and allowed redirect URLs for the login portal on each deployment origin so password-reset links return there. Configure Supabase's password policy to enforce the same eight-character and character-class requirements server-side.
+
 ## Local Setup
 1. Create and activate a virtual environment:
    python -m venv venv
