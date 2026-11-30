@@ -114,14 +114,37 @@ class AssessmentEditingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
 
     def test_student_submission_sends_details_and_rejects_stale_reset(self):
+        missed_steps = [{"step_index": 2, "step_label": "Conditions", "step_topic": "step__ht_prop_z__2"}]
         payload = {
             "assessment_id": "assessment", "score": 75, "responses": [],
-            "details": {"question_breakdown": [{"q_num": 1}]},
+            "details": {
+                "question_breakdown": [
+                    {"q_num": 1, "topic": "ht_prop_z", "missed_steps": missed_steps},
+                    {"q_num": 2, "points_earned": 1, "max_points": 1},
+                ],
+                "note": "complete",
+            },
         }
         response = self.client.post("/api/student/submissions", headers={"Authorization": "Bearer token"}, json=payload)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.db.calls[-1][0], "submit_assessment_with_details")
-        self.assertEqual(self.db.calls[-1][1]["p_details"], payload["details"])
+        self.assertEqual(self.db.calls[-1][1]["p_details"], {
+            "question_breakdown": [
+                {"q_num": 1, "topic": "ht_prop_z", "missed_steps": missed_steps},
+                {"q_num": 2, "points_earned": 1, "max_points": 1, "missed_steps": []},
+            ],
+            "note": "complete",
+        })
         self.db.assessment["config"]["_submission_reset_version"] = "reset"
         response = self.client.post("/api/student/submissions", headers={"Authorization": "Bearer token"}, json=payload)
         self.assertEqual(response.status_code, 409)
+
+    def test_student_submission_rejects_invalid_missed_steps(self):
+        for invalid in (None, "2", {"step_index": 2}):
+            with self.subTest(missed_steps=invalid):
+                response = self.client.post("/api/student/submissions", headers={"Authorization": "Bearer token"}, json={
+                    "assessment_id": "assessment", "score": 75, "responses": [],
+                    "details": {"question_breakdown": [{"q_num": 1, "missed_steps": invalid}]},
+                })
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(self.db.calls, [])

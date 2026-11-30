@@ -96,11 +96,14 @@ class SingleStepDrillTests(unittest.TestCase):
                     condition = steps[2 if is_test else 0]
                     self.assertEqual(condition["label"], "Check Conditions:")
                     self.assertIn("ten times", problem["prompt"])
+                    components = {component["id"]: component for component in condition["components"]}
+                    self.assertIn("procedure-name", components)
+                    self.assertIn("inference-conditions", components)
                     if "prop" in topic:
-                        self.assertEqual(len(condition["components"]), 2)
-                        self.assertGreaterEqual(condition["components"][1]["expected"][0], 10)
+                        self.assertEqual(len(components), 3)
+                        self.assertGreaterEqual(components["inference-min-count"]["expected"][0], 10)
                     else:
-                        self.assertEqual(len(condition["components"]), 1)
+                        self.assertEqual(len(components), 2)
                         self.assertIn("approximately normal", problem["prompt"])
 
     def test_specific_combined_drills(self):
@@ -174,6 +177,10 @@ class SingleStepDrillTests(unittest.TestCase):
                 with self.subTest(topic=topic):
                     problem = main.generate_single_step(topic)
                     prompt = problem["prompt"]
+                    if topic.startswith("step__"):
+                        self.assertIn("Solve only this step:", prompt)
+                        self.assertEqual(len(problem["steps"]), 1)
+                        continue
                     self.assertNotIn("For this drill", prompt)
                     self.assertNotIn("Construct a", prompt)
                     self.assertNotIn("Find their means and standard deviations", prompt)
@@ -239,28 +246,30 @@ class SingleStepDrillTests(unittest.TestCase):
         self.assertEqual(len(problem["steps"]), 1)
 
     def test_proportion_large_count_calculations(self):
+        def minimum_count(problem, step_index):
+            return next(component["expected"][0] for component in problem["steps"][step_index]["components"]
+                        if component["id"] == "inference-min-count")
+
         for _ in range(50):
             ci = generate_ci_problem("prop_z")
             n = int(re.search(r"n = (\d+)", ci["prompt"]).group(1))
             x = int(re.search(r"x = (\d+)", ci["prompt"]).group(1))
-            self.assertAlmostEqual(ci["steps"][0]["components"][1]["expected"][0], min(x, n - x))
+            self.assertAlmostEqual(minimum_count(ci, 0), min(x, n - x))
             ci = generate_ci_problem("prop_z_2samp")
             x1, n1, x2, n2 = map(int, re.search(
-                r"samples, (\d+) of (\d+) individuals in group 1 and (\d+) of (\d+)", ci["prompt"]
+                r"samples, (\d+) of (\d+) from .*? and (\d+) of (\d+) from ", ci["prompt"]
             ).groups())
-            self.assertAlmostEqual(ci["steps"][0]["components"][1]["expected"][0],
-                                   min(x1, n1 - x1, x2, n2 - x2))
+            self.assertAlmostEqual(minimum_count(ci, 0), min(x1, n1 - x1, x2, n2 - x2))
             test = generate_ht_problem("ht_prop_z")
             p0 = float(re.search(r"p=([\d.]+)", test["prompt"]).group(1))
             n = int(re.search(r"n=(\d+)", test["prompt"]).group(1))
-            self.assertAlmostEqual(test["steps"][2]["components"][1]["expected"][0],
-                                   min(n * p0, n * (1 - p0)))
+            self.assertAlmostEqual(minimum_count(test, 2), min(n * p0, n * (1 - p0)))
             test = generate_ht_problem("ht_prop_z_2samp")
             x1, n1, x2, n2 = map(int, re.search(
                 r"x_1=(\d+).*?n_1=(\d+).*?x_2=(\d+).*?n_2=(\d+)", test["prompt"]
             ).groups())
             pooled = (x1 + x2) / (n1 + n2)
-            self.assertAlmostEqual(test["steps"][2]["components"][1]["expected"][0],
+            self.assertAlmostEqual(minimum_count(test, 2),
                                    min(n1 * pooled, n1 * (1 - pooled), n2 * pooled, n2 * (1 - pooled)))
 
     def test_catalogs_match_routing(self):
@@ -269,7 +278,17 @@ class SingleStepDrillTests(unittest.TestCase):
         with open("app/templates/create_assessment.html", encoding="utf-8") as file:
             builder = file.read().split("const ASSESSABLE_SKILLS = [", 1)[1].split("\n    ];", 1)[0]
         for topic in main.SINGLE_STEP_TOPICS:
+            if topic.startswith("step__"):
+                continue
             self.assertEqual(len(re.findall(r"\bid: '" + re.escape(topic) + r"'", practice)), 1, topic)
             self.assertEqual(len(re.findall(r"\bid: '" + re.escape(topic) + r"'", builder)), 1, topic)
+        for parent in main.TARGETED_STEP_LABELS:
+            self.assertEqual(len(re.findall(r"\bid: '" + re.escape(parent) + r"'", practice)), 1, parent)
+            self.assertEqual(len(re.findall(r"\bid: '" + re.escape(parent) + r"'", builder)), 1, parent)
+        for path in ("app/static/app.js", "app/templates/create_assessment.html"):
+            with open(path, encoding="utf-8-sig") as file:
+                source = file.read()
+            self.assertIn("Object.entries(window.TARGETED_STEP_LABELS || {})", source)
+            self.assertIn("id: `step__${parentId}__${index + 1}`", source)
         self.assertNotIn("Step Drill:", practice)
         self.assertNotIn("Step Drill:", builder)
