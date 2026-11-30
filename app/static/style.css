@@ -1752,3 +1752,74 @@ body.stats-standalone #stats-resize-grip,
     background: #f1f5f9;
     font-weight: 700;
 }
+
+.item-analysis-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 24px;
+}
+.item-analysis-header h2,
+.item-analysis-header p { margin: 0; }
+.item-analysis-header h2 { color: #1e293b; font-size: 1.2rem; }
+.item-analysis-header p { margin-top: 5px; color: #64748b; font-size: 0.9rem; }
+.dashboard-container .view-nav { flex-wrap: wrap; }
+.item-analysis-section-title {
+    margin: 24px 0 12px;
+    color: #334155;
+    font-size: 1rem;
+}
+.item-analysis-step-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+}
+.item-analysis-step-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 16px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #f8fafc;
+}
+.item-analysis-step-card h4,
+.item-analysis-step-card p { margin: 0; }
+.item-analysis-step-card h4 { color: #1e293b; font-size: 0.95rem; }
+.item-analysis-miss-count { color: #b91c1c; font-weight: 700; }
+.item-analysis-step-topic { color: #64748b; font-size: 0.82rem; }
+.item-analysis-assign-btn { margin-top: auto; font-size: 0.82rem; }
+.item-analysis-message {
+    padding: 18px !important;
+    color: #64748b !important;
+    text-align: center !important;
+}
+.item-analysis-error { color: #b91c1c !important; }
+.item-analysis-table-wrap { overflow-x: auto; }
+.item-analysis-table { min-width: 620px; }
+.item-analysis-table td.item-analysis-heat-cell {
+    font-weight: 700;
+    white-space: nowrap;
+}
+.item-analysis-table td.heat-cell-low {
+    background: #fee2e2;
+    color: #991b1b;
+}
+.item-analysis-table td.heat-cell-mid {
+    background: #fef3c7;
+    color: #92400e;
+}
+.item-analysis-table td.heat-cell-high {
+    background: #dcfce7;
+    color: #1e4d3b;
+}
+.item-analysis-table td.heat-cell-none {
+    background: #f8fafc;
+    color: #64748b;
+}
+@media (max-width: 640px) {
+    .item-analysis-header { align-items: flex-start; flex-direction: column; }
+    .item-analysis-header button { width: 100%; }
+}

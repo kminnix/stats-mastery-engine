@@ -426,6 +426,7 @@
             <button id="nav-gradebook-btn" class="view-nav-btn active" onclick="switchView('gradebook')">📈 Gradebook</button>
             <button id="nav-assess-btn" class="view-nav-btn" onclick="switchView('assessments')">📝 Assignments &amp; Tests</button>
             <button id="nav-roster-btn" class="view-nav-btn" onclick="switchView('roster')">👥 Roster</button>
+            <button id="nav-item-analysis-btn" class="view-nav-btn" onclick="switchView('item-analysis')">📊 Item Analysis</button>
             <button id="nav-class-settings-btn" class="view-nav-btn" onclick="switchView('class-settings')">⚙️ Class Settings</button>
             <button id="nav-settings-btn" class="view-nav-btn" onclick="switchView('settings')">🔧 Section Management</button>
         </div>
@@ -450,6 +451,40 @@
                     <tr><td colspan="4" style="color: #94a3b8; padding: 24px;">Select a class to view the roster.</td></tr>
                 </tbody>
             </table>
+        </div>
+
+        <div id="item-analysis-view" class="card-panel" style="display: none;">
+            <div class="item-analysis-header">
+                <div>
+                    <h2>Item Analysis</h2>
+                    <p>Section-wide performance by topic and inference step.</p>
+                </div>
+                <button class="btn-secondary" type="button" onclick="loadItemAnalysis()">↻ Refresh Analysis</button>
+            </div>
+            <section aria-labelledby="item-analysis-steps-heading">
+                <h3 id="item-analysis-steps-heading" class="item-analysis-section-title">Top Struggle Steps</h3>
+                <div id="item-analysis-steps" class="item-analysis-step-cards" aria-live="polite">
+                    <p class="item-analysis-message">Select a class to view item analysis.</p>
+                </div>
+            </section>
+            <section aria-labelledby="item-analysis-topics-heading">
+                <h3 id="item-analysis-topics-heading" class="item-analysis-section-title">Topic Performance</h3>
+                <div class="item-analysis-table-wrap">
+                    <table class="data-table item-analysis-table">
+                        <thead>
+                            <tr>
+                                <th class="col-left">Topic</th>
+                                <th>Attempts</th>
+                                <th>Average Score %</th>
+                                <th>1st-Attempt Accuracy %</th>
+                            </tr>
+                        </thead>
+                        <tbody id="item-analysis-topics">
+                            <tr><td colspan="4" class="item-analysis-message">Select a class to view item analysis.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
         </div>
 
         <!-- 2. Assignments & Tests View -->
@@ -1029,6 +1064,7 @@
             gradebook: ['gradebook-view', 'nav-gradebook-btn'],
             assessments: ['assess-view', 'nav-assess-btn'],
             roster: ['roster-view', 'nav-roster-btn'],
+            'item-analysis': ['item-analysis-view', 'nav-item-analysis-btn'],
             'class-settings': ['class-settings-view', 'nav-class-settings-btn'],
             settings: ['settings-view', 'nav-settings-btn']
         };
@@ -1043,8 +1079,133 @@
         if (viewName === 'gradebook') loadGradebook(false);
         else if (viewName === 'assessments') loadAssessments(false);
         else if (viewName === 'roster') refreshRoster(false);
+        else if (viewName === 'item-analysis') loadItemAnalysis();
         else if (viewName === 'class-settings') loadClassSettingsPanel();
         else loadClassSettings();
+    }
+
+    async function loadItemAnalysis() {
+        const classId = document.getElementById('class-select').value;
+        const stepsContainer = document.getElementById('item-analysis-steps');
+        const topicsBody = document.getElementById('item-analysis-topics');
+        stepsContainer.className = 'item-analysis-step-cards';
+        if (!classId) {
+            stepsContainer.innerHTML = '<p class="item-analysis-message">Select a class to view item analysis.</p>';
+            topicsBody.innerHTML = '<tr><td colspan="4" class="item-analysis-message">Select a class to view item analysis.</td></tr>';
+            return;
+        }
+
+        stepsContainer.innerHTML = '<p class="item-analysis-message">Loading struggle steps...</p>';
+        topicsBody.innerHTML = '<tr><td colspan="4" class="item-analysis-message">Loading topic performance...</td></tr>';
+        try {
+            const response = await fetch(
+                `/api/teacher/classes/${encodeURIComponent(classId)}/item-analysis`,
+                { headers: getAuthHeaders() }
+            );
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.detail || 'Could not load item analysis.');
+            if (document.getElementById('class-select').value !== classId) return;
+            renderItemAnalysis(result);
+        } catch (error) {
+            if (document.getElementById('class-select').value !== classId) return;
+            const message = error.message || 'Could not load item analysis.';
+            stepsContainer.textContent = message;
+            stepsContainer.className = 'item-analysis-step-cards item-analysis-error';
+            topicsBody.replaceChildren();
+            const row = document.createElement('tr');
+            const cell = document.createElement('td');
+            cell.colSpan = 4;
+            cell.className = 'item-analysis-message item-analysis-error';
+            cell.textContent = message;
+            row.appendChild(cell);
+            topicsBody.appendChild(row);
+        }
+    }
+
+    function renderItemAnalysis(data) {
+        const stepsContainer = document.getElementById('item-analysis-steps');
+        const topicsBody = document.getElementById('item-analysis-topics');
+        stepsContainer.className = 'item-analysis-step-cards';
+        stepsContainer.replaceChildren();
+        topicsBody.replaceChildren();
+
+        const missedSteps = Array.isArray(data.most_missed_steps) ? data.most_missed_steps.slice(0, 4) : [];
+        if (!missedSteps.length) {
+            const message = document.createElement('p');
+            message.className = 'item-analysis-message';
+            message.textContent = 'No missed steps recorded for this section yet.';
+            stepsContainer.appendChild(message);
+        } else {
+            missedSteps.forEach(step => {
+                const card = document.createElement('article');
+                card.className = 'item-analysis-step-card';
+                const title = document.createElement('h4');
+                title.textContent = step.step_label || 'Unspecified step';
+                const count = document.createElement('p');
+                count.className = 'item-analysis-miss-count';
+                count.textContent = `${Number(step.miss_count) || 0} ${Number(step.miss_count) === 1 ? 'miss' : 'misses'}`;
+                const topic = document.createElement('p');
+                topic.className = 'item-analysis-step-topic';
+                topic.textContent = step.topic_title || step.topic || '';
+                const assign = document.createElement('button');
+                assign.type = 'button';
+                assign.className = 'btn-primary item-analysis-assign-btn';
+                assign.textContent = 'Assign Targeted Practice';
+                assign.addEventListener('click', () => {
+                    const classId = document.getElementById('class-select').value;
+                    const params = new URLSearchParams({
+                        class_id: classId,
+                        topic: step.step_topic || step.topic || '',
+                        title: `Targeted Practice: ${step.step_label || 'Struggle Step'}`
+                    });
+                    window.location.href = `/teacher/assignments/new?${params.toString()}`;
+                });
+                card.append(title, count, topic, assign);
+                stepsContainer.appendChild(card);
+            });
+        }
+
+        const topics = Array.isArray(data.topics) ? data.topics : [];
+        if (!topics.length) {
+            const row = document.createElement('tr');
+            const cell = document.createElement('td');
+            cell.colSpan = 4;
+            cell.className = 'item-analysis-message';
+            cell.textContent = 'No assessed topics with submission details were found.';
+            row.appendChild(cell);
+            topicsBody.appendChild(row);
+            return;
+        }
+
+        const heatClass = value => {
+            if (value === null || value === undefined || !Number.isFinite(Number(value))) return 'heat-cell-none';
+            const score = Number(value);
+            return score < 65 ? 'heat-cell-low' : score < 85 ? 'heat-cell-mid' : 'heat-cell-high';
+        };
+        const formatPercent = value =>
+            value === null || value === undefined || !Number.isFinite(Number(value))
+                ? '—'
+                : `${Number(value).toFixed(1)}%`;
+
+        topics.forEach(topic => {
+            const row = document.createElement('tr');
+            const title = document.createElement('td');
+            title.className = 'col-left';
+            title.textContent = topic.title || topic.topic || 'Topic';
+            const attempts = document.createElement('td');
+            attempts.textContent = String(topic.total_attempts ?? 0);
+            const average = document.createElement('td');
+            average.className = `item-analysis-heat-cell ${heatClass(topic.avg_score_pct)}`;
+            average.textContent = formatPercent(topic.avg_score_pct);
+            const firstTry = document.createElement('td');
+            const firstTryPercent = topic.first_try_rate == null
+                ? null
+                : Number(topic.first_try_rate) * 100;
+            firstTry.className = `item-analysis-heat-cell ${heatClass(firstTryPercent)}`;
+            firstTry.textContent = formatPercent(firstTryPercent);
+            row.append(title, attempts, average, firstTry);
+            topicsBody.appendChild(row);
+        });
     }
 
     function invalidateTeacherCache(...fields) {
@@ -1148,6 +1309,7 @@
             if (activeView === 'gradebook') loadGradebook(false);
             else if (activeView === 'roster') refreshRoster(false);
             else if (activeView === 'assessments') loadAssessments(false);
+            else if (activeView === 'item-analysis') loadItemAnalysis();
             else if (activeView === 'class-settings') loadClassSettingsPanel();
             else if (activeView === 'settings') loadClassSettings();
             return;
@@ -1159,6 +1321,7 @@
             codeContainer.style.display = 'inline-flex';
             if (activeView === 'class-settings') loadClassSettingsPanel();
             else if (activeView === 'settings') loadClassSettings();
+            else if (activeView === 'item-analysis') loadItemAnalysis();
             preloadAllSectionData();
         }
     }

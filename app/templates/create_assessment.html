@@ -1137,6 +1137,19 @@
                 document.getElementById('parent-exam-select').value = urlParams.get('parent_assessment_id');
                 importParentExam();
             }
+        } else if (urlParams.has('topic')) {
+            const topicId = urlParams.get('topic');
+            const skill = ASSESSABLE_SKILLS.find(item => item.id === topicId);
+            if (!skill) {
+                showBuilderError('The requested targeted practice topic is unavailable.');
+            } else {
+                document.getElementById('assessment-type').value = 'assignment';
+                updateCorrectionFields();
+                document.getElementById('assessment-title').value =
+                    urlParams.get('title') || `Targeted Practice: ${skill.title}`;
+                assessmentBlocks = [];
+                addSkillBlock(skill.id, skill.title);
+            }
         }
     }
 

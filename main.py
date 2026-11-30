@@ -52,7 +52,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "187"
+STATIC_VERSION = "188"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -1763,6 +1763,164 @@ async def create_test_corrections(assessment_id: str, authorization: Optional[st
     if not created.data:
         raise HTTPException(status_code=500, detail="Could not create corrections")
     return {"status": "ok", "correction_assessment": created.data[0]}
+
+@app.get("/api/teacher/classes/{class_id}/item-analysis")
+async def get_teacher_class_item_analysis(
+    class_id: str,
+    authorization: Optional[str] = Header(None)
+):
+    """Aggregate topic scores and missed steps across active section assessments."""
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    verify_teacher_class_access(db, class_id, access["user"].id)
+
+    assessments_res = (
+        db.table("assessments")
+        .select("id")
+        .eq("class_id", class_id)
+        .eq("is_active", True)
+        .execute()
+    )
+    assessment_ids = [assessment["id"] for assessment in (assessments_res.data or [])]
+    if not assessment_ids:
+        return {"topics": [], "most_missed_steps": []}
+
+    submissions_res = (
+        db.table("assessment_submissions")
+        .select("assessment_id, details")
+        .in_("assessment_id", assessment_ids)
+        .execute()
+    )
+
+    topic_totals: Dict[str, Dict[str, Any]] = {}
+    step_totals: Dict[str, Dict[str, Any]] = {}
+    for submission in (submissions_res.data or []):
+        details = submission.get("details")
+        breakdown = details.get("question_breakdown") if isinstance(details, dict) else None
+        if not isinstance(breakdown, list):
+            continue
+
+        for question in breakdown:
+            if not isinstance(question, dict):
+                continue
+            topic = question.get("topic")
+            if not isinstance(topic, str) or not topic:
+                continue
+            title = question.get("title")
+            if not isinstance(title, str) or not title:
+                title = topic
+
+            totals = topic_totals.setdefault(topic, {
+                "topic": topic,
+                "title": title,
+                "total_attempts": 0,
+                "score_total": 0.0,
+                "score_count": 0,
+                "first_try_steps": 0,
+                "total_steps": 0,
+            })
+            totals["total_attempts"] += 1
+            if isinstance(title, str) and title and totals["title"] == topic:
+                totals["title"] = title
+
+            earned = question.get("points_earned")
+            possible = question.get("max_points")
+            if (
+                isinstance(earned, (int, float))
+                and not isinstance(earned, bool)
+                and isinstance(possible, (int, float))
+                and not isinstance(possible, bool)
+                and math.isfinite(earned)
+                and math.isfinite(possible)
+                and possible > 0
+            ):
+                totals["score_total"] += (earned / possible) * 100
+                totals["score_count"] += 1
+
+            first_try = question.get("steps_first_try")
+            total_steps = question.get("total_steps")
+            has_step_totals = (
+                isinstance(first_try, int)
+                and not isinstance(first_try, bool)
+                and isinstance(total_steps, int)
+                and not isinstance(total_steps, bool)
+                and total_steps > 0
+            )
+            if has_step_totals:
+                first_try_count = min(max(first_try, 0), total_steps)
+                totals["first_try_steps"] += first_try_count
+                totals["total_steps"] += total_steps
+            else:
+                first_try_count = 0
+
+            missed_steps = question.get("missed_steps")
+            if isinstance(missed_steps, list) and missed_steps:
+                for missed_step in missed_steps:
+                    step_topic = None
+                    step_label = None
+                    step_index = None
+                    if isinstance(missed_step, dict):
+                        step_topic = missed_step.get("step_topic")
+                        step_label = (
+                            missed_step.get("step_label")
+                            or missed_step.get("label")
+                        )
+                        step_index = missed_step.get("step_index", missed_step.get("step_num"))
+                    elif isinstance(missed_step, str):
+                        step_label = missed_step
+                    if (
+                        (not isinstance(step_topic, str) or not step_topic)
+                        and isinstance(step_index, int)
+                        and not isinstance(step_index, bool)
+                        and step_index > 0
+                    ):
+                        step_topic = f"step__{topic}__{step_index}"
+                    if topic.startswith("step__"):
+                        step_topic = topic
+                    if not isinstance(step_topic, str) or not step_topic:
+                        step_topic = topic
+                    if not isinstance(step_label, str) or not step_label:
+                        step_label = f"Step {step_index}" if isinstance(step_index, int) else "Unspecified step"
+
+                    step_totals.setdefault(step_topic, {
+                        "topic": topic,
+                        "topic_title": title,
+                        "step_topic": step_topic,
+                        "step_label": step_label,
+                        "miss_count": 0,
+                    })["miss_count"] += 1
+            elif has_step_totals and first_try_count < total_steps:
+                step_totals.setdefault(topic, {
+                    "topic": topic,
+                    "topic_title": title,
+                    "step_topic": topic,
+                    "step_label": "Unspecified inference step",
+                    "miss_count": 0,
+                })["miss_count"] += total_steps - first_try_count
+
+    topics = []
+    for totals in topic_totals.values():
+        topics.append({
+            "topic": totals["topic"],
+            "title": totals["title"],
+            "total_attempts": totals["total_attempts"],
+            "avg_score_pct": round(totals["score_total"] / totals["score_count"], 2)
+            if totals["score_count"] else None,
+            "first_try_rate": round(
+                totals["first_try_steps"] / totals["total_steps"], 4
+            ) if totals["total_steps"] else None,
+        })
+    topics.sort(key=lambda item: (
+        item["avg_score_pct"] is None,
+        item["avg_score_pct"] if item["avg_score_pct"] is not None else 0,
+        item["title"].lower(),
+    ))
+    most_missed_steps = sorted(
+        step_totals.values(),
+        key=lambda item: (-item["miss_count"], item["step_label"].lower()),
+    )
+    return {"topics": topics, "most_missed_steps": most_missed_steps}
+
 
 @app.get("/api/teacher/assessments/{class_id}")
 async def get_class_assessments(
