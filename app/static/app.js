@@ -2667,6 +2667,16 @@ async function submitFullFrqResponse() {
             const index = activeTaskState.currentIndex - 1;
             const earned = Object.values(result.sections).reduce((sum, item) =>
                 sum + (item.score_code === 'E' ? 1 : item.score_code === 'P' ? 0.5 : 0), 0) / 4;
+            const previousResponse = activeTaskState.responses[index];
+            activeTaskState.earnedPoints += earned - (previousResponse?.score ?? 0);
+            activeTaskState.correctCount += Number(Boolean(result.passed)) - Number(Boolean(previousResponse?.correct));
+            const queuedQuestion = activeTaskState.questionQueue[index];
+            const blockState = activeTaskState.blockStates?.[queuedQuestion?.blockIndex];
+            if (!previousResponse && blockState && ['all_hints', 'no_hints'].includes(blockState.mode)) {
+                blockState.attemptsCount += 1;
+                blockState.completedCount += 1;
+                if (blockState.completedCount >= blockState.count) blockState.completed = true;
+            }
             const questionState = activeTaskState.questionsState[index] || {};
             questionState.problem = currentProblem;
             questionState.completed = true;
@@ -2682,6 +2692,10 @@ async function submitFullFrqResponse() {
                     q_num: index + 1,
                     topic: activeTaskState.questionQueue[index]?.topic,
                     block_id: activeTaskState.questionQueue[index]?.blockId || null,
+                    attempts_used: currentFrqAttemptCount,
+                    points_earned: earned,
+                    max_points: 1,
+                    missed_steps: [],
                     sections: result.sections
                 },
             };

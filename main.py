@@ -52,7 +52,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "186"
+STATIC_VERSION = "187"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -2236,17 +2236,32 @@ async def export_canvas_gradebook(class_id: str, req: CanvasGradebookRequest, au
 
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(["Student", "ID", "SIS Login ID", "Section"] + [item["header"] for item in matched_assignments])
-    writer.writerow(["Points Possible", "", "", ""] + [100] * len(matched_assignments))
+    template_rows = template["rows"]
+    headers = [header.strip() for header in template_rows[0]]
+    identity_columns = [headers.index(name) for name in ("Student", "ID", "SIS Login ID", "Section")]
+    matched_columns = [item["index"] for item in matched_assignments]
+    matched_column_set = set(matched_columns)
+    selected_column_set = set(identity_columns) | matched_column_set
+    extra_columns = [index for index in range(len(headers)) if index not in selected_column_set]
+    selected_columns = identity_columns + matched_columns + extra_columns
+    points_row = next(row for row in template_rows[1:] if row and row[identity_columns[0]].strip() == "Points Possible")
+    writer.writerow([headers[index] for index in selected_columns])
+    writer.writerow([100 if index in matched_column_set else points_row[index] for index in selected_columns])
+    matched_student_indices = set()
     for student, canvas_student in zip(gradebook["students"], matched_students):
-        original_row = template["rows"][canvas_student["index"]]
+        matched_student_indices.add(canvas_student["index"])
+        original_row = template_rows[canvas_student["index"]]
         scores = gradebook["grades"].get(student["id"], {})
-        values = []
+        row = list(original_row)
         for assessment, canvas_assignment in zip(gradebook["assessments"], matched_assignments):
             score = scores.get(assessment["id"], {}).get("score")
-            values.append(_format_grade(score) if score is not None else original_row[canvas_assignment["index"]])
-        writer.writerow([canvas_student["name"], canvas_student["canvas_id"],
-                         canvas_student["sis_login_id"], canvas_student["section"], *values])
+            if score is not None:
+                row[canvas_assignment["index"]] = _format_grade(score)
+        writer.writerow([row[index] for index in selected_columns])
+    for canvas_student in template["students"]:
+        if canvas_student["index"] not in matched_student_indices:
+            row = template_rows[canvas_student["index"]]
+            writer.writerow([row[index] for index in selected_columns])
     filename = "".join(character for character in class_id if character.isalnum() or character in "-_")
     return StreamingResponse(
         iter([output.getvalue()]), media_type="text/csv",
