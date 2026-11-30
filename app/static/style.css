@@ -1573,6 +1573,7 @@ body.stats-standalone #stats-resize-grip,
     text-align: center;
     font-weight: 700;
     color: #1e4d3b;
+    text-overflow: ellipsis;
 }
 .stats-data-table input.stats-var-name:hover,
 .stats-data-table input.stats-var-name:focus { border-color: #936037; outline: none; }

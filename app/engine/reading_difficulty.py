@@ -32,13 +32,45 @@ ADVANCED_OPENERS = (
 
 
 def _scrub_explicit_measurement_labels(prompt: str, scrub_x_counts: bool = True) -> str:
-    number = r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)"
+    number = r"[-+]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
     open_math, close_math = r"(?:\\\(\s*)?", r"(?:\s*\\\))?"
 
+    def significance(match: re.Match) -> str:
+        percent = format((Decimal(match.group("value").replace(",", "")) * 100).normalize(), "f")
+        prefix = match.group("at")
+        if prefix:
+            return f"{prefix}the {percent}% significance level"
+        if re.search(r"\bsignificance level\s+(?:is|of)\s*$", prompt[:match.start()], re.IGNORECASE):
+            return f"{percent}%"
+        return f"a {percent}% significance level"
+
+    prompt = re.sub(
+        rf"(?P<at>\b[Aa]t\s+)?{open_math}(?:\\alpha|α)\s*=\s*"
+        rf"(?P<value>{number}){close_math}",
+        significance,
+        prompt,
+    )
+
+    group_stats = re.compile(
+        rf"\\\(\s*n_([12])\s*=\s*(?P<n>{number})\s*,\s*"
+        rf"\\bar\{{x\}}_\1\s*=\s*(?P<mean>{number})\s*,\s*"
+        rf"s_\1(?P<variance>\^2)?\s*=\s*(?P<spread>{number})\s*\\\)"
+    )
+    prompt = group_stats.sub(
+        lambda match: (
+            f"a sample of {match.group('n')} observations with a mean of "
+            f"{match.group('mean')} and a sample "
+            f"{'variance' if match.group('variance') else 'standard deviation'} "
+            f"of {match.group('spread')}"
+        ),
+        prompt,
+    )
+    prompt = prompt.replace("Independent samples have a sample of", "Independent samples include a sample of")
+
     pair_pattern = re.compile(
-        rf"(?<![A-Za-z0-9_]){open_math}x\s*_\s*(?:\{{\s*[12]\s*\}}|[12])"
+        rf"(?<![A-Za-z0-9_]){open_math}x(?:\s*_\s*(?:\{{\s*[12]\s*\}}|[12])|[₁₂])"
         rf"\s*=\s*(?P<x>{number}){close_math}\s+of\s+"
-        rf"{open_math}n\s*_\s*(?:\{{\s*[12]\s*\}}|[12])\s*=\s*"
+        rf"{open_math}n(?:\s*_\s*(?:\{{\s*[12]\s*\}}|[12])|[₁₂])\s*=\s*"
         rf"(?P<n>{number}){close_math}"
     )
     prompt = pair_pattern.sub(
@@ -48,15 +80,15 @@ def _scrub_explicit_measurement_labels(prompt: str, scrub_x_counts: bool = True)
     mean_pattern = re.compile(
         rf"(?<![A-Za-z0-9_]){open_math}"
         rf"(?:\\bar\s*\{{\s*[xyd]\s*\}}|[xyd]̄|[xyd]bar)"
-        rf"(?P<sub>\s*_\s*(?:\{{\s*(?:[12]|d|x|y)\s*\}}|[12dxy]"
-        rf"|\{{\s*\\text\s*\{{\s*diff\s*\}}\s*\}}))?"
+        rf"(?P<sub>(?:\s*_\s*(?:\{{\s*(?:[12]|d|x|y)\s*\}}|[12dxy]"
+        rf"|\{{\s*\\text\s*\{{\s*diff\s*\}}\s*\}})|[₁₂]))?"
         rf"\s*=\s*(?P<value>{number}){close_math}"
     )
 
     def replace_mean(match: re.Match) -> str:
-        prefix = re.sub(r"<[^>]*>", "", prompt[:match.start()])[-60:].lower()
+        prefix = re.sub(r"<[^>]*>", "", prompt[:match.start()])[-120:].lower()
         value = match.group("value")
-        if re.search(r"(?:mean|average)\b[^.;]{0,40}\b(?:of|is)\s*$", prefix):
+        if re.search(r"(?:mean|average)\b[^.;]{0,100}\b(?:of|is|was)\s*$", prefix):
             return value
         if re.search(r"(?:mean|average)\s*$", prefix):
             return f"of {value}"
@@ -66,7 +98,7 @@ def _scrub_explicit_measurement_labels(prompt: str, scrub_x_counts: bool = True)
 
     standard_deviation_pattern = re.compile(
         rf"(?<![A-Za-z0-9_]){open_math}s"
-        rf"(?:\s*_\s*(?:\{{\s*(?:[12]|d|x|y)\s*\}}|[12dxy]))?"
+        rf"(?:\s*_\s*(?:\{{\s*(?:[12]|d|x|y)\s*\}}|[12dxy])|[₁₂])?"
         rf"(?P<variance>\s*\^2)?\s*=\s*(?P<value>{number}){close_math}"
     )
 
@@ -107,20 +139,63 @@ def _scrub_explicit_measurement_labels(prompt: str, scrub_x_counts: bool = True)
     )
     prompt = population_mean_pattern.sub(lambda match: match.group("value"), prompt)
 
+    null_value_pattern = re.compile(
+        rf"(?<![A-Za-z0-9_:]){open_math}"
+        rf"(?P<symbol>p(?:_{{?0}}?|₀)|(?:\\mu|μ|mu)(?:_{{?0}}?|₀))"
+        rf"\s*=\s*(?P<value>{number}){close_math}"
+    )
+
+    def replace_null_value(match: re.Match) -> str:
+        quantity = "proportion" if match.group("symbol").startswith("p") else "mean"
+        prefix = prompt[:match.start()]
+        if re.search(rf"\b{quantity}\b[^.;]{{0,100}}\b(?:is|of)\s*$", prefix, re.IGNORECASE):
+            return match.group("value")
+        return f"the hypothesized population {quantity} of {match.group('value')}"
+
+    prompt = null_value_pattern.sub(replace_null_value, prompt)
+    prompt = re.sub(
+        rf"(?P<prefix>\bproportion\b[^.;]*?\bis\s+){open_math}p\s*=\s*"
+        rf"(?P<value>{number}){close_math}",
+        lambda match: match.group("prefix") + match.group("value"),
+        prompt,
+        flags=re.IGNORECASE,
+    )
+    prompt = re.sub(
+        rf"(?<![A-Za-z0-9_:]){open_math}r\s*=\s*(?P<value>{number}){close_math}",
+        lambda match: f"a correlation of {match.group('value')}",
+        prompt,
+    )
+
     if scrub_x_counts:
         count_pattern = re.compile(
             rf"(?<![A-Za-z0-9_]){open_math}"
-            rf"(?:n|x)(?:\s*_\s*(?:\{{\s*[12]\s*\}}|[12]))?"
+            rf"(?:n|x)(?:\s*_\s*(?:\{{\s*[12]\s*\}}|[12])|[₁₂])?"
             rf"\s*=\s*(?P<value>{number}){close_math}"
         )
         prompt = count_pattern.sub(lambda match: match.group("value"), prompt)
     else:
         sample_size_pattern = re.compile(
             rf"(?<![A-Za-z0-9_]){open_math}"
-            rf"n(?:\s*_\s*(?:\{{\s*[12]\s*\}}|[12]))?"
+            rf"n(?:\s*_\s*(?:\{{\s*[12]\s*\}}|[12])|[₁₂])?"
             rf"\s*=\s*(?P<value>{number}){close_math}"
         )
         prompt = sample_size_pattern.sub(lambda match: match.group("value"), prompt)
+        prompt = re.sub(
+            rf"(?<![A-Za-z0-9_]){open_math}x\s*=\s*(?P<value>{number}){close_math}",
+            lambda match: f"a predictor value of {match.group('value')}",
+            prompt,
+        )
+
+    prompt = re.sub(
+        r"\b(first sample|second)\s+has\s+(\d+)(?=,)",
+        r"\1 has \2 observations",
+        prompt,
+    )
+    prompt = re.sub(
+        r"(For \d+ pairs), a sample mean of ([^,]+) and a sample variance of",
+        r"\1, the mean difference is \2 and the sample variance is",
+        prompt,
+    )
 
     return prompt
 
@@ -147,7 +222,7 @@ def apply_reading_difficulty(
         flags=re.IGNORECASE | re.DOTALL,
     )
     prompt = re.sub(
-        r"Assume each relevant population, or the population of paired differences, "
+        r"Assume each relevant population(?:, or the population of paired differences,)? "
         r"is approximately normal\.\s*",
         "",
         prompt,
@@ -169,6 +244,18 @@ def apply_reading_difficulty(
             r"Historically, \1 followed this distribution: \2.",
             prompt,
         )
+    if problem_type.startswith("chi_"):
+        prompt = re.sub(
+            r"Population sizes for the groups are "
+            r"(?P<sizes>\\\(N_\d+=\d+\\\)(?:, \\\(N_\d+=\d+\\\))*)\.",
+            lambda match: "The respective group populations contain "
+            + ", ".join(
+                f"{int(size):,}"
+                for size in re.findall(r"N_\d+=(\d+)", match.group("sizes"))
+            )
+            + " individuals.",
+            prompt,
+        )
     metadata = problem.get("metadata") or {}
     sample_sizes = metadata.get("sample_sizes") or [
         value for value in (metadata.get("n"), metadata.get("n1"), metadata.get("n2"))
@@ -177,7 +264,7 @@ def apply_reading_difficulty(
     if problem_type.startswith(("prop_z", "mean_t", "ht_", "chi_", "reg_slope")) and sample_sizes:
         population_size = metadata.get("population_size")
         has_frame_count = re.search(
-            r"\b(?:sampling frame|source populations?)\b[^.!?]*\d",
+            r"\b(?:sampling frame|source populations?|group populations?)\b[^.!?]*\d",
             prompt,
             flags=re.IGNORECASE,
         )

@@ -1,10 +1,4 @@
 (() => {
-    window.addEventListener('wheel', event => {
-        if (event.target instanceof HTMLInputElement && event.target.type === 'number') {
-            event.preventDefault();
-        }
-    }, { passive: false });
-
     const state = {
         mode: 'one',
         plot: { one: 'histogram', two: 'scatterplot', categorical: 'mosaic' },
@@ -26,7 +20,8 @@
         dock: null
     };
     const plots = {
-        one: [['histogram', 'Histogram'], ['dotplot', 'Dotplot'], ['boxplot', 'Boxplot'], ['stemplot', 'Stemplot']],
+        one: [['histogram', 'Histogram'], ['dotplot', 'Dotplot'], ['boxplot', 'Boxplot'],
+            ['stemplot', 'Single Stem-and-Leaf'], ['split_stemplot', 'Split Stem-and-Leaf']],
         two: [['scatterplot', 'Scatterplot'], ['residual', 'Residual Plot'], ['residual-dotplot', 'Residual Dotplot']],
         categorical: [
             ['bar', 'Bar Chart'],
@@ -128,7 +123,8 @@
         for (const mode of ['one', 'two', 'categorical']) {
             if (plots[mode].some(([id]) => id === payload.plot?.[mode])) state.plot[mode] = payload.plot[mode];
         }
-        if (payload.stems === 'split') state.stems = 'split';
+        if (state.plot.one === 'stemplot' && payload.stems === 'split') state.plot.one = 'split_stemplot';
+        state.stems = state.plot.one === 'split_stemplot' ? 'split' : 'single';
         savedNotation = payload.notation === 'b0b1' ? 'b0b1' : 'ab';
         nameIds.forEach(id => { element(id).value = payload.names[id]; });
     }
@@ -224,6 +220,9 @@
             button.classList.toggle('active', id === state.plot[mode]);
             button.addEventListener('click', () => {
                 state.plot[mode] = id;
+                if (mode === 'one' && (id === 'stemplot' || id === 'split_stemplot')) {
+                    state.stems = id === 'split_stemplot' ? 'split' : 'single';
+                }
                 setMode(mode);
                 saveStatsState();
             });
@@ -601,12 +600,13 @@
             const data = inferenceData(mode, regression);
             const columns = regression ? [data.map(row => row[0]), data.map(row => row[1])] : data;
             const text = columns.map((values, i) => {
-                const label = !regression && mode === 'two' ? `${inference.groups[i]} (${i ? 'Y' : 'X'})` : (i ? 'Y' : 'X');
+                const name = varName(mode, i ? 'y' : 'x');
+                const label = !regression && mode === 'two' ? `${inference.groups[i]} (${name})` : name;
                 if (!values.length) return `${label}: no data`;
                 const s = summary(values);
                 return `${label}: n = ${s.n}, x̄ = ${infNumber(s.mean)}, s = ${s.sd === null ? '—' : infNumber(s.sd)}`;
             });
-            target.textContent = `${regression ? 'Paired 2-variable data' : mode === 'two' ? 'Independent samples from 2-variable X and Y' : '1-variable X'} — ${text.join('; ')}`;
+            target.textContent = `${regression ? 'Paired 2-variable data' : mode === 'two' ? 'Independent samples from 2-variable data' : '1-variable data'} — ${text.join('; ')}`;
         } catch (error) {
             target.textContent = error.message;
         }
@@ -1411,7 +1411,7 @@
         const values = info.sorted;
         const plot = state.plot.one;
         const name = varName('one', 'x');
-        if (plot === 'stemplot') return drawStemplot(values, name);
+        if (plot === 'stemplot' || plot === 'split_stemplot') return drawStemplot(values, name);
         if (plot === 'dotplot') return dotplot(values, name);
         const x = scale(info.min, info.max, 65, 610);
         if (plot === 'histogram') {
@@ -1476,8 +1476,11 @@
         const plot = element('stats-plot');
         plot.replaceChildren();
         plot.setAttribute('viewBox', '0 0 640 360');
-        const stemActive = state.mode === 'one' && state.plot.one === 'stemplot';
+        const stemActive = state.mode === 'one' && (state.plot.one === 'stemplot' || state.plot.one === 'split_stemplot');
         element('stats-stem-controls').hidden = !stemActive;
+        element('stats-stem-controls').querySelectorAll('button').forEach(button => {
+            button.classList.toggle('active', button.dataset.stems === state.stems);
+        });
         element('stats-stemplot').hidden = !stemActive;
         plot.toggleAttribute('hidden', stemActive || state.mode === 'inference');
         element('stats-stemplot').replaceChildren();
@@ -1517,8 +1520,9 @@
         let entries;
         let equation = null;
         if (state.mode === 'one') {
-            entries = [['n', x.n], ['x̄', x.mean], ['sx', x.sd], ['Min', x.min], ['Q1', x.q1],
-                ['Med', x.median], ['Q3', x.q3], ['Max', x.max], ['IQR', x.iqr]];
+            const name = varName('one', 'x');
+            entries = [['n', x.n], [`x̄ (${name})`, x.mean], [`sx (${name})`, x.sd], [`Min (${name})`, x.min], [`Q1 (${name})`, x.q1],
+                [`Med (${name})`, x.median], [`Q3 (${name})`, x.q3], [`Max (${name})`, x.max], [`IQR (${name})`, x.iqr]];
             drawOne(x);
         } else {
             const y = summary(data.map(row => row[1]));
@@ -1535,11 +1539,12 @@
             const intercept = slope === null ? null : y.mean - slope * x.mean;
             const r = x.ss && y.ss ? Math.max(-1, Math.min(1, xy / Math.sqrt(x.ss) / Math.sqrt(y.ss))) : null;
             const notation = window.getActiveLsrlNotation?.() || savedNotation;
-            entries = [['n', x.n], ['x̄', x.mean], ['sx', x.sd], ['ȳ', y.mean], ['sy', y.sd],
+            const xName = varName('two', 'x'), yName = varName('two', 'y');
+            entries = [['n', x.n], [`x̄ (${xName})`, x.mean], [`sx (${xName})`, x.sd], [`ȳ (${yName})`, y.mean], [`sy (${yName})`, y.sd],
                 ['r', r], ['r²', r === null ? null : r * r],
                 [notation === 'b0b1' ? 'b₀' : 'a', intercept], [notation === 'b0b1' ? 'b₁' : 'b', slope]];
             if (slope !== null && Number.isFinite(slope) && Number.isFinite(intercept)) {
-                equation = `Predicted ${varName('two', 'y')} = ${format(intercept)} ${slope < 0 ? '−' : '+'} ${format(Math.abs(slope))} × ${varName('two', 'x')}`;
+                equation = `Predicted ${yName} (ŷ) = ${format(intercept)} ${slope < 0 ? '−' : '+'} ${format(Math.abs(slope))} × ${xName}`;
                 drawTwo(data, { slope, intercept });
             } else {
                 error.textContent = 'At least two distinct X values are needed for regression.';
@@ -1653,10 +1658,8 @@
             const mode = event.target.dataset.stems;
             if (mode !== 'single' && mode !== 'split') return;
             state.stems = mode;
-            element('stats-stem-controls').querySelectorAll('button').forEach(button => {
-                button.classList.toggle('active', button.dataset.stems === mode);
-            });
-            update();
+            state.plot.one = mode === 'split' ? 'split_stemplot' : 'stemplot';
+            setMode('one');
         });
         element('stats-stem-controls').querySelector(`[data-stems="${state.stems}"]`).classList.add('active');
         element('stats-add-row').addEventListener('click', () => {

@@ -78,7 +78,7 @@ def _slope_table(
     }
 
 
-def generate_lsrl_equation_problem(notation: str = "ab") -> Dict[str, Any]:
+def generate_lsrl_equation_problem(notation: str = "ab", reading_difficulty: str = "standard") -> Dict[str, Any]:
     if notation not in {"ab", "b0b1"}:
         raise ValueError(f"Unknown LSRL notation style: {notation}")
     scenarios = [
@@ -111,6 +111,14 @@ def generate_lsrl_equation_problem(notation: str = "ab") -> Dict[str, Any]:
         f"\\(\\widehat{{\\text{{{y_variable}}}}}={intercept_symbol}+{slope_symbol}"
         f"(\\text{{{x_variable}}})\\)."
     )
+    if reading_difficulty == "advanced":
+        prompt = (
+            f"A study examines the relationship between {x_name} and {y_name}. "
+            f"The sample mean and standard deviation of {x_name} are {x_mean:.2f} and {x_sd:.2f}; "
+            f"those of {y_name} are {y_mean:.2f} and {y_sd:.2f}. "
+            f"The correlation is {correlation:.3f}. Find the least-squares regression equation "
+            f"for predicting {y_name} from {x_name}."
+        )
     equation_step = {
         "step_num": 3,
         "label": "Form the Least-Squares Regression Equation:",
@@ -194,7 +202,7 @@ def generate_lsrl_equation_problem(notation: str = "ab") -> Dict[str, Any]:
     }
 
 
-def generate_prediction_residual_problem(notation: str = "ab") -> Dict[str, Any]:
+def generate_prediction_residual_problem(notation: str = "ab", reading_difficulty: str = "standard") -> Dict[str, Any]:
     intercept_symbol, slope_symbol = _notation_symbols(notation)
     scenarios = [
         ("study time (hours)", "exam score (points)", 1),
@@ -218,9 +226,13 @@ def generate_prediction_residual_problem(notation: str = "ab") -> Dict[str, Any]
         f"\\(\\widehat{{\\text{{{y_variable}}}}}={intercept_symbol}+{slope_symbol}"
         f"(\\text{{{x_variable}}})={intercept:.2f}"
         f"{'+' if slope >= 0 else '-'}{abs(slope):.2f}"
-        f"(\\text{{{x_variable}}})\\). For the observed pair "
-        f"\\((x_{{obs}}, y_{{obs}})=({x_observed}, {y_observed:.2f})\\), "
-        "calculate the predicted response and residual, then determine whether "
+        f"(\\text{{{x_variable}}})\\). "
+        + (
+            f"For an observation with {x_name} of {x_observed} and {y_name} of {y_observed:.2f}, "
+            if reading_difficulty == "advanced"
+            else f"For the observed pair \\((x_{{obs}}, y_{{obs}})=({x_observed}, {y_observed:.2f})\\), "
+        )
+        + "calculate the predicted response and residual, then determine whether "
         "the model overestimated or underestimated the actual value."
     )
     return {
@@ -493,7 +505,7 @@ def _raw_data_values() -> Tuple[List[float], List[float], float]:
     return x_values, y_values, y_mean
 
 
-def generate_raw_data_regression_problem(notation: str = "ab") -> Dict[str, Any]:
+def generate_raw_data_regression_problem(notation: str = "ab", reading_difficulty: str = "standard") -> Dict[str, Any]:
     intercept_symbol, slope_symbol = _notation_symbols(notation)
     intercept_placeholder, slope_placeholder = ("a", "b") if notation == "ab" else ("b₀", "b₁")
     scenarios = [
@@ -635,7 +647,8 @@ def generate_raw_data_regression_problem(notation: str = "ab") -> Dict[str, Any]
             f"Use the data on {x_name} and {y_name} to analyze the linear relationship."
             f"<br><br>{data_table}<br><br>Calculate the correlation and regression line. "
             f"Then predict {y_name} "
-            f"at x = {x_obs:g} and find the residual for ({x_obs:g}, {y_obs:.2f}). "
+            + (f"when {x_name} is {x_obs:g}" if reading_difficulty == "advanced" else f"at x = {x_obs:g}")
+            + f" and find the residual for ({x_obs:g}, {y_obs:.2f}). "
             rf"Use \(\hat{{y}}={intercept_symbol}+{slope_symbol}x\), where "
             rf"\({intercept_symbol}\) is the intercept and \({slope_symbol}\) is the slope."
         ),
@@ -1333,7 +1346,7 @@ def generate_regression_problem(
     generator = generators.get(topic)
     if generator is None:
         raise ValueError(f"Unknown linear-regression topic: {topic}")
-    if topic in ("reg_slope_ci", "reg_slope_test"):
+    if topic in ("reg_lsrl", "reg_pred_res", "reg_predict_residual", "reg_raw_data", "reg_slope_ci", "reg_slope_test"):
         problem = generator(notation, reading_difficulty=reading_difficulty)
     else:
         problem = generator(notation)

@@ -1,3 +1,14 @@
+window.preventNumberInputWheel = event => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.type === 'number' && input === document.activeElement) {
+        event.preventDefault();
+    }
+};
+
+if (document.body.classList.contains('stats-standalone') || document.body.classList.contains('calculator-standalone')) {
+    document.addEventListener('wheel', window.preventNumberInputWheel, { passive: false });
+}
+
 window.dockManager = (() => {
     const slots = { left: [], right: [], bottom: [] };
     const handlers = {};

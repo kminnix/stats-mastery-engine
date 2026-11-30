@@ -1,4 +1,6 @@
-﻿const STORAGE_KEY = 'qederam_state_v1';
+﻿document.addEventListener('wheel', window.preventNumberInputWheel, { passive: false });
+
+const STORAGE_KEY = 'qederam_state_v1';
 const urlParams = new URLSearchParams(window.location.search);
 const taskId = urlParams.get('task_id');
 

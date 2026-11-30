@@ -131,7 +131,7 @@ class ReadingDifficultyTests(unittest.TestCase):
         self.assertIn("standard deviation of 6.2", advanced["prompt"])
         self.assertIn("207 out of 250", advanced["prompt"])
         self.assertIn(r"\(H_0:p=.6\)", advanced["prompt"])
-        self.assertIn(r"\(\alpha=.05\)", advanced["prompt"])
+        self.assertIn("a 5% significance level", advanced["prompt"])
         self.assertIn("population mean is 50", advanced["prompt"])
         self.assertIn("size is 4,560", advanced["prompt"])
         self.assertNotRegex(advanced["prompt"], r"(?:\bn|\bx)\s*=\s*\d")
@@ -224,14 +224,68 @@ class ReadingDifficultyTests(unittest.TestCase):
             )
         self.assertEqual(problem["prompt"], "The data are 1, 2, 3.")
 
-    def test_regression_predictor_value_is_not_scrubbed(self):
+    def test_regression_predictor_value_is_described_in_words(self):
         problem = {
             "type": "reg_raw_data",
             "prompt": r"A sample has \(n=20\). Predict at \(x=3.5\).",
         }
         prompt = apply_reading_difficulty(problem, "advanced")["prompt"]
         self.assertIn("A sample has 20.", prompt)
-        self.assertIn(r"\(x=3.5\)", prompt)
+        self.assertIn("a predictor value of 3.5", prompt)
+
+    def test_advanced_scrubs_unicode_labels_and_preserves_values(self):
+        prompt = (
+            "The first group had x₁ = 1,138 of n₁ = 2,400. "
+            "The sample mean was x̄₁ = 42.5 and s₁ = 6.2. "
+            "Use p₀ = .3, μ₀ = 10, r = -.75, and α = .025."
+        )
+        with patch("app.engine.reading_difficulty.random.random", return_value=1):
+            advanced = apply_reading_difficulty({"type": "other", "prompt": prompt}, "advanced")["prompt"]
+        for expected in (
+            "1,138 out of 2,400", "sample mean was 42.5", "sample standard deviation of 6.2",
+            "population proportion of .3", "population mean of 10",
+            "correlation of -.75", "2.5% significance level",
+        ):
+            self.assertIn(expected, advanced)
+        self.assertEqual(apply_reading_difficulty({"type": "other", "prompt": prompt}, "standard")["prompt"], prompt)
+
+    def test_existing_narrative_descriptions_do_not_duplicate_labels(self):
+        prompt = (
+            r"The claimed proportion is \(p_0=.3\). "
+            r"The significance level is \(\alpha=.05\)."
+        )
+        with patch("app.engine.reading_difficulty.random.random", return_value=1):
+            advanced = apply_reading_difficulty({"type": "other", "prompt": prompt}, "advanced")["prompt"]
+        self.assertEqual(advanced, "The claimed proportion is .3. The significance level is 5%.")
+
+    def test_advanced_inference_and_regression_prompts_have_no_given_symbol_assignments(self):
+        cases = [
+            (generate_ci_problem, topic)
+            for topic in ("prop_z", "prop_z_2samp", "mean_t", "mean_t_2samp", "matched_pairs_t")
+        ] + [
+            (generate_ht_problem, topic)
+            for topic in ("ht_prop_z", "ht_prop_z_2samp", "ht_mean_t", "ht_mean_t_2samp", "ht_matched_pairs_t")
+        ] + [
+            (generate_chi_problem, topic)
+            for topic in ("chi_gof", "chi_independence", "chi_homogeneity", "chi_two_way")
+        ] + [
+            (generate_regression_problem, topic)
+            for topic in ("reg_lsrl", "reg_pred_res", "reg_comp_output", "reg_raw_data", "reg_slope_ci", "reg_slope_test")
+        ]
+        assignment = re.compile(
+            r"(?<![A-Za-z0-9_:])(?:\\bar\{[xyd]\}|[xyd]̄|n|x|s|p|\\mu|μ|r|\\alpha|α)"
+            r"(?:_(?:\{[12dxy0]\}|[12dxy0])|[₀₁₂])?\s*=\s*[-+]?(?:\d|\.\d)"
+        )
+        for generator, topic in cases:
+            for seed in range(10):
+                with self.subTest(topic=topic, seed=seed):
+                    random.seed(seed)
+                    prompt = generator(topic, reading_difficulty="advanced")["prompt"]
+                    narrative = re.sub(r"\\\(H_0:.*?\\\)", "", prompt)
+                    self.assertNotRegex(narrative, assignment)
+                    if topic == "ht_mean_t_2samp":
+                        self.assertIn("observations with a mean", prompt)
+                        self.assertNotIn(r"\(n_1=", prompt)
 
     def test_frq_background_does_not_change_context_grading(self):
         random.seed(47)
