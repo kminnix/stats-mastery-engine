@@ -1,3 +1,5 @@
+import csv
+import io
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -242,6 +244,165 @@ class CorrectionsTests(unittest.TestCase):
                 self.assertEqual(self.client.patch("/api/teacher/classes/class/settings", json={
                     "tool_policy": policy
                 }).status_code, 422)
+
+
+class GradebookTests(unittest.TestCase):
+    def setUp(self):
+        self.db = Database()
+        self.db.rows["assessments"][0].update({"is_active": True, "created_at": "1"})
+        self.db.rows["enrollments"][0]["profiles"] = {
+            "id": "student", "full_name": "A Student", "email": "a@example.edu",
+        }
+        self.db.rows["assessments"].extend([
+            {"id": "overwrite", "class_id": "class", "is_active": True, "title": "Retry",
+             "type": "test_correction", "parent_assessment_id": "parent",
+             "config": {"correction_policy": "overwrite", "recovery_pct": 50}},
+            {"id": "partial", "class_id": "class", "is_active": True, "title": "Recovery",
+             "type": "test_correction", "parent_assessment_id": "parent",
+             "config": {"correction_policy": "partial_recovery", "recovery_pct": 50}},
+            {"id": "separate", "class_id": "class", "is_active": True, "title": "Separate",
+             "type": "test_correction", "parent_assessment_id": "parent", "config": {}},
+        ])
+        self.db.rows["assessment_submissions"] = [
+            {"student_id": "student", "assessment_id": key, "status": "submitted", "score": score}
+            for key, score in (("parent", 60), ("overwrite", 75), ("partial", 80), ("separate", 90))
+        ]
+        patches = [
+            patch.object(main, "get_scoped_supabase", lambda _authorization=None: self.db),
+            patch.object(main, "verify_teacher_access", lambda _authorization=None: {"user": SimpleNamespace(id="teacher")}),
+            patch.object(main, "verify_teacher_class_access", lambda *_args: None),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        self.client = TestClient(main.app)
+
+    def test_policies_use_best_result_and_exclude_recovery_from_average(self):
+        response = self.client.get("/api/teacher/gradebook/class")
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        grades = data["grades"]["student"]
+        self.assertEqual(grades["parent"]["score"], 76)
+        self.assertEqual(grades["parent"]["original_score"], 60)
+        self.assertEqual(grades["partial"]["score"], 80)
+        self.assertEqual([item["counts_towards_average"] for item in data["assessments"]],
+                         [True, False, False, True])
+        rows = list(csv.reader(io.StringIO(self.client.get("/api/teacher/gradebook/class/export-csv").text)))
+        self.assertEqual(rows[1], ["A Student", "a@example.edu", "76%", "75%", "80%", "90%", "83.00%"])
+        self.db.rows["assessments"][1:3] = reversed(self.db.rows["assessments"][1:3])
+        self.assertEqual(self.client.get("/api/teacher/gradebook/class").json()["grades"]["student"]["parent"]["score"], 76)
+
+    def test_only_completed_corrections_apply_and_never_lower_the_original(self):
+        self.db.rows["assessment_submissions"][1]["score"] = 40
+        self.db.rows["assessment_submissions"][2]["status"] = "in_progress"
+        data = self.client.get("/api/teacher/gradebook/class").json()
+        self.assertEqual(data["grades"]["student"]["parent"]["score"], 60)
+        self.assertIsNone(data["grades"]["student"]["partial"]["score"])
+        self.db.rows["assessment_submissions"][0]["status"] = "in_progress"
+        self.assertIsNone(self.client.get("/api/teacher/gradebook/class").json()["grades"]["student"]["parent"]["score"])
+
+    def test_archived_parent_is_not_adjusted_in_active_gradebook(self):
+        self.db.rows["assessments"][0]["is_active"] = False
+        data = self.client.get("/api/teacher/gradebook/class").json()
+        self.assertNotIn("parent", data["grades"]["student"])
+        self.assertEqual([item["counts_towards_average"] for item in data["assessments"]],
+                         [False, False, True])
+
+    def test_partial_recovery_boundaries_and_precision(self):
+        partial = self.db.rows["assessments"][2]
+        self.db.rows["assessment_submissions"][1]["score"] = 0
+        self.db.rows["assessment_submissions"][0]["score"] = 30.123456
+        self.db.rows["assessment_submissions"][2]["score"] = 37.5
+        partial["config"]["recovery_pct"] = 12.5
+        data = self.client.get("/api/teacher/gradebook/class").json()
+        self.assertAlmostEqual(data["grades"]["student"]["parent"]["score"], 33.398919, places=6)
+        csv_rows = list(csv.reader(io.StringIO(self.client.get("/api/teacher/gradebook/class/export-csv").text)))
+        self.assertEqual(csv_rows[1][2], "33.398919%")
+        partial["config"]["recovery_pct"] = 0
+        self.assertEqual(self.client.get("/api/teacher/gradebook/class").json()["grades"]["student"]["parent"]["score"], 30.123456)
+        partial["config"]["recovery_pct"] = 100
+        self.db.rows["assessment_submissions"][2]["score"] = 100
+        self.assertEqual(self.client.get("/api/teacher/gradebook/class").json()["grades"]["student"]["parent"]["score"], 100)
+
+    def test_policy_configuration_validates_parent_and_percentage(self):
+        payload = {"class_id": "class", "title": "Correction", "type": "test_correction",
+                   "parent_assessment_id": "parent", "config": {}}
+        created = self.client.post("/api/teacher/assessments/create", json=payload)
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(created.json()["assessment"]["config"]["correction_policy"], "separate")
+        self.assertEqual(created.json()["assessment"]["config"]["recovery_pct"], 50)
+        for config in ({"correction_policy": "other"}, {"recovery_pct": -1},
+                       {"recovery_pct": 101}, {"recovery_pct": True}):
+            with self.subTest(config=config):
+                self.assertEqual(self.client.post("/api/teacher/assessments/create",
+                                                  json={**payload, "config": config}).status_code, 422)
+        self.assertEqual(self.client.post("/api/teacher/assessments/create",
+                                          json={**payload, "parent_assessment_id": "missing"}).status_code, 422)
+
+    def test_edit_correction_persists_policy_and_requires_same_class_parent(self):
+        with patch.object(self.db, "rpc", return_value=Query(self.db, "assessments")) as rpc:
+            response = self.client.put("/api/teacher/assessments/partial", json={
+                "class_id": "class", "title": "Recovery", "type": "test_correction",
+                "parent_assessment_id": "parent",
+                "config": {"correction_policy": "partial_recovery", "recovery_pct": 35},
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        config = rpc.call_args.args[1]["p_values"]["config"]
+        self.assertEqual((config["correction_policy"], config["recovery_pct"]), ("partial_recovery", 35))
+        response = self.client.put("/api/teacher/assessments/partial", json={
+            "class_id": "class", "title": "Recovery", "type": "test_correction",
+            "parent_assessment_id": "separate", "config": {"correction_policy": "overwrite"},
+        })
+        self.assertEqual(response.status_code, 422)
+
+    def test_canvas_template_mapping_export_and_missing_grade_preservation(self):
+        self.db.rows["assessment_submissions"] = [
+            row for row in self.db.rows["assessment_submissions"] if row["assessment_id"] != "separate"
+        ]
+        template = (
+            'Student,ID,SIS Login ID,Section,"Original (101)",Retry (102),Recovery (103),Separate (104)\r\n'
+            'Points Possible,,,,100,100,100,100\r\n'
+            '"Student, A",500,a@example.edu,Period 1,62,70,80,87\r\n'
+        )
+        preview = self.client.post("/api/teacher/gradebook/class/canvas-preview", json={"canvas_csv": template})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        suggestions = preview.json()
+        self.assertEqual(suggestions["student_suggestions"], {"student": 2})
+        self.assertEqual(suggestions["assignment_suggestions"]["parent"], 4)
+        body = {"canvas_csv": template, "student_matches": {"student": 2},
+                "assignment_matches": {"parent": 4, "overwrite": 5, "partial": 6, "separate": 7}}
+        exported = self.client.post("/api/teacher/gradebook/class/export-canvas", json=body)
+        self.assertEqual(exported.status_code, 200, exported.text)
+        rows = list(csv.reader(io.StringIO(exported.text)))
+        self.assertEqual(rows[0], ["Student", "ID", "SIS Login ID", "Section", "Original (101)", "Retry (102)", "Recovery (103)", "Separate (104)"])
+        self.assertEqual(rows[1], ["Points Possible", "", "", "", "100", "100", "100", "100"])
+        self.assertEqual(rows[2], ["Student, A", "500", "a@example.edu", "Period 1", "76", "75", "80", "87"])
+        self.assertEqual(self.client.post("/api/teacher/gradebook/class/export-canvas",
+                                          json={**body, "assignment_matches": {}}).status_code, 422)
+        invalid_points = template.replace("100,100,100,100", "20,100,100,100")
+        self.assertEqual(self.client.post("/api/teacher/gradebook/class/export-canvas",
+                                          json={**body, "canvas_csv": invalid_points}).status_code, 422)
+        duplicate = {**body["assignment_matches"], "overwrite": 4}
+        self.assertEqual(self.client.post("/api/teacher/gradebook/class/export-canvas",
+                                          json={**body, "assignment_matches": duplicate}).status_code, 422)
+
+    def test_canvas_ambiguous_names_require_manual_mapping(self):
+        template = (
+            "Student,ID,SIS Login ID,Section,Original (101),Original (105),Retry (102),Recovery (103),Separate (104)\r\n"
+            "Points Possible,,,,100,100,100,100,100\r\n"
+            "Student,500,school-login,Section A,11,12,13,14,15\r\n"
+        )
+        preview = self.client.post("/api/teacher/gradebook/class/canvas-preview", json={"canvas_csv": template})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["student_suggestions"], {})
+        self.assertNotIn("parent", preview.json()["assignment_suggestions"])
+        payload = {"canvas_csv": template, "student_matches": {"student": 2},
+                   "assignment_matches": {"parent": 5, "overwrite": 6, "partial": 7, "separate": 8}}
+        response = self.client.post("/api/teacher/gradebook/class/export-canvas", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = list(csv.reader(io.StringIO(response.text)))
+        self.assertEqual(rows[0][4], "Original (105)")
+        self.assertEqual(rows[2][1:5], ["500", "school-login", "Section A", "76"])
 
 
 class ConclusionTests(unittest.TestCase):

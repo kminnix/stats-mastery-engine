@@ -179,6 +179,20 @@
                 <option value="full_questions">📋 Full Original Questions</option>
             </select>
         </div>
+        <div class="meta-field" id="correction-policy-field" style="display: none;">
+            <label for="correction-policy-select">Corrections Credit</label>
+            <select id="correction-policy-select">
+                <option value="separate">Separate assignment</option>
+                <option value="overwrite">Replace original if higher</option>
+                <option value="partial_recovery">Recover missed points</option>
+            </select>
+            <small>Recovery changes the original score only while its test is active.</small>
+        </div>
+        <div class="meta-field" id="recovery-pct-field" style="display: none;">
+            <label for="recovery-pct">Missed points recoverable (%)</label>
+            <input id="recovery-pct" type="number" min="0" max="100" step="any" value="50">
+            <small>Recovery is multiplied by the corrections score.</small>
+        </div>
     </section>
     <p id="corrections-import-banner" role="status" hidden></p>
 
@@ -253,6 +267,15 @@
         const selected = currentClasses.find(item => String(item.id) === document.getElementById('class-select').value);
         setAssessmentToolPolicy(selected?.tool_policy);
         document.getElementById('corrections-scope-select').value = selected?.tool_policy?.corrections_scope || 'missed_steps';
+    }
+
+    function updateCorrectionFields() {
+        const isCorrection = document.getElementById('assessment-type').value === 'test_correction';
+        for (const id of ['parent-test-field', 'corrections-scope-field', 'correction-policy-field']) {
+            document.getElementById(id).style.display = isCorrection ? 'block' : 'none';
+        }
+        document.getElementById('recovery-pct-field').style.display =
+            isCorrection && document.getElementById('correction-policy-select').value === 'partial_recovery' ? 'block' : 'none';
     }
 
     function defaultMasteryPasses() {
@@ -904,7 +927,7 @@
     async function loadClassAssessments() {
         const classId = document.getElementById('class-select').value;
         if (!classId) return;
-        const response = await fetch(`/api/teacher/assessments/${encodeURIComponent(classId)}`, {
+        const response = await fetch(`/api/teacher/assessments/${encodeURIComponent(classId)}?include_archived=true`, {
             headers: getAuthHeaders()
         });
         if (!response.ok) throw new Error(`Could not load class assessments (${response.status}).`);
@@ -912,7 +935,7 @@
         const parentSelect = document.getElementById('parent-exam-select');
         parentSelect.replaceChildren(new Option('Select a test...', ''));
         currentAssessments.filter(item => item.type === 'test').forEach(item => {
-            parentSelect.add(new Option(item.title, item.id));
+            parentSelect.add(new Option(`${item.title}${item.is_active === false ? ' (archived)' : ''}`, item.id));
         });
     }
 
@@ -933,9 +956,22 @@
         if (type === 'test_correction' && !parentId) {
             return showBuilderError('Select the exam these corrections are for.');
         }
+        const recoveryInput = document.getElementById('recovery-pct');
+        const correctionPolicy = document.getElementById('correction-policy-select').value;
+        let recoveryPct = Number(recoveryInput.value);
+        if (!recoveryInput.value.trim() || !Number.isFinite(recoveryPct) || recoveryPct < 0 || recoveryPct > 100) {
+            if (type === 'test_correction' && correctionPolicy === 'partial_recovery') {
+                return showBuilderError('Enter a recovery percentage from 0 to 100.');
+            }
+            recoveryPct = 50;
+        }
         const config = {
             ...(editingAssessment?.config || {}),
-            ...(type === 'test_correction' ? { corrections_scope: document.getElementById('corrections-scope-select').value } : {}),
+            ...(type === 'test_correction' ? {
+                corrections_scope: document.getElementById('corrections-scope-select').value,
+                correction_policy: correctionPolicy,
+                recovery_pct: recoveryPct
+            } : {}),
             tool_policy: Object.fromEntries([...document.querySelectorAll('#assessment-tool-policy input')]
                 .map(input => [input.dataset.tool, input.checked])),
             blocks: assessmentBlocks.map(block => ({
@@ -1022,13 +1058,11 @@
         }
         loadClassAssessments().catch(error => showBuilderError(error.message));
     });
-    document.getElementById('assessment-type').addEventListener('change', event => {
-        document.getElementById('parent-test-field').style.display =
-            event.target.value === 'test_correction' ? 'block' : 'none';
-        document.getElementById('corrections-scope-field').style.display =
-            event.target.value === 'test_correction' ? 'block' : 'none';
+    document.getElementById('assessment-type').addEventListener('change', () => {
+        updateCorrectionFields();
         importParentExam();
     });
+    document.getElementById('correction-policy-select').addEventListener('change', updateCorrectionFields);
     document.getElementById('parent-exam-select').addEventListener('change', importParentExam);
 
     async function initializeBuilder() {
@@ -1074,10 +1108,9 @@
             document.getElementById('assessment-title').value = editId ? assessment.title : `${assessment.title} (Copy)`;
             if (editId) document.getElementById('assessment-due-date').value = (assessment.due_date || '').slice(0, 10);
             document.getElementById('assessment-type').value = assessment.type;
-            document.getElementById('parent-test-field').style.display =
-                assessment.type === 'test_correction' ? 'block' : 'none';
-            document.getElementById('corrections-scope-field').style.display =
-                assessment.type === 'test_correction' ? 'block' : 'none';
+            document.getElementById('correction-policy-select').value = assessment.config?.correction_policy || 'separate';
+            document.getElementById('recovery-pct').value = assessment.config?.recovery_pct ?? 50;
+            updateCorrectionFields();
             assessmentBlocks = Array.isArray(assessment.config?.blocks)
                 ? assessment.config.blocks
                 : [];
@@ -1098,8 +1131,7 @@
             }
         } else if (urlParams.get('type') === 'test_correction') {
             document.getElementById('assessment-type').value = 'test_correction';
-            document.getElementById('parent-test-field').style.display = 'block';
-            document.getElementById('corrections-scope-field').style.display = 'block';
+            updateCorrectionFields();
             document.getElementById('assessment-title').value = urlParams.get('title') || '';
             if (urlParams.get('parent_assessment_id')) {
                 document.getElementById('parent-exam-select').value = urlParams.get('parent_assessment_id');

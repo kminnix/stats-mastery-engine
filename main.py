@@ -52,7 +52,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "184"
+STATIC_VERSION = "185"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -174,6 +174,11 @@ class AssessmentUpdateRequest(BaseModel):
     config: Dict[str, Any]
     due_date: Optional[str] = None
     submission_action: Optional[Literal["keep", "reset"]] = None
+
+class CanvasGradebookRequest(BaseModel):
+    canvas_csv: str = Field(min_length=1, max_length=5_000_000)
+    student_matches: Dict[str, int] = Field(default_factory=dict)
+    assignment_matches: Dict[str, int] = Field(default_factory=dict)
 
 class StudentSubmissionRequest(BaseModel):
     assessment_id: str
@@ -1630,13 +1635,45 @@ async def remove_student_from_class(
 
 # --- ASSIGNMENT & ASSESSMENT ENDPOINTS ---
 
+def _correction_policy(config: Dict[str, Any]) -> tuple[str, float]:
+    policy = config.get("correction_policy", "separate")
+    recovery = config.get("recovery_pct", 50)
+    if policy not in ("separate", "overwrite", "partial_recovery"):
+        raise HTTPException(status_code=422, detail="Invalid corrections credit policy.")
+    if isinstance(recovery, bool) or not isinstance(recovery, (int, float)):
+        raise HTTPException(status_code=422, detail="Recovery percentage must be a number from 0 to 100.")
+    if not math.isfinite(recovery) or not 0 <= recovery <= 100:
+        raise HTTPException(status_code=422, detail="Recovery percentage must be a number from 0 to 100.")
+    return policy, float(recovery)
+
+
+def _prepare_correction_config(
+    db: Client, class_id: str, assessment_type: str, parent_id: Optional[str], config: Dict[str, Any]
+) -> Dict[str, Any]:
+    if assessment_type != "test_correction":
+        return config
+    if not parent_id:
+        raise HTTPException(status_code=422, detail="Select a parent test for corrections.")
+    parents = (
+        db.table("assessments").select("id, class_id, type")
+        .eq("id", parent_id).eq("class_id", class_id).eq("type", "test").execute()
+    )
+    if not parents.data:
+        raise HTTPException(status_code=422, detail="The parent test must belong to this class.")
+    policy, recovery = _correction_policy(config)
+    return {**config, "correction_policy": policy, "recovery_pct": recovery}
+
+
 @app.post("/api/teacher/assessments/create")
 async def create_assessment(req: AssessmentCreateRequest, authorization: Optional[str] = Header(None)):
     """Creates a new assignment, test, or correction block for a section."""
     access = verify_teacher_access(authorization)
     db = get_scoped_supabase(authorization)
     verify_teacher_class_access(db, req.class_id, access["user"].id)
-    assessment_config = {**req.config, "allow_hints": req.allow_hints}
+    assessment_config = _prepare_correction_config(
+        db, req.class_id, req.type, req.parent_assessment_id,
+        {**req.config, "allow_hints": req.allow_hints},
+    )
     
     payload = {
         "class_id": req.class_id,
@@ -1662,11 +1699,13 @@ async def create_assessment(req: AssessmentCreateRequest, authorization: Optiona
 async def create_test_corrections(assessment_id: str, authorization: Optional[str] = Header(None)):
     access = verify_teacher_access(authorization)
     db = get_scoped_supabase(authorization)
-    result = db.table("assessments").select("title, class_id, config").eq("id", assessment_id).execute()
+    result = db.table("assessments").select("title, class_id, type, config").eq("id", assessment_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Assessment not found")
     parent = result.data[0]
     verify_teacher_class_access(db, parent["class_id"], access["user"].id)
+    if parent.get("type") != "test":
+        raise HTTPException(status_code=422, detail="Corrections require a parent test.")
     class_result = db.table("classes").select("tool_policy").eq("id", parent["class_id"]).execute()
     if not class_result.data:
         raise HTTPException(status_code=404, detail="Class not found")
@@ -1714,6 +1753,8 @@ async def create_test_corrections(assessment_id: str, authorization: Optional[st
             "fallback_questions": questions,
             "blocks": blocks,
             "corrections_scope": "missed_steps",
+            "correction_policy": "separate",
+            "recovery_pct": 50,
             "mastery_required_passes": passes,
             "allow_hints": True,
         },
@@ -1802,6 +1843,9 @@ async def update_assessment(assessment_id: str, req: AssessmentUpdateRequest, au
         "parent_assessment_id": req.parent_assessment_id if "parent_assessment_id" in fields_set else current.get("parent_assessment_id"),
         "config": config, "due_date": req.due_date,
     }
+    payload["config"] = _prepare_correction_config(
+        db, class_id, req.type, payload["parent_assessment_id"], config
+    )
     try:
         result = db.rpc("update_assessment_with_submission_action", {
             "p_assessment_id": assessment_id,
@@ -1924,69 +1968,94 @@ async def get_assessment_submissions(assessment_id: str, authorization: Optional
         for submission in submissions
     ]
 
-@app.get("/api/teacher/gradebook/{class_id}")
-async def get_class_gradebook(class_id: str, authorization: Optional[str] = Header(None)):
-    """Fetches all enrolled students, section assessments, and student scores."""
-    access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
-    verify_teacher_class_access(db, class_id, access["user"].id)
-
-    enroll_res = db.table("enrollments").select("student_id").eq("class_id", class_id).execute()
-    student_ids = [enrollment["student_id"] for enrollment in (enroll_res.data or [])]
+def _gradebook_data(db: Client, class_id: str) -> Dict[str, Any]:
+    enroll_res = (
+        db.table("enrollments").select("student_id, profiles(id, full_name, email)")
+        .eq("class_id", class_id).execute()
+    )
+    roster = enroll_res.data or []
+    student_ids = [enrollment["student_id"] for enrollment in roster]
     assess_res = (
         db.table("assessments")
-        .select("id, title, type, created_at")
+        .select("id, title, type, created_at, parent_assessment_id, config")
         .eq("class_id", class_id)
         .eq("is_active", True)
         .order("created_at")
         .execute()
     )
     assessments = assess_res.data or []
-    if not student_ids:
-        return {"students": [], "assessments": assessments, "grades": {}}
-
-    prof_res = (
-        db.table("profiles")
-        .select("id, full_name, email")
-        .in_("id", student_ids)
-        .execute()
-    )
-    students = [
-        {
-            "id": profile["id"],
-            "name": profile.get("full_name") or profile.get("email") or "Student"
-        }
-        for profile in (prof_res.data or [])
-    ]
+    for assessment in assessments:
+        policy = _correction_policy(assessment.get("config") or {})[0] if assessment.get("type") == "test_correction" else "separate"
+        assessment["counts_towards_average"] = policy == "separate"
+    students = []
+    for enrollment in roster:
+        profile = enrollment.get("profiles") or {}
+        students.append({
+            "id": enrollment["student_id"],
+            "name": profile.get("full_name") or profile.get("email") or "Student",
+            "email": profile.get("email") or "",
+        })
     students.sort(key=lambda student: student["name"].lower())
-
-    if not assessments:
-        return {"students": students, "assessments": [], "grades": {}}
-
     assessment_ids = [assessment["id"] for assessment in assessments]
-    sub_res = (
-        db.table("assessment_submissions")
-        .select("assessment_id, student_id, score, status, details")
-        .in_("assessment_id", assessment_ids)
-        .in_("student_id", student_ids)
-        .execute()
-    )
-
     grades: Dict[str, Dict[str, Dict[str, Any]]] = {}
-    for submission in (sub_res.data or []):
-        student_id = submission["student_id"]
-        assessment_id = submission["assessment_id"]
-        grades.setdefault(student_id, {})[assessment_id] = {
-            "score": submission.get("score"),
-            "status": submission.get("status", "submitted"),
-            "auto_exempt": isinstance(submission.get("details"), dict) and submission["details"].get("auto_exempt") is True
-        }
+    if student_ids and assessment_ids:
+        sub_res = (
+            db.table("assessment_submissions")
+            .select("assessment_id, student_id, score, status, details")
+            .in_("assessment_id", assessment_ids)
+            .in_("student_id", student_ids)
+            .execute()
+        )
+        for submission in sub_res.data or []:
+            status = submission.get("status", "submitted")
+            score = submission.get("score") if status in ("completed", "submitted") else None
+            if score is not None:
+                try:
+                    score = float(score)
+                except (TypeError, ValueError) as exc:
+                    raise HTTPException(status_code=500, detail="A gradebook score is invalid.") from exc
+                if not math.isfinite(score) or not 0 <= score <= 100:
+                    raise HTTPException(status_code=500, detail="A gradebook score is outside 0–100.")
+            grades.setdefault(submission["student_id"], {})[submission["assessment_id"]] = {
+                "score": score,
+                "status": status,
+                "auto_exempt": isinstance(submission.get("details"), dict) and submission["details"].get("auto_exempt") is True,
+            }
 
-    return {
-        "students": students,
-        "assessments": assessments,
-        "grades": grades
-    }
+    active_ids = set(assessment_ids)
+    for student_grades in grades.values():
+        original_scores = {key: value["score"] for key, value in student_grades.items()}
+        for assessment in assessments:
+            if assessment.get("type") != "test_correction":
+                continue
+            policy, recovery = _correction_policy(assessment.get("config") or {})
+            parent_id = assessment.get("parent_assessment_id")
+            parent_score = original_scores.get(parent_id)
+            correction_score = original_scores.get(assessment["id"])
+            if policy == "separate" or parent_id not in active_ids or parent_score is None or correction_score is None:
+                continue
+            candidate = correction_score if policy == "overwrite" else float(
+                Decimal(str(parent_score)) + Decimal(str(recovery)) / 100
+                * (100 - Decimal(str(parent_score))) * Decimal(str(correction_score)) / 100
+            )
+            parent = student_grades[parent_id]
+            if candidate > parent["score"]:
+                parent["original_score"] = parent_score
+                parent["score"] = candidate
+    visible_assessments = [
+        {key: value for key, value in assessment.items() if key not in ("config", "parent_assessment_id")}
+        for assessment in assessments
+    ]
+    return {"students": students, "assessments": visible_assessments, "grades": grades}
+
+
+@app.get("/api/teacher/gradebook/{class_id}")
+async def get_class_gradebook(class_id: str, authorization: Optional[str] = Header(None)):
+    """Fetches all enrolled students, section assessments, and effective scores."""
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    verify_teacher_class_access(db, class_id, access["user"].id)
+    return _gradebook_data(db, class_id)
 
 @app.get("/api/teacher/gradebook/{class_id}/export-csv")
 async def export_gradebook_csv(class_id: str, authorization: Optional[str] = Header(None)):
@@ -1995,39 +2064,8 @@ async def export_gradebook_csv(class_id: str, authorization: Optional[str] = Hea
     db = get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
 
-    enroll_res = (
-        db.table("enrollments")
-        .select("student_id, profiles(id, full_name, email)")
-        .eq("class_id", class_id)
-        .execute()
-    )
-    roster = enroll_res.data or []
-    student_ids = [enrollment["student_id"] for enrollment in roster]
-    assessments_res = (
-        db.table("assessments")
-        .select("id, title")
-        .eq("class_id", class_id)
-        .eq("is_active", True)
-        .order("created_at")
-        .execute()
-    )
-    assessments = assessments_res.data or []
-
-    grades: Dict[str, Dict[str, Any]] = {}
-    assessment_ids = [assessment["id"] for assessment in assessments]
-    if student_ids and assessment_ids:
-        submissions_res = (
-            db.table("assessment_submissions")
-            .select("assessment_id, student_id, status, score")
-            .in_("assessment_id", assessment_ids)
-            .in_("student_id", student_ids)
-            .in_("status", ["completed", "submitted"])
-            .execute()
-        )
-        for submission in submissions_res.data or []:
-            grades.setdefault(submission["student_id"], {})[
-                submission["assessment_id"]
-            ] = submission.get("score")
+    data = _gradebook_data(db, class_id)
+    assessments, grades = data["assessments"], data["grades"]
 
     def generate_csv_rows():
         output = io.StringIO(newline="")
@@ -2039,23 +2077,17 @@ async def export_gradebook_csv(class_id: str, authorization: Optional[str] = Hea
         )
         yield output.getvalue()
 
-        for enrollment in roster:
-            student_id = enrollment["student_id"]
-            profile = enrollment.get("profiles") or {}
-            scores = grades.get(student_id, {})
+        for student in data["students"]:
+            scores = grades.get(student["id"], {})
             valid_scores = []
             row_scores = []
             for assessment in assessments:
-                score = scores.get(assessment["id"])
+                score = scores.get(assessment["id"], {}).get("score")
                 if score is not None:
-                    try:
-                        numeric_score = float(score)
-                    except (TypeError, ValueError):
-                        numeric_score = None
-                    if numeric_score is not None:
-                        row_scores.append(numeric_score)
-                        valid_scores.append(numeric_score)
-                        continue
+                    row_scores.append(score)
+                    if assessment["counts_towards_average"]:
+                        valid_scores.append(score)
+                    continue
                 row_scores.append(None)
 
             class_average = (
@@ -2067,10 +2099,10 @@ async def export_gradebook_csv(class_id: str, authorization: Optional[str] = Hea
             output.truncate(0)
             writer.writerow(
                 [
-                    profile.get("full_name") or profile.get("email") or "Student",
-                    profile.get("email") or "",
+                    student["name"],
+                    student["email"],
                     *[
-                        f"{score:g}%" if score is not None else "--"
+                        f"{_format_grade(score)}%" if score is not None else "--"
                         for score in row_scores
                     ],
                     f"{class_average:.2f}%" if class_average is not None else "--"
@@ -2088,6 +2120,137 @@ async def export_gradebook_csv(class_id: str, authorization: Optional[str] = Hea
                 + '.csv"'
             )
         }
+    )
+
+
+def _format_grade(score: float) -> str:
+    return str(score).removesuffix(".0")
+
+
+def _parse_canvas_template(text: str) -> Dict[str, Any]:
+    try:
+        rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"), newline=""), strict=True))
+    except csv.Error as exc:
+        raise HTTPException(status_code=422, detail="The Canvas CSV could not be parsed.") from exc
+    if not rows:
+        raise HTTPException(status_code=422, detail="The Canvas CSV is empty.")
+    headers = [header.strip() for header in rows[0]]
+    required = ("Student", "ID", "SIS Login ID", "Section")
+    if any(headers.count(name) != 1 for name in required):
+        raise HTTPException(status_code=422, detail="The Canvas CSV must contain Student, ID, SIS Login ID, and Section headers.")
+    if any(len(row) != len(headers) for row in rows[1:] if row):
+        raise HTTPException(status_code=422, detail="The Canvas CSV contains rows with inconsistent column counts.")
+    student_col, id_col, login_col, section_col = (headers.index(name) for name in required)
+    points_rows = [row for row in rows[1:] if row and row[student_col].strip() == "Points Possible"]
+    if len(points_rows) != 1:
+        raise HTTPException(status_code=422, detail="The Canvas CSV must have one Points Possible row.")
+    points = points_rows[0]
+    assignments = []
+    for index, header in enumerate(headers):
+        match = re.fullmatch(r"(.+?)\s+\((\d+)\)", header)
+        if match:
+            assignments.append({
+                "index": index, "title": match.group(1).strip(),
+                "header": header, "canvas_id": match.group(2), "points_possible": points[index].strip(),
+            })
+    students = []
+    for index, row in enumerate(rows[1:], start=1):
+        if not row or row[student_col].strip() == "Points Possible":
+            continue
+        canvas_id = row[id_col].strip()
+        if not canvas_id.isdigit():
+            raise HTTPException(status_code=422, detail="Every student row in the Canvas CSV needs a numeric Canvas ID.")
+        students.append({
+            "index": index, "name": row[student_col], "canvas_id": canvas_id,
+            "sis_login_id": row[login_col], "section": row[section_col],
+        })
+    return {"rows": rows, "students": students, "assignments": assignments}
+
+
+def _canvas_match_suggestions(items: List[Dict[str, Any]], candidates: List[Dict[str, Any]], item_key: str, candidate_key: str) -> Dict[str, int]:
+    suggestions: Dict[str, int] = {}
+    item_counts: Dict[str, int] = {}
+    candidate_indices: Dict[str, List[int]] = {}
+    for candidate in candidates:
+        value = str(candidate.get(candidate_key) or "").strip().casefold()
+        if value:
+            candidate_indices.setdefault(value, []).append(candidate["index"])
+    for item in items:
+        value = str(item.get(item_key) or "").strip().casefold()
+        if value:
+            item_counts[value] = item_counts.get(value, 0) + 1
+    for item in items:
+        value = str(item.get(item_key) or "").strip().casefold()
+        matches = candidate_indices.get(value, [])
+        if value and item_counts[value] == 1 and len(matches) == 1:
+            suggestions[str(item["id"])] = matches[0]
+    return suggestions
+
+
+@app.post("/api/teacher/gradebook/{class_id}/canvas-preview")
+async def preview_canvas_gradebook(class_id: str, req: CanvasGradebookRequest, authorization: Optional[str] = Header(None)):
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    verify_teacher_class_access(db, class_id, access["user"].id)
+    gradebook = _gradebook_data(db, class_id)
+    template = _parse_canvas_template(req.canvas_csv)
+    return {
+        "students": gradebook["students"],
+        "assessments": [{"id": item["id"], "title": item.get("title") or "Untitled Assessment",
+                         "counts_towards_average": item["counts_towards_average"]}
+                        for item in gradebook["assessments"]],
+        "canvas_students": template["students"],
+        "canvas_assignments": template["assignments"],
+        "student_suggestions": _canvas_match_suggestions(gradebook["students"], template["students"], "email", "sis_login_id"),
+        "assignment_suggestions": _canvas_match_suggestions(gradebook["assessments"], template["assignments"], "title", "title"),
+    }
+
+
+@app.post("/api/teacher/gradebook/{class_id}/export-canvas")
+async def export_canvas_gradebook(class_id: str, req: CanvasGradebookRequest, authorization: Optional[str] = Header(None)):
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    verify_teacher_class_access(db, class_id, access["user"].id)
+    gradebook = _gradebook_data(db, class_id)
+    template = _parse_canvas_template(req.canvas_csv)
+    students = {item["index"]: item for item in template["students"]}
+    assignments = {item["index"]: item for item in template["assignments"]}
+
+    def checked_matches(items: List[Dict[str, Any]], matches: Dict[str, int], available: Dict[int, Dict[str, Any]], label: str) -> List[Dict[str, Any]]:
+        if set(matches) != {str(item["id"]) for item in items} or any(index not in available for index in matches.values()):
+            raise HTTPException(status_code=422, detail=f"Match every {label} to an entry in the Canvas CSV.")
+        selected = [available[matches[str(item["id"])]] for item in items]
+        if len({item["canvas_id"] for item in selected}) != len(selected):
+            raise HTTPException(status_code=422, detail=f"Each {label} must map to a different Canvas ID.")
+        return selected
+
+    matched_students = checked_matches(gradebook["students"], req.student_matches, students, "student")
+    matched_assignments = checked_matches(gradebook["assessments"], req.assignment_matches, assignments, "assignment")
+    for assignment in matched_assignments:
+        try:
+            points = Decimal(assignment["points_possible"])
+        except InvalidOperation as exc:
+            raise HTTPException(status_code=422, detail=f"Canvas assignment {assignment['header']} must have 100 points possible.") from exc
+        if not points.is_finite() or points != 100:
+            raise HTTPException(status_code=422, detail=f"Canvas assignment {assignment['header']} must have 100 points possible.")
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["Student", "ID", "SIS Login ID", "Section"] + [item["header"] for item in matched_assignments])
+    writer.writerow(["Points Possible", "", "", ""] + [100] * len(matched_assignments))
+    for student, canvas_student in zip(gradebook["students"], matched_students):
+        original_row = template["rows"][canvas_student["index"]]
+        scores = gradebook["grades"].get(student["id"], {})
+        values = []
+        for assessment, canvas_assignment in zip(gradebook["assessments"], matched_assignments):
+            score = scores.get(assessment["id"], {}).get("score")
+            values.append(_format_grade(score) if score is not None else original_row[canvas_assignment["index"]])
+        writer.writerow([canvas_student["name"], canvas_student["canvas_id"],
+                         canvas_student["sis_login_id"], canvas_student["section"], *values])
+    filename = "".join(character for character in class_id if character.isalnum() or character in "-_")
+    return StreamingResponse(
+        iter([output.getvalue()]), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="canvas_gradebook_{filename}.csv"'},
     )
 
 @app.post("/api/student/submissions")
