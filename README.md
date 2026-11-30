@@ -22,6 +22,8 @@ An algorithmic practice and step-by-step verification platform designed for coll
 - Teachers can set class mastery and correction defaults. Corrections import the original blocks and regenerate missed steps or full questions in mastery mode; a perfect original is automatically recorded as exempt when the student's tasks are loaded.
 - Mastery uses guided practice followed by unassisted passes, with a second-chance shield, targeted remediation, and optional practice for missed steps. Only unassisted attempts count toward the attempt cap.
 - Hypothesis-test conclusion steps offer optional free-response evaluation. The deterministic E/P/I rubric checks the decision and P-value comparison, evidence wording, and context and direction; E earns full step credit, P half, and I none on the first attempt. Conclusions are graded against the student's preceding P-value when available, even if it was incorrect. FRQ checks allow two attempts. Credit badges appear immediately; explanations and exemplars appear when the practice step is resolved or the test is submitted. The keyword-based feedback is guidance, not a substitute for teacher review.
+- Full FRQ grading also uses local TF-IDF and clause checks for paraphrases, negation, and population-parameter misconceptions. The optional spaCy `en_core_web_sm` model improves sentence splitting; when it is not installed, deterministic regex splitting is used. No student response is sent to an external NLP service.
+- QeDe Ram gives guiding questions without showing answer keys. Replies matching a final numeric answer, including common rounding, are replaced with a hint unless that number was given in the prompt. This check cannot catch every representation or nonnumeric answer. QeDe Ram is unavailable during tests and hint-free or unassisted task phases; like the existing practice tool controls, this interface restriction is not a secure exam lockdown.
 
 ## Database setup
 Apply [the class notation migration](supabase/migrations/20261111000000_class_default_notation.sql) to the Supabase database before deploying this version. It adds the `classes.default_notation` column used by the teacher dashboard and student assignments.
@@ -40,3 +42,5 @@ Enable the email/password provider in Supabase Auth to use email sign-in and acc
    pip install -r requirements.txt
 3. Run the development server:
    uvicorn main:app --reload
+
+QeDe Ram works locally without an API key. Optionally set `GEMINI_API_KEY` or `OPENAI_API_KEY` to use that provider (Gemini takes precedence); `GEMINI_MODEL` and `OPENAI_MODEL` can override the default models. Provider use may incur charges and sends the scenario, current inputs, chat history and message to that provider, but not the problem's answer keys or solution. Avoid entering sensitive information. AI-generated hints can be imperfect and are not a substitute for teacher review.
