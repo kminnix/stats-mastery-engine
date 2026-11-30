@@ -169,6 +169,7 @@
                 <button id="tool-tables-button" class="btn-secondary" onclick="toggleFloatingWindow()">📋 Formulas &amp; Tables</button>
                 <button id="tool-calc-button" class="btn-secondary" onclick="toggleCalculatorWindow()">🖩 Calculator</button>
                 <button id="tool-stats-button" class="btn-secondary" onclick="toggleStatsGrapherWindow()">📊 Stats &amp; Plots</button>
+                <button id="coach-toggle" class="btn-secondary" type="button" aria-controls="coach-drawer" aria-expanded="false" onclick="openCoachDrawer()" disabled><img src="/static/img/ram-icon.png" alt="QeDe Ram" class="coach-avatar-sm"> Ask QeDe Ram</button>
                 <button id="auth-btn" class="btn-secondary" onclick="toggleAuth()" style="font-size: 0.85rem;">
                     <span id="auth-user-label">Sign In</span>
                 </button>
@@ -279,6 +280,41 @@
         </div>
     </div>
 </div>
+
+<aside id="coach-drawer" class="coach-drawer" aria-label="QeDe Ram, Socratic Statistics Tutor" aria-hidden="true" inert>
+    <div class="coach-header">
+        <div class="coach-identity">
+            <img src="/static/img/ram-icon.png" alt="" class="coach-avatar-lg">
+            <div>
+                <h2>QeDe Ram</h2>
+                <p class="coach-subtitle">Socratic Statistics Tutor</p>
+                <span id="coach-context" class="coach-context">No problem loaded</span>
+            </div>
+        </div>
+        <div class="coach-header-actions">
+            <button type="button" class="coach-clear" onclick="resetCoachConversation()">Clear Chat</button>
+            <button type="button" class="coach-close" aria-label="Close QeDe Ram" onclick="closeCoachDrawer()">×</button>
+        </div>
+    </div>
+    <p class="coach-privacy">Messages may be sent to a configured AI provider. Do not enter personal or sensitive information.</p>
+    <div id="coach-messages" class="coach-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+    <div class="coach-composer">
+        <div class="coach-chips" aria-label="Suggested questions">
+            <button type="button" onclick="sendCoachMessage('Hint for this step')">Hint for this step</button>
+            <button type="button" onclick="sendCoachMessage('Check my setup')">Check my setup</button>
+            <button type="button" onclick="sendCoachMessage('Which formula applies?')">Which formula applies?</button>
+            <button type="button" onclick="sendCoachMessage('Check for misconceptions')">Check for misconceptions</button>
+        </div>
+        <form id="coach-form" onsubmit="event.preventDefault(); sendCoachMessage()">
+            <label class="coach-input-label" for="coach-input">Message QeDe Ram</label>
+            <div class="coach-input-row">
+                <textarea id="coach-input" rows="2" maxlength="2000" placeholder="Ask QeDe Ram for a hint or check your setup..." onkeydown="coachInputKeydown(event)"></textarea>
+                <button id="coach-send" type="submit" class="btn-primary">Send</button>
+            </div>
+        </form>
+        <p id="coach-status" class="coach-status" role="status"></p>
+    </div>
+</aside>
 
 {% include "tables_workspace.html" %}
 

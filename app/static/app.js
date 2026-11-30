@@ -45,6 +45,11 @@ let currentFrqAttemptCount = 0;
 let currentFrqEvaluation = null;
 let currentQuestionAnswers = [];
 let currentStepAttemptStates = [];
+let coachHistory = [];
+let coachRevision = 0;
+let coachRequest = null;
+let coachBusy = false;
+let coachProblemReady = false;
 let currentUser = null;
 let currentSession = null;
 let supabaseClient = null;
@@ -508,6 +513,7 @@ function switchPracticeView(targetView, skipHistoryPush = false) {
     Object.entries(buttons).forEach(([name, button]) => {
         if (button) button.classList.toggle('active', name === targetView);
     });
+    updateCoachAvailability();
     updateActiveLevelBadge();
     if (targetView === 'tasks' && !skipHistoryPush && typeof fetchStudentTasks === 'function') {
         fetchStudentTasks();
@@ -1682,6 +1688,203 @@ function triggerKaTeX(element) {
     }
 }
 
+function coachAllowed() {
+    return getActivePracticeView() === 'practice' &&
+        !(activeTaskState.active && (activeTaskState.taskType === 'test' || activeTaskState.allowHints === false));
+}
+
+function getCoachStepIndex() {
+    if (!Array.isArray(currentProblem?.steps) || !currentProblem.steps.length) return 0;
+    const active = document.querySelector('#multi-stage-panel .stage-box.active');
+    const match = active?.id.match(/^stage-box-(\d+)$/);
+    return match ? Number(match[1]) : currentProblem.steps.length - 1;
+}
+
+function updateCoachAvailability() {
+    const toggle = document.getElementById('coach-toggle');
+    const available = coachAllowed() && coachProblemReady && Boolean(currentProblem);
+    toggle.disabled = !available;
+    toggle.title = available ? 'Ask QeDe Ram for a Socratic hint' : 'QeDe Ram is unavailable without an active problem or when hints are disabled.';
+    if (!coachAllowed()) closeCoachDrawer();
+    const disabled = !available || coachBusy;
+    document.getElementById('coach-send').disabled = disabled;
+    document.getElementById('coach-input').disabled = disabled;
+    document.querySelectorAll('.coach-chips button').forEach(button => { button.disabled = disabled; });
+    const badge = document.getElementById('coach-context');
+    if (!currentProblem || !coachProblemReady) {
+        badge.textContent = 'No problem loaded';
+    } else {
+        const index = getCoachStepIndex();
+        const topic = currentProblem.title || currentProblem.type || 'Statistics';
+        const step = currentProblem.steps?.[index]?.label;
+        badge.textContent = step ? `${topic} · Step ${index + 1}: ${step}` : topic;
+    }
+}
+
+function openCoachDrawer() {
+    if (document.body.classList.contains('coach-open')) {
+        closeCoachDrawer();
+        return;
+    }
+    if (!coachAllowed() || !coachProblemReady || !currentProblem) return;
+    const drawer = document.getElementById('coach-drawer');
+    drawer.removeAttribute('inert');
+    drawer.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('coach-open');
+    document.getElementById('coach-toggle').setAttribute('aria-expanded', 'true');
+    updateCoachAvailability();
+    document.getElementById('coach-input').focus();
+}
+
+function closeCoachDrawer() {
+    const drawer = document.getElementById('coach-drawer');
+    if (!drawer) return;
+    const restoreFocus = drawer.contains(document.activeElement);
+    drawer.setAttribute('inert', '');
+    drawer.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('coach-open');
+    document.getElementById('coach-toggle').setAttribute('aria-expanded', 'false');
+    if (restoreFocus && !document.getElementById('coach-toggle').disabled) {
+        document.getElementById('coach-toggle').focus();
+    }
+}
+
+function resetCoachConversation(showDivider = false) {
+    coachRevision += 1;
+    if (coachRequest) coachRequest.abort();
+    coachRequest = null;
+    coachBusy = false;
+    coachHistory = [];
+    document.getElementById('coach-messages').replaceChildren();
+    document.getElementById('coach-input').value = '';
+    document.getElementById('coach-status').textContent = '';
+    if (showDivider) {
+        const divider = document.createElement('div');
+        divider.className = 'coach-divider';
+        divider.textContent = 'New problem loaded — QeDe Ram is ready';
+        document.getElementById('coach-messages').appendChild(divider);
+    }
+    if (coachProblemReady) {
+        appendCoachMessage("Hi! I'm QeDe Ram. Ask me for a nudge, a formula check, or help spotting a misconception.", 'assistant');
+    }
+    updateCoachAvailability();
+}
+
+function appendCoachMessage(text, role) {
+    const message = document.createElement('div');
+    message.className = `coach-message ${role}`;
+    const content = document.createElement('div');
+    content.textContent = text;
+    if (role === 'assistant') {
+        const label = document.createElement('span');
+        label.className = 'coach-message-label';
+        label.textContent = 'QeDe Ram';
+        message.appendChild(label);
+    }
+    message.appendChild(content);
+    const thread = document.getElementById('coach-messages');
+    if (role === 'assistant') {
+        const row = document.createElement('div');
+        row.className = 'coach-message-row';
+        const avatar = document.createElement('img');
+        avatar.src = '/static/img/ram-icon.png';
+        avatar.alt = '';
+        avatar.className = 'coach-avatar-sm';
+        row.append(avatar, message);
+        thread.appendChild(row);
+    } else {
+        thread.appendChild(message);
+    }
+    if (window.renderMathInElement) {
+        renderMathInElement(content, {
+            delimiters: [
+                { left: '$$', right: '$$', display: true },
+                { left: '\\[', right: '\\]', display: true },
+                { left: '\\(', right: '\\)', display: false },
+                { left: '$', right: '$', display: false }
+            ],
+            throwOnError: false
+        });
+    }
+    thread.scrollTop = thread.scrollHeight;
+}
+
+function getCoachStudentInputs(stepIndex) {
+    let container;
+    if (currentProblem.problem_mode === 'full_frq') {
+        container = document.getElementById('multi-stage-panel');
+    } else if (currentProblem.steps?.length) {
+        container = document.getElementById(`stage-box-${stepIndex}`);
+    } else {
+        container = document.getElementById('single-input-panel');
+    }
+    const entries = {};
+    container?.querySelectorAll('input, select, textarea, math-field').forEach(control => {
+        if (control.hidden || control.closest('[hidden]')) return;
+        const value = getStageControlValue(control);
+        if (!value || !String(value).trim()) return;
+        const label = control.getAttribute('aria-label') || control.id || 'entry';
+        entries[label] = String(value).slice(0, 1500);
+    });
+    return entries;
+}
+
+function coachInputKeydown(event) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        sendCoachMessage();
+    }
+}
+
+async function sendCoachMessage(prefillText) {
+    if (!coachAllowed() || !coachProblemReady || !currentProblem || coachBusy) return;
+    const input = document.getElementById('coach-input');
+    const message = (prefillText || input.value).trim();
+    if (!message) return;
+    if (message.length > 2000) {
+        document.getElementById('coach-status').textContent = 'Please keep your message under 2,000 characters.';
+        return;
+    }
+    const step = getCoachStepIndex();
+    const revision = coachRevision;
+    const controller = new AbortController();
+    coachRequest = controller;
+    coachBusy = true;
+    document.getElementById('coach-status').textContent = '';
+    appendCoachMessage(message, 'student');
+    if (!prefillText) input.value = '';
+    updateCoachAvailability();
+    try {
+        const response = await fetch('/api/coach/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                message,
+                problem: currentProblem,
+                current_step: step,
+                student_inputs: getCoachStudentInputs(step),
+                history: coachHistory.slice(-20)
+            }),
+            signal: controller.signal
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'QeDe Ram is unavailable.');
+        if (revision !== coachRevision) return;
+        appendCoachMessage(result.reply, 'assistant');
+        coachHistory.push({ role: 'user', content: message }, { role: 'assistant', content: result.reply });
+    } catch (error) {
+        if (error.name !== 'AbortError' && revision === coachRevision) {
+            document.getElementById('coach-status').textContent = error.message || 'Could not reach QeDe Ram.';
+        }
+    } finally {
+        if (revision === coachRevision) {
+            coachRequest = null;
+            coachBusy = false;
+            updateCoachAvailability();
+        }
+    }
+}
+
 function drawNormalDistribution(plotData) {
     const svg = document.getElementById('normal-curve-svg');
     if (!svg) return;
@@ -1801,6 +2004,8 @@ function showKeepPracticingButton(afterElement) {
 }
 
 async function loadProblem(problemToRender = null) {
+    coachProblemReady = false;
+    resetCoachConversation();
     document.getElementById('keep-practicing-btn')?.remove();
     const feedbackBanner = document.getElementById('feedback-banner');
     const solutionCard = document.getElementById('solution-card');
@@ -1903,6 +2108,8 @@ async function loadProblem(problemToRender = null) {
         if (solutionContent) solutionContent.innerHTML = currentProblem.solution;
         triggerKaTeX(solutionCard);
     }
+    coachProblemReady = true;
+    resetCoachConversation(true);
 }
 
 function getStageInputDefinitions(step) {
@@ -3125,6 +3332,7 @@ function unlockNextStage(idx) {
         });
         captureTaskQuestionState();
         renderTaskNavigationChips();
+        updateCoachAvailability();
     } else {
         finalizeProblem(
             currentStepAttemptStates.every(step => step.resolved && step.earnedCredit),

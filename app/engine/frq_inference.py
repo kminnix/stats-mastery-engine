@@ -9,6 +9,7 @@ from .inference_drills import PROCEDURE_NAMES, procedure_name_for_topic
 from .chi_square import generate_chi_problem
 from .linear_regression import generate_regression_problem
 from .reading_difficulty import ADVANCED_OPENERS, apply_reading_difficulty
+from .semantic_rubric import get_semantic_rubric_scorer
 
 
 FRQ_TOPICS = {
@@ -101,6 +102,71 @@ def _matches_context(text: str, keywords: List[str]) -> bool:
         if normalized_keyword and f" {normalized_keyword} " in normalized_text:
             return True
     return False
+
+
+def _semantic_context(text: str, data: Dict[str, Any], keywords: List[str]) -> bool:
+    return get_semantic_rubric_scorer().score_semantic_context(
+        text, data.get("parameter_description", ""), keywords
+    )["passed"]
+
+
+def _interprets_interval(text: str) -> bool:
+    return bool(re.search(
+        r"\b(?:captures?|contains?|includes?|estimates?)\b"
+        r"|\b(?:lies|falls|is)\s+(?:between|within|inside)\b",
+        text,
+    ))
+
+
+def _alternative_direction_ok(text: str, direction: str) -> bool:
+    if direction in ("<", ">"):
+        text = re.sub(
+            r"\b(?:not|no)\s+(?:less|lower|fewer|greater|higher|more)\b", "", text
+        )
+    else:
+        text = re.sub(r"\bnot\s+(?:different|differ(?:s)?)\b", "", text)
+    patterns = {
+        "<": r"(?<![<>=!])<(?![=])|\b(?:less|lower|fewer)\b",
+        ">": r"(?<![<>=!])>(?![=])|\b(?:greater|higher|more)\b",
+        "!=": r"!=|\b(?:different|differs?|not\s+equal)\b",
+    }
+    return bool(direction in patterns and re.search(patterns[direction], text))
+
+
+def _rubric_diagnostics(
+    results: Dict[str, Dict[str, str]], data: Dict[str, Any],
+    setup: str, conclusion: str, do_results: Dict[str, Optional[float]],
+    symbol: str, is_test: bool,
+) -> None:
+    scorer = get_semantic_rubric_scorer()
+    description = data.get("parameter_description", "")
+    if not str(data.get("frq_kind", "")).startswith("chi_"):
+        state_text = re.split(r"\bh\s*0\b|\bplan\s*:|\n", setup, maxsplit=1)[0]
+        sentences = re.split(r"(?<!\d)\.(?!\d)|;", state_text)
+        definitions = [
+            sentence for index, sentence in enumerate(sentences)
+            if index == 0 or re.search(
+                r"\b(?:let|parameter|represents?|denotes?|p|p1|mu|mu1|beta1)\b",
+                sentence,
+            )
+        ]
+        if any(scorer.analyze_parameter_attachment(
+            definition, symbol, description
+        )["sample_claim"] for definition in definitions):
+            results["state"]["score_code"] = "P" if results["state"]["score_code"] != "I" else "I"
+            results["state"]["feedback"] = "Define the population parameter, not a sample statistic."
+
+    entered_p = do_results.get("p_value")
+    decision = ("reject" if entered_p <= float(data["alpha"]) else "fail") if is_test and entered_p is not None else ""
+    direction = str(data.get("direction") or "") if is_test and not str(data.get("frq_kind", "")).startswith("chi_") else ""
+    analysis = scorer.analyze_conclusion_clauses(conclusion, decision, direction)
+    if not analysis["passed"]:
+        section = results["conclude"]
+        if section["score_code"] == "E":
+            section["score_code"] = "P"
+        section["feedback"] = analysis["feedback"]
+    for section in results.values():
+        section["score_label"] = _score_label(section["score_code"])
 
 
 def _extract_hypothesis_text(
@@ -714,13 +780,13 @@ def _parse_do_results(
                     do_text, stat_name, r"p\s*[- ]?\s*value|pval|p|df"
                 ),
                 "p_value": _extract_labeled_number(
-                    do_text, r"p\s*[- ]?\s*value|pval", r"z|t|df"
+                    do_text, r"p\s*[- ]?\s*value|pval", r"z|t|df|alpha"
                 ),
                 "df": _extract_labeled_number(do_text, "df"),
             }
             if result["p_value"] is None:
                 result["p_value"] = _extract_labeled_number(
-                    do_text, "p", r"z|t|df"
+                    do_text, "p", r"z|t|df|alpha"
                 )
             return result
         lower, upper = _parse_interval_bounds(do_text)
@@ -770,7 +836,7 @@ def _extended_do_results(
         return {
             "lower": lower if lower is not None else _parse_number(legacy_values.get("lower")),
             "upper": upper if upper is not None else _parse_number(legacy_values.get("upper")),
-            "df": _extract_labeled_number(normalized, "df")
+            "df": _extract_labeled_number(normalized, "df", r"l|u")
             if normalized else _parse_number(legacy_values.get("df")),
         }
     if kind.startswith("chi_"):
@@ -784,7 +850,7 @@ def _extended_do_results(
             normalized, statistic_label, other_result_label
         ) if normalized else _parse_number(legacy_values.get("stat")),
         "p_value": _extract_labeled_number(
-            normalized, p_value_label, r"df|chi2|t|z"
+            normalized, p_value_label, r"df|chi2|t|z|alpha"
         ) if normalized else _parse_number(legacy_values.get("p_value")),
         "df": _extract_labeled_number(
             normalized, "df", r"chi2|t|z|p\s*[- ]?\s*value|pval|\bp\b"
@@ -872,7 +938,11 @@ def _evaluate_extended_frq(
         context_words.extend(_keywords(data.get("alternative_statement", "")))
         if kind in ("chi_gof", "chi_homogeneity"):
             context_words.extend(["category", "distribution"])
-    context_ok = _matches_context(combined_setup, context_words)
+    context_ok = (
+        _matches_context(combined_setup, context_words)
+        or _semantic_context(state, data, context_words)
+        or _semantic_context(plan, data, context_words)
+    )
 
     if is_chi:
         hypothesis_source = (
@@ -932,6 +1002,7 @@ def _evaluate_extended_frq(
         elif kind == "chi_independence":
             null_semantics = (
                 "no association" in null_text
+                or "no relationship" in null_text
                 or "not associated" in null_text
                 or ("independent" in null_text and "not independent" not in null_text)
             )
@@ -945,6 +1016,10 @@ def _evaluate_extended_frq(
                 or (
                     "association" in alternative_text
                     and "no association" not in alternative_text
+                )
+                or (
+                    "relationship" in alternative_text
+                    and "no relationship" not in alternative_text
                 )
             )
         else:
@@ -973,7 +1048,12 @@ def _evaluate_extended_frq(
         )
     else:
         parameter = _clean(data["parameter_symbol"])
-        parameter_ok = _mentions_parameter(combined_setup, parameter) and context_ok
+        parameter_ok = context_ok and (
+            _mentions_parameter(combined_setup, parameter)
+            or get_semantic_rubric_scorer().analyze_parameter_attachment(
+                state, parameter, data.get("parameter_description", "")
+            )["passed"]
+        )
         if kind.endswith("_ci"):
             confidence = float(data["conf_level"])
             confidence_ok = (
@@ -1001,14 +1081,9 @@ def _evaluate_extended_frq(
                 and _contains_number(h0.group(1), null_value, 0.0005)
             )
             direction = str(data["direction"])
-            direction_tokens = {
-                "<": ("<", "less"),
-                ">": (">", "greater"),
-                "!=": ("!=", "different", "not equal"),
-            }
             alternative_ok = bool(
                 ha
-                and any(token in ha.group(1) for token in direction_tokens[direction])
+                and _alternative_direction_ok(ha.group(1), direction)
                 and _contains_number(ha.group(1), null_value, 0.0005)
             )
             state_code = _grade([parameter_ok, equality_ok, alternative_ok])
@@ -1143,16 +1218,22 @@ def _evaluate_extended_frq(
         conclusion_lower, conclusion_upper = _parse_interval_bounds(conclude)
         bounds_match = (
             conclusion_lower is not None and conclusion_upper is not None
-            and abs(conclusion_lower - float(data["ci_lower"])) <= 0.01
-            and abs(conclusion_upper - float(data["ci_upper"])) <= 0.01
+            and do_results["lower"] is not None and do_results["upper"] is not None
+            and abs(conclusion_lower - do_results["lower"]) <= 0.01
+            and abs(conclusion_upper - do_results["upper"]) <= 0.01
         )
         confidence = float(data["conf_level"])
         confidence_ok = (
             _contains_number(conclude, confidence, 0.01)
             and bool(re.search(r"\bconfident\b|\bconfidence\b", conclude))
         )
-        captures = any(word in conclude for word in ("capture", "contains", "contain", "includes"))
-        true_parameter = "true" in conclude and _matches_context(conclude, context_words)
+        captures = _interprets_interval(conclude)
+        attachment = get_semantic_rubric_scorer().analyze_parameter_attachment(
+            conclude, data["parameter_symbol"], data.get("parameter_description", "")
+        )
+        true_parameter = attachment["passed"] and (
+            _matches_context(conclude, context_words) or _semantic_context(conclude, data, context_words)
+        )
         conclude_code = _grade([
             bounds_match, confidence_ok, captures, true_parameter
         ])
@@ -1176,7 +1257,7 @@ def _evaluate_extended_frq(
         ))
         decision_ok = (says_reject and not says_fail) if expected_reject else says_fail
         comparison_terms = (
-            ("less than", "smaller than", "below", "<=", "at most")
+            ("less than", "smaller than", "below", "<", "at most")
             if expected_reject
             else ("greater than", "larger than", "above", ">", "exceeds")
         )
@@ -1191,24 +1272,9 @@ def _evaluate_extended_frq(
             and abs(conclusion_p - entered_p) <= 0.01
         )
         alpha_in_text = _contains_number(conclude, alpha, 0.005)
-        negative_evidence = any(
-            phrase in conclude
-            for phrase in (
-                "not convincing", "insufficient", "no convincing",
-                "not enough evidence",
-            )
-        )
-        positive_evidence = any(
-            phrase in conclude
-            for phrase in (
-                "convincing evidence", "sufficient evidence", "strong evidence",
-                "enough evidence",
-            )
-        ) or bool(re.search(r"\b(?:is|are)\s+convincing\b", conclude))
-        evidence_ok = (
-            not negative_evidence and positive_evidence
-            if expected_reject else negative_evidence
-        )
+        evidence_ok = get_semantic_rubric_scorer().analyze_conclusion_clauses(
+            conclude, "reject" if expected_reject else "fail", ""
+        )["evidence_ok"]
         if kind == "chi_independence":
             context_claim_ok = (
                 "not independent" in conclude
@@ -1220,6 +1286,10 @@ def _evaluate_extended_frq(
                 or (
                     "association" in conclude
                     and "no association" not in conclude
+                )
+                or (
+                    "relationship" in conclude
+                    and "no relationship" not in conclude
                 )
             )
         elif kind == "chi_homogeneity":
@@ -1238,11 +1308,11 @@ def _evaluate_extended_frq(
                 )
             )
         else:
-            context_claim_ok = any(
-                word in conclude for word in ("differ", "different", "greater", "less", "positive", "negative")
-            )
+            context_claim_ok = get_semantic_rubric_scorer().analyze_conclusion_clauses(
+                conclude, "", str(data["direction"])
+            )["direction_ok"]
         context_conclude_ok = (
-            _matches_context(conclude, context_words)
+            (_matches_context(conclude, context_words) or _semantic_context(conclude, data, context_words))
             and context_claim_ok
         )
         fatal = bool(re.search(r"\b(?:prove|proves|proved|proven)\b", conclude)) or bool(
@@ -1269,6 +1339,9 @@ def _evaluate_extended_frq(
         "do": {"score_code": do_code, "score_label": _score_label(do_code), "feedback": do_feedback},
         "conclude": {"score_code": conclude_code, "score_label": _score_label(conclude_code), "feedback": conclude_feedback},
     }
+    _rubric_diagnostics(
+        results, data, combined_setup, conclude, do_results, data["parameter_symbol"], is_test
+    )
     overall = _grade([item["score_code"] == "E" for item in results.values()])
     try:
         attempt = max(1, int(payload.get("attempt", 1)))
@@ -1322,8 +1395,15 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
     parameter = _clean(PARAMETER_SYMBOLS[topic])
     context_words = data.get("context_keywords") or _keywords(data.get("parameter_description", ""))
     context_ok = (
-        any(_clean(word) in combined_setup_text for word in context_words)
-        and _mentions_parameter(combined_setup_text, parameter)
+        (any(_clean(word) in combined_setup_text for word in context_words)
+         or _semantic_context(state, data, context_words)
+         or _semantic_context(plan, data, context_words))
+        and (
+            _mentions_parameter(combined_setup_text, parameter)
+            or get_semantic_rubric_scorer().analyze_parameter_attachment(
+                state, parameter, data.get("parameter_description", "")
+            )["passed"]
+        )
     )
     if topic.startswith("ht_"):
         h0 = re.search(
@@ -1339,8 +1419,7 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
             and _contains_number(h0.group(1), expected_null, 0.0005)
         )
         direction = str(data.get("direction", ""))
-        direction_tokens = {"<": ("<", "less"), ">": (">", "greater"), "!=": ("!=", "different", "not equal")}
-        alt_ok = bool(ha and any(token in ha.group(1) for token in direction_tokens.get(direction, ()))
+        alt_ok = bool(ha and _alternative_direction_ok(ha.group(1), direction)
                       and _contains_number(ha.group(1), expected_null, 0.0005))
         state_code = _grade([context_ok, equality_ok, alt_ok])
         state_feedback = _feedback(state_code, "Parameter and hypotheses are stated in context.",
@@ -1369,7 +1448,7 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
     ]
     context_in_response = any(
         _clean(word) in normalized_plan for word in context_words
-    )
+    ) or _semantic_context(normalized_plan, data, context_words)
     random_marker = r"\b(?:random|randomly|srs)\b"
     random_evidence = context_in_response or any(
         _contains_number(normalized_plan, float(size))
@@ -1456,7 +1535,7 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         says_fail = bool(re.search(r"(?:fail(?:ed)?\s+to\s+reject|do\s+not\s+reject|don't\s+reject|cannot\s+reject|can't\s+reject)", conclude))
         decision_ok = (says_reject and not says_fail) if expected_reject else says_fail
         comparison_term = any(term in conclude for term in (
-            ("less than", "smaller than", "below", "<=", "at most") if expected_reject
+            ("less than", "smaller than", "below", "<", "at most") if expected_reject
             else ("greater than", "larger than", "above", ">", "exceeds")
         ))
         comparison_ok = comparison_term and ("alpha" in conclude) and any(
@@ -1468,22 +1547,22 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
             entered_p is not None and conclusion_p is not None
             and abs(conclusion_p - entered_p) <= 0.01
         )
-        negative_evidence = any(phrase in conclude for phrase in (
-            "not convincing", "no convincing", "insufficient", "lack of convincing", "lack sufficient"
-        ))
-        evidence_ok = (
-            not negative_evidence and any(phrase in conclude for phrase in
-                ("convincing evidence", "sufficient evidence", "strong evidence", "enough evidence"))
-            if expected_reject else
-            negative_evidence or any(phrase in conclude for phrase in ("not enough evidence", "no sufficient evidence"))
-        )
+        evidence_ok = get_semantic_rubric_scorer().analyze_conclusion_clauses(
+            conclude, "reject" if expected_reject else "fail", ""
+        )["evidence_ok"]
         direction = str(data["direction"])
         direction_ok = any(term in conclude for term in {
             "<": ("less than", "lower than", "below"),
             ">": ("greater than", "higher than", "above"),
             "!=": ("different", "differs", "not equal"),
         }[direction])
-        context_conclude_ok = any(_clean(word) in conclude for word in context_words) and direction_ok
+        semantic_direction = get_semantic_rubric_scorer().analyze_conclusion_clauses(
+            conclude, "", direction
+        )["direction_ok"]
+        context_conclude_ok = (
+            any(_clean(word) in conclude for word in context_words)
+            or _semantic_context(conclude, data, context_words)
+        ) and (direction_ok or semantic_direction)
         fatal = (
             bool(re.search(r"\b(?:prove|proves|proved|proven)\b", conclude))
             or bool(re.search(r"\b(?:accept|accepting)\s+(?:h0|the null)\b|\bh0\s+is\s+true\b", conclude))
@@ -1506,8 +1585,14 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         )
         confidence_ok = _contains_number(conclude, confidence, 0.01)
         confidence_word_ok = bool(re.search(r"\bconfident\b|\bconfidence\b", conclude))
-        captures = any(word in conclude for word in ("capture", "contains", "contain", "includes"))
-        true_parameter = "true" in conclude and any(_clean(word) in conclude for word in context_words)
+        captures = _interprets_interval(conclude)
+        attachment = get_semantic_rubric_scorer().analyze_parameter_attachment(
+            conclude, parameter, data.get("parameter_description", "")
+        )
+        true_parameter = attachment["passed"] and (
+            any(_clean(word) in conclude for word in context_words)
+            or _semantic_context(conclude, data, context_words)
+        )
         sample_statistic_claim = bool(
             re.search(
                 r"\b(?:captures?|contains?|includes?)\b.{0,50}"
@@ -1560,6 +1645,9 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         "do": {"score_code": do_code, "score_label": _score_label(do_code), "feedback": do_feedback},
         "conclude": {"score_code": conclude_code, "score_label": _score_label(conclude_code), "feedback": conclude_feedback},
     }
+    _rubric_diagnostics(
+        results, data, combined_setup_text, conclude, do_results, parameter, topic.startswith("ht_")
+    )
     overall = _grade([item["score_code"] == "E" for item in results.values()])
     try:
         attempt = max(1, int(payload.get("attempt", 1)))

@@ -1,0 +1,2272 @@
+[
+  {
+    "id": "textbook_frq_ci_prop_1samp",
+    "topic": "frq_ci_prop_1samp",
+    "problem": {
+      "data": {
+        "se": 0.03456696399743547,
+        "critical": 1.645,
+        "point": 0.395,
+        "margin": 0.05686265577578134,
+        "lower": 0.3381,
+        "upper": 0.4519,
+        "confidence": 90,
+        "sample_sizes": [
+          200
+        ],
+        "x": 79,
+        "phat": 0.395,
+        "parameter_description": "the true proportion of circuit boards from the assembly line that pass final quality inspection",
+        "context_keywords": [
+          "circuit",
+          "boards",
+          "quality",
+          "inspection"
+        ],
+        "topic": "ci_prop_z",
+        "procedure_name": "1-Sample z-Interval for a Proportion",
+        "parameter_symbol": "p",
+        "n": 200,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.1,
+        "conf_level": 90,
+        "ci_lower": 0.3381,
+        "ci_upper": 0.4519
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the true proportion of circuit boards from the assembly line that pass final quality inspection. The parameter of interest is p, with a 90% confidence level.",
+      "plan_text": "1-Sample z-Interval for a Proportion. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 200 = 2000. The success/failure or expected-count checks are 79, 121; each is at least 10.",
+      "do_text": "Interval bounds: L = 0.3381, U = 0.4519.",
+      "conclude_text": "We are 90% confident that the interval from 0.3381 to 0.4519 captures the true proportion of circuit boards from the assembly line that pass final quality inspection."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ci_prop_2samp",
+    "topic": "frq_ci_prop_2samp",
+    "problem": {
+      "data": {
+        "se": 0.044372841627216913,
+        "critical": 1.645,
+        "point": -0.2383,
+        "margin": 0.073,
+        "lower": -0.3113,
+        "upper": -0.1653,
+        "confidence": 90,
+        "sample_sizes": [
+          200,
+          300
+        ],
+        "x1": 79,
+        "x2": 190,
+        "phat1": 0.395,
+        "phat2": 0.6333333333333333,
+        "parameter_description": "the difference in the true on-time arrival proportions for priority-lane bus trips minus standard-route bus trips",
+        "context_keywords": [
+          "city",
+          "bus",
+          "priority-lane",
+          "standard",
+          "route",
+          "on-time"
+        ],
+        "topic": "ci_prop_z_2samp",
+        "procedure_name": "2-Sample z-Interval for a Difference in Proportions",
+        "parameter_symbol": "p₁ - p₂",
+        "n1": 200,
+        "n2": 300,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.1,
+        "conf_level": 90,
+        "ci_lower": -0.3113,
+        "ci_upper": -0.1653
+      }
+    },
+    "sections": {
+      "state_text": "Let p₁ - p₂ represent the difference in the true on-time arrival proportions for priority-lane bus trips minus standard-route bus trips. The parameter of interest is p₁ - p₂, with a 90% confidence level.",
+      "plan_text": "2-Sample z-Interval for a Difference in Proportions. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 200 = 2000; 10 × 300 = 3000. The success/failure or expected-count checks are 79, 121, 190, 110; each is at least 10.",
+      "do_text": "Interval bounds: L = -0.3113, U = -0.1653.",
+      "conclude_text": "We are 90% confident that the interval from -0.3113 to -0.1653 captures the difference in the true on-time arrival proportions for priority-lane bus trips minus standard-route bus trips."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ci_mean_1samp",
+    "topic": "frq_ci_mean_1samp",
+    "problem": {
+      "data": {
+        "se": 3.475,
+        "critical": 2.131,
+        "point": 40.1,
+        "margin": 7.405225,
+        "lower": 32.69,
+        "upper": 47.51,
+        "confidence": 95,
+        "df": 15,
+        "sample_sizes": [
+          16
+        ],
+        "xbar": 40.1,
+        "s": 13.9,
+        "parameter_description": "the true mean daily commute time, in minutes, for city residents",
+        "context_keywords": [
+          "city",
+          "residents",
+          "daily",
+          "commute",
+          "minutes"
+        ],
+        "topic": "ci_mean_t",
+        "procedure_name": "1-Sample t-Interval for a Mean",
+        "parameter_symbol": "μ",
+        "n": 16,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.05,
+        "conf_level": 95,
+        "ci_lower": 32.69,
+        "ci_upper": 47.51
+      }
+    },
+    "sections": {
+      "state_text": "Let μ represent the true mean daily commute time, in minutes, for city residents. The parameter of interest is μ, with a 95% confidence level.",
+      "plan_text": "1-Sample t-Interval for a Mean. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 16 = 160. The population is assumed approximately normal, or the sample size supports the CLT: n = 16.",
+      "do_text": "Interval bounds: L = 32.6900, U = 47.5100; df = 15.",
+      "conclude_text": "We are 95% confident that the interval from 32.6900 to 47.5100 captures the true mean daily commute time, in minutes, for city residents."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ci_mean_2samp",
+    "topic": "frq_ci_mean_2samp",
+    "problem": {
+      "data": {
+        "se": 2.108085624446977,
+        "critical": 2.947,
+        "point": -5.1,
+        "margin": 6.21,
+        "lower": -11.31,
+        "upper": 1.11,
+        "confidence": 99,
+        "df": 15,
+        "sample_sizes": [
+          25,
+          16
+        ],
+        "xbar1": 35.4,
+        "xbar2": 40.5,
+        "s1": 6.4,
+        "s2": 6.7,
+        "parameter_description": "the difference in true mean tire tread lives, in thousands of miles, for the new compound minus the standard compound",
+        "context_keywords": [
+          "tires",
+          "tread",
+          "life",
+          "new",
+          "standard",
+          "compound"
+        ],
+        "topic": "ci_mean_t_2samp",
+        "procedure_name": "2-Sample t-Interval for a Difference in Means",
+        "parameter_symbol": "μ₁ - μ₂",
+        "n1": 25,
+        "n2": 16,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.01,
+        "conf_level": 99,
+        "ci_lower": -11.31,
+        "ci_upper": 1.11
+      }
+    },
+    "sections": {
+      "state_text": "Let μ₁ - μ₂ represent the difference in true mean tire tread lives, in thousands of miles, for the new compound minus the standard compound. The parameter of interest is μ₁ - μ₂, with a 99% confidence level.",
+      "plan_text": "2-Sample t-Interval for a Difference in Means. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 25 = 250; 10 × 16 = 160. The population is assumed approximately normal, or the sample size supports the CLT: n = 25, n = 16.",
+      "do_text": "Interval bounds: L = -11.3100, U = 1.1100; df = 15.",
+      "conclude_text": "We are 99% confident that the interval from -11.3100 to 1.1100 captures the difference in true mean tire tread lives, in thousands of miles, for the new compound minus the standard compound."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ht_prop_1samp",
+    "topic": "frq_ht_prop_1samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true population proportion of patients who respond to treatment",
+        "null_value": 0.4,
+        "sample_sizes": [
+          80
+        ],
+        "n": 80,
+        "alternative": "<",
+        "alternative_statement": "the true proportion of patients who respond to treatment is less than 0.4",
+        "stat": -4.792572378170203,
+        "stat_name": "z",
+        "test_statistic": -4.792572378170203,
+        "df": null,
+        "p_value": 8.232816985236608e-07,
+        "p_val": 8.232816985236608e-07,
+        "alpha": 0.025,
+        "decision": "Reject H0",
+        "expected_pval": 8.232816985236608e-07,
+        "expected_alpha": 0.025,
+        "expected_pval_op": "≤",
+        "expected_decision": "Reject H0",
+        "expected_evidence": "is convincing",
+        "expected_param": "the true population proportion of patients who respond to treatment",
+        "expected_dir": "is less than",
+        "expected_claim": 0.4,
+        "sample_statistic": 0.1375,
+        "standard_error": 0.05477225575051661,
+        "degrees_freedom": null,
+        "x": 11,
+        "p0": 0.4,
+        "phat": 0.1375,
+        "topic": "ht_prop_z",
+        "procedure_name": "1-Sample z-Test for a Proportion",
+        "parameter_symbol": "p",
+        "context_keywords": [
+          "patient",
+          "respond",
+          "to",
+          "treatment"
+        ],
+        "is_test": true,
+        "direction": "<",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the true population proportion of patients who respond to treatment. H₀: p = 0.4; Hₐ: p < 0.4.",
+      "plan_text": "1-Sample z-Test for a Proportion. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 80 = 800. The success/failure or expected-count checks are 32, 48; each is at least 10.",
+      "do_text": "z = -4.7926; P-value = 0.00000; Use the standard normal model.",
+      "conclude_text": "Since the P-value 0.00000 is less than or equal to α = 0.025, we reject H₀. There is convincing evidence that the true population proportion of patients who respond to treatment is less than 0.4."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ht_prop_2samp",
+    "topic": "frq_ht_prop_2samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true difference in the proportions of customers at Store A and customers at Store B who report being satisfied",
+        "null_value": 0,
+        "sample_sizes": [
+          300,
+          300
+        ],
+        "n": null,
+        "alternative": "<",
+        "alternative_statement": "the true proportion of customers at Store A who report being satisfied is less than that of customers at Store B",
+        "stat": -1.450371517086874,
+        "stat_name": "z",
+        "test_statistic": -1.450371517086874,
+        "df": null,
+        "p_value": 0.07347747272301731,
+        "p_val": 0.07347747272301731,
+        "alpha": 0.08,
+        "decision": "Reject H0",
+        "expected_pval": 0.07347747272301731,
+        "expected_alpha": 0.08,
+        "expected_pval_op": "≤",
+        "expected_decision": "Reject H0",
+        "expected_evidence": "is convincing",
+        "expected_param": "the true difference in the proportions of customers at Store A and customers at Store B who report being satisfied",
+        "expected_dir": "is less than",
+        "expected_claim": 0,
+        "sample_statistic": -0.05666666666666664,
+        "standard_error": 0.039070449191172606,
+        "degrees_freedom": null,
+        "n1": 300,
+        "n2": 300,
+        "x1": 185,
+        "x2": 202,
+        "phat1": 0.6166666666666667,
+        "phat2": 0.6733333333333333,
+        "pooled": 0.645,
+        "topic": "ht_prop_z_2samp",
+        "procedure_name": "2-Sample z-Test for a Difference in Proportions",
+        "parameter_symbol": "p₁ - p₂",
+        "context_keywords": [
+          "customer",
+          "at",
+          "store",
+          "customer",
+          "at",
+          "store",
+          "report",
+          "being",
+          "satisfied"
+        ],
+        "is_test": true,
+        "direction": "<",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let p₁ - p₂ represent the true difference in the proportions of customers at Store A and customers at Store B who report being satisfied. H₀: p₁ - p₂ = 0; Hₐ: p₁ - p₂ < 0.",
+      "plan_text": "2-Sample z-Test for a Difference in Proportions. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 300 = 3000; 10 × 300 = 3000. The success/failure or expected-count checks are 193.5, 106.5, 193.5, 106.5; each is at least 10.",
+      "do_text": "z = -1.4504; P-value = 0.07348; Use the standard normal model.",
+      "conclude_text": "Since the P-value 0.07348 is less than or equal to α = 0.08, we reject H₀. There is convincing evidence that the true difference in the proportions of customers at Store A and customers at Store B who report being satisfied is less than 0."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ht_mean_1samp",
+    "topic": "frq_ht_mean_1samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true population mean coffee machine fill volume",
+        "null_value": 75.0,
+        "sample_sizes": [
+          16
+        ],
+        "n": 16,
+        "alternative": "!=",
+        "alternative_statement": "the true mean coffee machine fill volume is different from 75 milliliters",
+        "stat": 1.0873786407766979,
+        "stat_name": "t",
+        "test_statistic": 1.0873786407766979,
+        "df": 15,
+        "p_value": 0.294033992243165,
+        "p_val": 0.294033992243165,
+        "alpha": 0.01,
+        "decision": "Fail to reject H0",
+        "expected_pval": 0.294033992243165,
+        "expected_alpha": 0.01,
+        "expected_pval_op": ">",
+        "expected_decision": "Fail to reject H0",
+        "expected_evidence": "is not convincing",
+        "expected_param": "the true population mean coffee machine fill volume",
+        "expected_dir": "differs from",
+        "expected_claim": 75.0,
+        "sample_statistic": 77.8,
+        "standard_error": 2.575,
+        "degrees_freedom": 15,
+        "mu0": 75.0,
+        "xbar": 77.8,
+        "s": 10.3,
+        "topic": "ht_mean_t",
+        "procedure_name": "1-Sample t-Test for a Mean",
+        "parameter_symbol": "μ",
+        "context_keywords": [
+          "coffee",
+          "machine",
+          "fill",
+          "volume"
+        ],
+        "is_test": true,
+        "direction": "!=",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let μ represent the true population mean coffee machine fill volume. H₀: μ = 75; Hₐ: μ ≠ 75.",
+      "plan_text": "1-Sample t-Test for a Mean. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 16 = 160. The population is assumed approximately normal, or the sample size supports the CLT: n = 16.",
+      "do_text": "t = 1.0874; P-value = 0.29403; df = 15.",
+      "conclude_text": "Since the P-value 0.29403 is greater than α = 0.01, we fail to reject H₀. There is not convincing evidence that the true population mean coffee machine fill volume differs from 75."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ht_mean_2samp",
+    "topic": "frq_ht_mean_2samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true difference in mean test scores between students taught with Method A and students taught with Method B",
+        "null_value": 0,
+        "sample_sizes": [
+          25,
+          20
+        ],
+        "n": null,
+        "alternative": "!=",
+        "alternative_statement": "the true mean test scores for students taught with Method A is different from that for students taught with Method B",
+        "stat": -1.884950020832034,
+        "stat_name": "t",
+        "test_statistic": -1.884950020832034,
+        "df": 19,
+        "p_value": 0.07482600273970419,
+        "p_val": 0.07482600273970419,
+        "alpha": 0.04,
+        "decision": "Fail to reject H0",
+        "expected_pval": 0.07482600273970419,
+        "expected_alpha": 0.04,
+        "expected_pval_op": ">",
+        "expected_decision": "Fail to reject H0",
+        "expected_evidence": "is not convincing",
+        "expected_param": "the true difference in mean test scores between students taught with Method A and students taught with Method B",
+        "expected_dir": "differs from",
+        "expected_claim": 0,
+        "sample_statistic": -4.899999999999999,
+        "standard_error": 2.5995384205662355,
+        "degrees_freedom": 19,
+        "n1": 25,
+        "n2": 20,
+        "xbar1": 58.6,
+        "xbar2": 63.5,
+        "s1": 10.7,
+        "s2": 6.6,
+        "topic": "ht_mean_t_2samp",
+        "procedure_name": "2-Sample t-Test for a Difference in Means",
+        "parameter_symbol": "μ₁ - μ₂",
+        "context_keywords": [
+          "score",
+          "student",
+          "taught",
+          "method",
+          "student",
+          "taught",
+          "method"
+        ],
+        "is_test": true,
+        "direction": "!=",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let μ₁ - μ₂ represent the true difference in mean test scores between students taught with Method A and students taught with Method B. H₀: μ₁ - μ₂ = 0; Hₐ: μ₁ - μ₂ ≠ 0.",
+      "plan_text": "2-Sample t-Test for a Difference in Means. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 25 = 250; 10 × 20 = 200. The population is assumed approximately normal, or the sample size supports the CLT: n = 25, n = 20.",
+      "do_text": "t = -1.8850; P-value = 0.07483; df = 19.",
+      "conclude_text": "Since the P-value 0.07483 is greater than α = 0.04, we fail to reject H₀. There is not convincing evidence that the true difference in mean test scores between students taught with Method A and students taught with Method B differs from 0."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ci_matched_pairs",
+    "topic": "frq_ci_matched_pairs",
+    "problem": {
+      "data": {
+        "se": 0.44000000000000006,
+        "critical": 1.711,
+        "point": 6.3,
+        "margin": 0.75,
+        "lower": 5.55,
+        "upper": 7.05,
+        "confidence": 90,
+        "df": 24,
+        "n": 25,
+        "sample_sizes": [
+          25
+        ],
+        "population_size": 500,
+        "parameter_description": "the true mean paired difference in student exam scores (after tutoring minus before tutoring)",
+        "context_keywords": [
+          "paired",
+          "student",
+          "exam",
+          "scores"
+        ],
+        "topic": "ci_matched_pairs_t",
+        "procedure_name": "Matched Pairs t-Interval for Mean Difference",
+        "parameter_symbol": "μ_diff",
+        "frq_kind": "matched_ci",
+        "conf_level": 90,
+        "ci_lower": 5.55,
+        "ci_upper": 7.05,
+        "is_test": false
+      }
+    },
+    "sections": {
+      "state_text": "Let μ_diff represent the true mean paired difference in student exam scores (after tutoring minus before tutoring). The confidence level is 90%.",
+      "plan_text": "Matched Pairs t-Interval for Mean Difference. The observations are matched pairs from a random sample. For independence, n = 25 ≤ 0.10N = 50. The paired differences show no strong skewness or outliers.",
+      "do_text": "df = 24; Interval bounds: L = 5.5500, U = 7.0500.",
+      "conclude_text": "We are 90% confident that the interval from 5.5500 to 7.0500 captures the true mean paired difference in student exam scores (after tutoring minus before tutoring)."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ht_matched_pairs",
+    "topic": "frq_ht_matched_pairs",
+    "problem": {
+      "data": {
+        "parameter_description": "the true mean paired difference in tire tread depth (after minus before)",
+        "null_value": 0,
+        "sample_sizes": [
+          18
+        ],
+        "n": 18,
+        "alternative": "!=",
+        "alternative_statement": "the true mean paired difference in tire tread depth (after minus before) is different from zero",
+        "stat": 0.9642365197998375,
+        "stat_name": "t",
+        "test_statistic": 0.9642365197998375,
+        "df": 17,
+        "p_value": 0.3484443522918612,
+        "p_val": 0.3484443522918612,
+        "alpha": 0.04,
+        "decision": "Fail to reject H0",
+        "expected_pval": 0.3484443522918612,
+        "expected_alpha": 0.04,
+        "expected_pval_op": ">",
+        "expected_decision": "Fail to reject H0",
+        "expected_evidence": "is not convincing",
+        "expected_param": "the true mean paired difference in tire tread depth (after minus before)",
+        "expected_dir": "differs from",
+        "expected_claim": 0,
+        "sample_statistic": 0.5,
+        "standard_error": 0.5185449728701349,
+        "degrees_freedom": 17,
+        "population_size": 360,
+        "context_keywords": [
+          "tire tread depth",
+          "before rotation",
+          "after rotation"
+        ],
+        "topic": "ht_matched_pairs_t",
+        "procedure_name": "Matched Pairs t-Test for Mean Difference",
+        "parameter_symbol": "μ_diff",
+        "frq_kind": "matched_ht",
+        "direction": "!=",
+        "is_test": true
+      }
+    },
+    "sections": {
+      "state_text": "Let μ_diff represent the true mean paired difference in tire tread depth (after minus before). H₀: μ_diff = 0; Hₐ: μ_diff ≠ 0.",
+      "plan_text": "Matched Pairs t-Test for Mean Difference. The observations are matched pairs from a random sample. For independence, n = 18 ≤ 0.10N = 36. The paired differences show no strong skewness or outliers.",
+      "do_text": "t = 0.9642; P-value = 0.34844; df = 17.",
+      "conclude_text": "Since the P-value 0.34844 is greater than α = 0.04, we fail to reject H₀. There is not convincing evidence that the true mean paired difference in tire tread depth (after minus before) is different from zero."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_chi_gof",
+    "topic": "frq_chi_gof",
+    "problem": {
+      "data": {
+        "expected_pval": 0.11071917014741932,
+        "expected_alpha": 0.05,
+        "expected_decision": "fail to reject H0",
+        "alternative": "different",
+        "parameter_description": "M&M's",
+        "alternative_statement": "at least one category proportion for M&M's differs from the claimed distribution",
+        "null_statement": "the category proportions for M&M's match the claimed distribution",
+        "sample_sizes": [
+          231
+        ],
+        "n": 231,
+        "population_size": 4620,
+        "df": 5,
+        "statistic": 8.958791208791208,
+        "p_value": 0.11071917014741932,
+        "alpha": 0.05,
+        "expected_counts": [
+          30.03,
+          32.34,
+          30.03,
+          46.2,
+          55.44,
+          36.96
+        ],
+        "minimum_expected_count": 30.03,
+        "row_count": 6,
+        "column_count": 1,
+        "topic": "chi_gof",
+        "procedure_name": "Chi-Square Goodness-of-Fit Test",
+        "parameter_symbol": "distribution",
+        "context_keywords": [
+          "mm",
+          "color",
+          "breakdown",
+          "blue",
+          "13",
+          "brown",
+          "14",
+          "green",
+          "orange",
+          "20",
+          "red",
+          "category",
+          "match",
+          "claimed",
+          "distribution",
+          "at",
+          "least",
+          "one",
+          "differ"
+        ],
+        "frq_kind": "chi_gof",
+        "stat": 8.958791208791208,
+        "p_val": 0.11071917014741932,
+        "is_test": true
+      }
+    },
+    "sections": {
+      "state_text": "H₀: the category proportions for M&M's match the claimed distribution. Hₐ: at least one category proportion for M&M's differs from the claimed distribution.",
+      "plan_text": "Chi-Square Goodness-of-Fit Test. The sample design is random. The 10% checks are n = 231 ≤ 0.10N = 462. Expected counts: E_min = 30.03 ≥ 5; all expected counts (30.03, 32.34, 30.03, 46.20, 55.44, 36.96) are at least 5.",
+      "do_text": "df = 5; χ² = 8.9588; P-value = 0.11072.",
+      "conclude_text": "Since the P-value 0.11072 is greater than α = 0.05, we fail to reject H₀. There is not convincing evidence that at least one category proportion for M&M's differs from the claimed distribution."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_chi_independence",
+    "topic": "frq_chi_independence",
+    "problem": {
+      "data": {
+        "expected_pval": 0.18984992370193532,
+        "expected_alpha": 0.01,
+        "expected_decision": "fail to reject H0",
+        "alternative": "different",
+        "parameter_description": "major housing type college students",
+        "alternative_statement": "major and housing type are associated (not independent) in the population of college students (the distribution differs from the null hypothesis)",
+        "null_statement": "major and housing type are independent in the population of college students",
+        "sample_sizes": [
+          194
+        ],
+        "population_sizes": [
+          3880
+        ],
+        "n": 194,
+        "population_size": 3880,
+        "df": 2,
+        "statistic": 3.3230427883808926,
+        "p_value": 0.18984992370193532,
+        "alpha": 0.01,
+        "expected_counts": [
+          37.99484536082474,
+          35.649484536082475,
+          17.355670103092784,
+          43.00515463917526,
+          40.350515463917525,
+          19.644329896907216
+        ],
+        "minimum_expected_count": 17.355670103092784,
+        "row_count": 2,
+        "column_count": 3,
+        "topic": "chi_independence",
+        "procedure_name": "Chi-Square Test for Independence",
+        "parameter_symbol": "association",
+        "context_keywords": [
+          "major",
+          "housing",
+          "type",
+          "college",
+          "student",
+          "by",
+          "contain",
+          "3880",
+          "individual",
+          "at",
+          "alpha",
+          "01",
+          "independent",
+          "associated",
+          "not",
+          "distribution",
+          "differ"
+        ],
+        "frq_kind": "chi_independence",
+        "stat": 3.3230427883808926,
+        "p_val": 0.18984992370193532,
+        "is_test": true
+      }
+    },
+    "sections": {
+      "state_text": "H₀: major and housing type are independent in the population of college students. Hₐ: major and housing type are associated (not independent) in the population of college students (the distribution differs from the null hypothesis).",
+      "plan_text": "Chi-Square Test for Independence. The sample design is random. The 10% checks are n = 194 ≤ 0.10N = 388. Expected counts: E_min = 17.36 ≥ 5; all expected counts (37.99, 35.65, 17.36, 43.01, 40.35, 19.64) are at least 5.",
+      "do_text": "df = 2; χ² = 3.3230; P-value = 0.18985.",
+      "conclude_text": "Since the P-value 0.18985 is greater than α = 0.01, we fail to reject H₀. There is not convincing evidence that major and housing type are associated (not independent) in the population of college students (the distribution differs from the null hypothesis)."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_chi_homogeneity",
+    "topic": "frq_chi_homogeneity",
+    "problem": {
+      "data": {
+        "expected_pval": 1.5362701312675146e-06,
+        "expected_alpha": 0.01,
+        "expected_decision": "reject H0",
+        "alternative": "different",
+        "parameter_description": "treatment group recovery outcome patients",
+        "alternative_statement": "the distribution of recovery outcome differs across the treatment group populations (the distribution differs from the null hypothesis)",
+        "null_statement": "the distribution of recovery outcome is the same across the treatment group populations",
+        "sample_sizes": [
+          148,
+          60
+        ],
+        "population_sizes": [
+          2960,
+          1200
+        ],
+        "n": null,
+        "population_size": null,
+        "df": 2,
+        "statistic": 26.77230614398182,
+        "p_value": 1.5362701312675146e-06,
+        "alpha": 0.01,
+        "expected_counts": [
+          68.3076923076923,
+          53.36538461538461,
+          26.326923076923077,
+          27.692307692307693,
+          21.634615384615383,
+          10.673076923076923
+        ],
+        "minimum_expected_count": 10.673076923076923,
+        "row_count": 2,
+        "column_count": 3,
+        "topic": "chi_homogeneity",
+        "procedure_name": "Chi-Square Test for Homogeneity",
+        "parameter_symbol": "distribution",
+        "context_keywords": [
+          "treatment",
+          "recovery",
+          "outcome",
+          "patient",
+          "independent",
+          "size",
+          "2960",
+          "1200",
+          "at",
+          "alpha",
+          "01",
+          "distribution",
+          "same",
+          "differ",
+          "category"
+        ],
+        "frq_kind": "chi_homogeneity",
+        "stat": 26.77230614398182,
+        "p_val": 1.5362701312675146e-06,
+        "is_test": true
+      }
+    },
+    "sections": {
+      "state_text": "H₀: the distribution of recovery outcome is the same across the treatment group populations. Hₐ: the distribution of recovery outcome differs across the treatment group populations (the distribution differs from the null hypothesis).",
+      "plan_text": "Chi-Square Test for Homogeneity. The sample design is random. The 10% checks are n1 = 148 ≤ 0.10N1 = 296; n2 = 60 ≤ 0.10N2 = 120. Expected counts: E_min = 10.67 ≥ 5; all expected counts (68.31, 53.37, 26.33, 27.69, 21.63, 10.67) are at least 5.",
+      "do_text": "df = 2; χ² = 26.7723; P-value = 0.00000.",
+      "conclude_text": "Since the P-value 0.00000 is less than or equal to α = 0.01, we reject H₀. There is convincing evidence that the distribution of recovery outcome differs across the treatment group populations (the distribution differs from the null hypothesis)."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ci_slope",
+    "topic": "frq_ci_slope",
+    "problem": {
+      "data": {
+        "n": 30,
+        "sample_sizes": [
+          30
+        ],
+        "population_size": 600,
+        "degrees_freedom": 28,
+        "df": 28,
+        "slope": 1.432,
+        "standard_error": 0.827,
+        "confidence": 95.0,
+        "lower": -0.2620327062646679,
+        "upper": 3.1260327062646676,
+        "parameter_description": "the true slope of the population regression line relating work experience and salary",
+        "context_keywords": [
+          "work",
+          "experience",
+          "salary"
+        ],
+        "topic": "reg_slope_ci",
+        "procedure_name": "Linear Regression t-Interval for Slope",
+        "parameter_symbol": "β₁",
+        "frq_kind": "slope_ci",
+        "conf_level": 95.0,
+        "ci_lower": -0.2620327062646679,
+        "ci_upper": 3.1260327062646676,
+        "is_test": false
+      }
+    },
+    "sections": {
+      "state_text": "Let β₁ represent the true slope of the population regression line relating work experience and salary. The confidence level is 95%.",
+      "plan_text": "Linear Regression t-Interval for Slope. The sample is random. LINER: the relationship is linear; for independence, n = 30 ≤ 0.10N = 60; residuals are normal; equal variance; and the sample is random.",
+      "do_text": "df = 28; Interval bounds: L = -0.2620, U = 3.1260.",
+      "conclude_text": "We are 95% confident that the interval from -0.2620 to 3.1260 captures the true slope of the population regression line relating work experience and salary."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "textbook_frq_ht_slope",
+    "topic": "frq_ht_slope",
+    "problem": {
+      "data": {
+        "expected_pval": 0.10813665795440708,
+        "expected_alpha": 0.05,
+        "expected_pval_op": ">",
+        "expected_decision": "fail to reject H₀",
+        "expected_evidence": "is not convincing",
+        "expected_claim": "the true slope relating vehicle mileage to vehicle price is negative",
+        "alternative": "<",
+        "direction": "<",
+        "n": 20,
+        "sample_sizes": [
+          20
+        ],
+        "population_size": 400,
+        "df": 18,
+        "stat": -1.28152260111023,
+        "test_statistic": -1.28152260111023,
+        "stat_name": "t",
+        "p_value": 0.10813665795440708,
+        "p_val": 0.10813665795440708,
+        "alpha": 0.05,
+        "null_value": 0,
+        "parameter_description": "the true slope of the population regression line relating vehicle mileage to vehicle price",
+        "context_keywords": [
+          "vehicle mileage",
+          "vehicle price"
+        ],
+        "alternative_statement": "the true slope relating vehicle mileage to vehicle price is less than 0",
+        "topic": "reg_slope_test",
+        "procedure_name": "Linear Regression t-Test for Slope",
+        "parameter_symbol": "β₁",
+        "frq_kind": "slope_ht",
+        "is_test": true
+      }
+    },
+    "sections": {
+      "state_text": "Let β₁ represent the true slope of the population regression line relating vehicle mileage to vehicle price. H₀: β₁ = 0; Hₐ: β₁ < 0.",
+      "plan_text": "Linear Regression t-Test for Slope. The sample is random. LINER: the relationship is linear; for independence, n = 20 ≤ 0.10N = 40; residuals are normal; equal variance; and the sample is random.",
+      "do_text": "t = -1.2815; P-value = 0.10814; df = 18.",
+      "conclude_text": "Since the P-value 0.10814 is greater than α = 0.05, we fail to reject H₀. There is not convincing evidence that the true slope relating vehicle mileage to vehicle price is less than 0."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "informal_frq_ci_prop_1samp",
+    "topic": "frq_ci_prop_1samp",
+    "problem": {
+      "data": {
+        "se": 0.03456696399743547,
+        "critical": 1.645,
+        "point": 0.395,
+        "margin": 0.05686265577578134,
+        "lower": 0.3381,
+        "upper": 0.4519,
+        "confidence": 90,
+        "sample_sizes": [
+          200
+        ],
+        "x": 79,
+        "phat": 0.395,
+        "parameter_description": "the true proportion of circuit boards from the assembly line that pass final quality inspection",
+        "context_keywords": [
+          "quality",
+          "inspection"
+        ],
+        "topic": "ci_prop_z",
+        "procedure_name": "1-Sample z-Interval for a Proportion",
+        "parameter_symbol": "p",
+        "n": 200,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.1,
+        "conf_level": 90,
+        "ci_lower": 0.3381,
+        "ci_upper": 0.4519
+      }
+    },
+    "sections": {
+      "state_text": "Okay, let p represent the true percentage of boards from the assembly line that pass final checks, and the parameter of interest is p, with a 90% confidence level.",
+      "plan_text": "1-Sample z-Interval for a Proportion, and the samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 200 = 2000. The success/failure or expected-count checks are 79, 121; each is at least 10.",
+      "do_text": "Interval bounds: L = 0.3381, U = 0.4519.",
+      "conclude_text": "We are 90% confident that the interval from 0.3381 to 0.4519 captures the true percentage of boards from the assembly line that pass final checks."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "informal_frq_ci_prop_2samp",
+    "topic": "frq_ci_prop_2samp",
+    "problem": {
+      "data": {
+        "se": 0.044372841627216913,
+        "critical": 1.645,
+        "point": -0.2383,
+        "margin": 0.073,
+        "lower": -0.3113,
+        "upper": -0.1653,
+        "confidence": 90,
+        "sample_sizes": [
+          200,
+          300
+        ],
+        "x1": 79,
+        "x2": 190,
+        "phat1": 0.395,
+        "phat2": 0.6333333333333333,
+        "parameter_description": "the difference in the true on-time arrival proportions for priority-lane bus trips minus standard-route bus trips",
+        "context_keywords": [
+          "city",
+          "bus",
+          "priority-lane",
+          "standard",
+          "route",
+          "on-time"
+        ],
+        "topic": "ci_prop_z_2samp",
+        "procedure_name": "2-Sample z-Interval for a Difference in Proportions",
+        "parameter_symbol": "p₁ - p₂",
+        "n1": 200,
+        "n2": 300,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.1,
+        "conf_level": 90,
+        "ci_lower": -0.3113,
+        "ci_upper": -0.1653
+      }
+    },
+    "sections": {
+      "state_text": "Okay, let p₁ - p₂ represent the difference in the true on-time arrival percentages for priority-lane bus trips minus standard-route bus trips, and the parameter of interest is p₁ - p₂, with a 90% confidence level.",
+      "plan_text": "2-Sample z-Interval for a Difference in Proportions, and the samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 200 = 2000; 10 × 300 = 3000. The success/failure or expected-count checks are 79, 121, 190, 110; each is at least 10.",
+      "do_text": "Interval bounds: L = -0.3113, U = -0.1653.",
+      "conclude_text": "We are 90% confident that the interval from -0.3113 to -0.1653 captures the difference in the true on-time arrival percentages for priority-lane bus trips minus standard-route bus trips."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "informal_frq_ci_mean_1samp",
+    "topic": "frq_ci_mean_1samp",
+    "problem": {
+      "data": {
+        "se": 3.475,
+        "critical": 2.131,
+        "point": 40.1,
+        "margin": 7.405225,
+        "lower": 32.69,
+        "upper": 47.51,
+        "confidence": 95,
+        "df": 15,
+        "sample_sizes": [
+          16
+        ],
+        "xbar": 40.1,
+        "s": 13.9,
+        "parameter_description": "the true mean daily commute time, in minutes, for city residents",
+        "context_keywords": [
+          "city",
+          "residents",
+          "daily",
+          "commute",
+          "minutes"
+        ],
+        "topic": "ci_mean_t",
+        "procedure_name": "1-Sample t-Interval for a Mean",
+        "parameter_symbol": "μ",
+        "n": 16,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.05,
+        "conf_level": 95,
+        "ci_lower": 32.69,
+        "ci_upper": 47.51
+      }
+    },
+    "sections": {
+      "state_text": "Okay, let μ represent the true average daily commute time, in minutes, for city residents, and the parameter of interest is μ, with a 95% confidence level.",
+      "plan_text": "1-Sample t-Interval for a Mean, and the samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 16 = 160. The population is assumed approximately normal, or the sample size supports the CLT: n = 16.",
+      "do_text": "Interval bounds: L = 32.6900, U = 47.5100; df = 15.",
+      "conclude_text": "We are 95% confident that the interval from 32.6900 to 47.5100 captures the true average daily commute time, in minutes, for city residents."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "informal_frq_ci_mean_2samp",
+    "topic": "frq_ci_mean_2samp",
+    "problem": {
+      "data": {
+        "se": 2.108085624446977,
+        "critical": 2.947,
+        "point": -5.1,
+        "margin": 6.21,
+        "lower": -11.31,
+        "upper": 1.11,
+        "confidence": 99,
+        "df": 15,
+        "sample_sizes": [
+          25,
+          16
+        ],
+        "xbar1": 35.4,
+        "xbar2": 40.5,
+        "s1": 6.4,
+        "s2": 6.7,
+        "parameter_description": "the difference in true mean tire tread lives, in thousands of miles, for the new compound minus the standard compound",
+        "context_keywords": [
+          "tires",
+          "tread",
+          "life",
+          "new",
+          "standard",
+          "compound"
+        ],
+        "topic": "ci_mean_t_2samp",
+        "procedure_name": "2-Sample t-Interval for a Difference in Means",
+        "parameter_symbol": "μ₁ - μ₂",
+        "n1": 25,
+        "n2": 16,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.01,
+        "conf_level": 99,
+        "ci_lower": -11.31,
+        "ci_upper": 1.11
+      }
+    },
+    "sections": {
+      "state_text": "Okay, let μ₁ - μ₂ represent the difference in true average tire tread lives, in thousands of miles, for the new compound minus the standard compound, and the parameter of interest is μ₁ - μ₂, with a 99% confidence level.",
+      "plan_text": "2-Sample t-Interval for a Difference in Means, and the samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 25 = 250; 10 × 16 = 160. The population is assumed approximately normal, or the sample size supports the CLT: n = 25, n = 16.",
+      "do_text": "Interval bounds: L = -11.3100, U = 1.1100; df = 15.",
+      "conclude_text": "We are 99% confident that the interval from -11.3100 to 1.1100 captures the difference in true average tire tread lives, in thousands of miles, for the new compound minus the standard compound."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "informal_frq_ci_matched_pairs",
+    "topic": "frq_ci_matched_pairs",
+    "problem": {
+      "data": {
+        "se": 0.44000000000000006,
+        "critical": 1.711,
+        "point": 6.3,
+        "margin": 0.75,
+        "lower": 5.55,
+        "upper": 7.05,
+        "confidence": 90,
+        "df": 24,
+        "n": 25,
+        "sample_sizes": [
+          25
+        ],
+        "population_size": 500,
+        "parameter_description": "the true mean paired difference in student exam scores (after tutoring minus before tutoring)",
+        "context_keywords": [
+          "paired",
+          "student",
+          "exam",
+          "scores"
+        ],
+        "topic": "ci_matched_pairs_t",
+        "procedure_name": "Matched Pairs t-Interval for Mean Difference",
+        "parameter_symbol": "μ_diff",
+        "frq_kind": "matched_ci",
+        "conf_level": 90,
+        "ci_lower": 5.55,
+        "ci_upper": 7.05,
+        "is_test": false
+      }
+    },
+    "sections": {
+      "state_text": "Okay, let μ_diff represent the true average paired difference in student exam scores (after tutoring minus before tutoring). The confidence level is 90%.",
+      "plan_text": "Matched Pairs t-Interval for Mean Difference. The observations are matched pairs from a random sample. For independence, n = 25 ≤ 0.10N = 50. The paired differences show no strong skewness or outliers.",
+      "do_text": "df = 24; Interval bounds: L = 5.5500, U = 7.0500.",
+      "conclude_text": "We are 90% confident that the interval from 5.5500 to 7.0500 captures the true average paired difference in student exam scores (after tutoring minus before tutoring)."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "conditions_in_state_frq_ci_prop_1samp",
+    "topic": "frq_ci_prop_1samp",
+    "problem": {
+      "data": {
+        "se": 0.03456696399743547,
+        "critical": 1.645,
+        "point": 0.395,
+        "margin": 0.05686265577578134,
+        "lower": 0.3381,
+        "upper": 0.4519,
+        "confidence": 90,
+        "sample_sizes": [
+          200
+        ],
+        "x": 79,
+        "phat": 0.395,
+        "parameter_description": "the true proportion of circuit boards from the assembly line that pass final quality inspection",
+        "context_keywords": [
+          "circuit",
+          "boards",
+          "quality",
+          "inspection"
+        ],
+        "topic": "ci_prop_z",
+        "procedure_name": "1-Sample z-Interval for a Proportion",
+        "parameter_symbol": "p",
+        "n": 200,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.1,
+        "conf_level": 90,
+        "ci_lower": 0.3381,
+        "ci_upper": 0.4519
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the true proportion of circuit boards from the assembly line that pass final quality inspection. The parameter of interest is p, with a 90% confidence level.  The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 200 = 2000. The success/failure or expected-count checks are 79, 121; each is at least 10.",
+      "plan_text": "1-Sample z-Interval for a Proportion.",
+      "do_text": "Interval bounds: L = 0.3381, U = 0.4519.",
+      "conclude_text": "We are 90% confident that the interval from 0.3381 to 0.4519 captures the true proportion of circuit boards from the assembly line that pass final quality inspection."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "conditions_in_state_frq_ht_mean_2samp",
+    "topic": "frq_ht_mean_2samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true difference in mean test scores between students taught with Method A and students taught with Method B",
+        "null_value": 0,
+        "sample_sizes": [
+          25,
+          20
+        ],
+        "n": null,
+        "alternative": "!=",
+        "alternative_statement": "the true mean test scores for students taught with Method A is different from that for students taught with Method B",
+        "stat": -1.884950020832034,
+        "stat_name": "t",
+        "test_statistic": -1.884950020832034,
+        "df": 19,
+        "p_value": 0.07482600273970419,
+        "p_val": 0.07482600273970419,
+        "alpha": 0.04,
+        "decision": "Fail to reject H0",
+        "expected_pval": 0.07482600273970419,
+        "expected_alpha": 0.04,
+        "expected_pval_op": ">",
+        "expected_decision": "Fail to reject H0",
+        "expected_evidence": "is not convincing",
+        "expected_param": "the true difference in mean test scores between students taught with Method A and students taught with Method B",
+        "expected_dir": "differs from",
+        "expected_claim": 0,
+        "sample_statistic": -4.899999999999999,
+        "standard_error": 2.5995384205662355,
+        "degrees_freedom": 19,
+        "n1": 25,
+        "n2": 20,
+        "xbar1": 58.6,
+        "xbar2": 63.5,
+        "s1": 10.7,
+        "s2": 6.6,
+        "topic": "ht_mean_t_2samp",
+        "procedure_name": "2-Sample t-Test for a Difference in Means",
+        "parameter_symbol": "μ₁ - μ₂",
+        "context_keywords": [
+          "score",
+          "student",
+          "taught",
+          "method",
+          "student",
+          "taught",
+          "method"
+        ],
+        "is_test": true,
+        "direction": "!=",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let μ₁ - μ₂ represent the true difference in mean test scores between students taught with Method A and students taught with Method B. H₀: μ₁ - μ₂ = 0; Hₐ: μ₁ - μ₂ ≠ 0.  The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 25 = 250; 10 × 20 = 200. The population is assumed approximately normal, or the sample size supports the CLT: n = 25, n = 20.",
+      "plan_text": "2-Sample t-Test for a Difference in Means.",
+      "do_text": "t = -1.8850; P-value = 0.07483; df = 19.",
+      "conclude_text": "Since the P-value 0.07483 is greater than α = 0.04, we fail to reject H₀. There is not convincing evidence that the true difference in mean test scores between students taught with Method A and students taught with Method B differs from 0."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "conditions_in_state_frq_chi_gof",
+    "topic": "frq_chi_gof",
+    "problem": {
+      "data": {
+        "expected_pval": 0.11071917014741932,
+        "expected_alpha": 0.05,
+        "expected_decision": "fail to reject H0",
+        "alternative": "different",
+        "parameter_description": "M&M's",
+        "alternative_statement": "at least one category proportion for M&M's differs from the claimed distribution",
+        "null_statement": "the category proportions for M&M's match the claimed distribution",
+        "sample_sizes": [
+          231
+        ],
+        "n": 231,
+        "population_size": 4620,
+        "df": 5,
+        "statistic": 8.958791208791208,
+        "p_value": 0.11071917014741932,
+        "alpha": 0.05,
+        "expected_counts": [
+          30.03,
+          32.34,
+          30.03,
+          46.2,
+          55.44,
+          36.96
+        ],
+        "minimum_expected_count": 30.03,
+        "row_count": 6,
+        "column_count": 1,
+        "topic": "chi_gof",
+        "procedure_name": "Chi-Square Goodness-of-Fit Test",
+        "parameter_symbol": "distribution",
+        "context_keywords": [
+          "mm",
+          "color",
+          "breakdown",
+          "blue",
+          "13",
+          "brown",
+          "14",
+          "green",
+          "orange",
+          "20",
+          "red",
+          "category",
+          "match",
+          "claimed",
+          "distribution",
+          "at",
+          "least",
+          "one",
+          "differ"
+        ],
+        "frq_kind": "chi_gof",
+        "stat": 8.958791208791208,
+        "p_val": 0.11071917014741932,
+        "is_test": true
+      }
+    },
+    "sections": {
+      "state_text": "H₀: the category proportions for M&M's match the claimed distribution. Hₐ: at least one category proportion for M&M's differs from the claimed distribution.  The sample design is random. The 10% checks are n = 231 ≤ 0.10N = 462. Expected counts: E_min = 30.03 ≥ 5; all expected counts (30.03, 32.34, 30.03, 46.20, 55.44, 36.96) are at least 5.",
+      "plan_text": "Chi-Square Goodness-of-Fit Test.",
+      "do_text": "df = 5; χ² = 8.9588; P-value = 0.11072.",
+      "conclude_text": "Since the P-value 0.11072 is greater than α = 0.05, we fail to reject H₀. There is not convincing evidence that at least one category proportion for M&M's differs from the claimed distribution."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "generic_conditions_frq_ci_prop_1samp",
+    "topic": "frq_ci_prop_1samp",
+    "problem": {
+      "data": {
+        "se": 0.03456696399743547,
+        "critical": 1.645,
+        "point": 0.395,
+        "margin": 0.05686265577578134,
+        "lower": 0.3381,
+        "upper": 0.4519,
+        "confidence": 90,
+        "sample_sizes": [
+          200
+        ],
+        "x": 79,
+        "phat": 0.395,
+        "parameter_description": "the true proportion of circuit boards from the assembly line that pass final quality inspection",
+        "context_keywords": [
+          "circuit",
+          "boards",
+          "quality",
+          "inspection"
+        ],
+        "topic": "ci_prop_z",
+        "procedure_name": "1-Sample z-Interval for a Proportion",
+        "parameter_symbol": "p",
+        "n": 200,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.1,
+        "conf_level": 90,
+        "ci_lower": 0.3381,
+        "ci_upper": 0.4519
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the true proportion of circuit boards from the assembly line that pass final quality inspection. The parameter of interest is p, with a 90% confidence level.",
+      "plan_text": "1-Sample z-Interval for a Proportion. Random sample, under 10% of the population; large counts at least 10 and the model is normal.",
+      "do_text": "Interval bounds: L = 0.3381, U = 0.4519.",
+      "conclude_text": "We are 90% confident that the interval from 0.3381 to 0.4519 captures the true proportion of circuit boards from the assembly line that pass final quality inspection."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "P",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "generic_conditions_frq_ht_prop_2samp",
+    "topic": "frq_ht_prop_2samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true difference in the proportions of customers at Store A and customers at Store B who report being satisfied",
+        "null_value": 0,
+        "sample_sizes": [
+          300,
+          300
+        ],
+        "n": null,
+        "alternative": "<",
+        "alternative_statement": "the true proportion of customers at Store A who report being satisfied is less than that of customers at Store B",
+        "stat": -1.450371517086874,
+        "stat_name": "z",
+        "test_statistic": -1.450371517086874,
+        "df": null,
+        "p_value": 0.07347747272301731,
+        "p_val": 0.07347747272301731,
+        "alpha": 0.08,
+        "decision": "Reject H0",
+        "expected_pval": 0.07347747272301731,
+        "expected_alpha": 0.08,
+        "expected_pval_op": "≤",
+        "expected_decision": "Reject H0",
+        "expected_evidence": "is convincing",
+        "expected_param": "the true difference in the proportions of customers at Store A and customers at Store B who report being satisfied",
+        "expected_dir": "is less than",
+        "expected_claim": 0,
+        "sample_statistic": -0.05666666666666664,
+        "standard_error": 0.039070449191172606,
+        "degrees_freedom": null,
+        "n1": 300,
+        "n2": 300,
+        "x1": 185,
+        "x2": 202,
+        "phat1": 0.6166666666666667,
+        "phat2": 0.6733333333333333,
+        "pooled": 0.645,
+        "topic": "ht_prop_z_2samp",
+        "procedure_name": "2-Sample z-Test for a Difference in Proportions",
+        "parameter_symbol": "p₁ - p₂",
+        "context_keywords": [
+          "customer",
+          "at",
+          "store",
+          "customer",
+          "at",
+          "store",
+          "report",
+          "being",
+          "satisfied"
+        ],
+        "is_test": true,
+        "direction": "<",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let p₁ - p₂ represent the true difference in the proportions of customers at Store A and customers at Store B who report being satisfied. H₀: p₁ - p₂ = 0; Hₐ: p₁ - p₂ < 0.",
+      "plan_text": "2-Sample z-Test for a Difference in Proportions. Random sample, under 10% of the population; large counts at least 10 and the model is normal.",
+      "do_text": "z = -1.4504; P-value = 0.07348; Use the standard normal model.",
+      "conclude_text": "Since the P-value 0.07348 is less than or equal to α = 0.08, we reject H₀. There is convincing evidence that the true difference in the proportions of customers at Store A and customers at Store B who report being satisfied is less than 0."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "P",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "generic_conditions_frq_ci_mean_1samp",
+    "topic": "frq_ci_mean_1samp",
+    "problem": {
+      "data": {
+        "se": 3.475,
+        "critical": 2.131,
+        "point": 40.1,
+        "margin": 7.405225,
+        "lower": 32.69,
+        "upper": 47.51,
+        "confidence": 95,
+        "df": 15,
+        "sample_sizes": [
+          16
+        ],
+        "xbar": 40.1,
+        "s": 13.9,
+        "parameter_description": "the true mean daily commute time, in minutes, for city residents",
+        "context_keywords": [
+          "city",
+          "residents",
+          "daily",
+          "commute",
+          "minutes"
+        ],
+        "topic": "ci_mean_t",
+        "procedure_name": "1-Sample t-Interval for a Mean",
+        "parameter_symbol": "μ",
+        "n": 16,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.05,
+        "conf_level": 95,
+        "ci_lower": 32.69,
+        "ci_upper": 47.51
+      }
+    },
+    "sections": {
+      "state_text": "Let μ represent the true mean daily commute time, in minutes, for city residents. The parameter of interest is μ, with a 95% confidence level.",
+      "plan_text": "1-Sample t-Interval for a Mean. Random sample, under 10% of the population; large counts at least 10 and the model is normal.",
+      "do_text": "Interval bounds: L = 32.6900, U = 47.5100; df = 15.",
+      "conclude_text": "We are 95% confident that the interval from 32.6900 to 47.5100 captures the true mean daily commute time, in minutes, for city residents."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "P",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "carry_through_frq_ci_prop_1samp",
+    "topic": "frq_ci_prop_1samp",
+    "problem": {
+      "data": {
+        "se": 0.03456696399743547,
+        "critical": 1.645,
+        "point": 0.395,
+        "margin": 0.05686265577578134,
+        "lower": 0.3381,
+        "upper": 0.4519,
+        "confidence": 90,
+        "sample_sizes": [
+          200
+        ],
+        "x": 79,
+        "phat": 0.395,
+        "parameter_description": "the true proportion of circuit boards from the assembly line that pass final quality inspection",
+        "context_keywords": [
+          "circuit",
+          "boards",
+          "quality",
+          "inspection"
+        ],
+        "topic": "ci_prop_z",
+        "procedure_name": "1-Sample z-Interval for a Proportion",
+        "parameter_symbol": "p",
+        "n": 200,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.1,
+        "conf_level": 90,
+        "ci_lower": 0.3381,
+        "ci_upper": 0.4519
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the true proportion of circuit boards from the assembly line that pass final quality inspection. The parameter of interest is p, with a 90% confidence level.",
+      "plan_text": "1-Sample z-Interval for a Proportion. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 200 = 2000. The success/failure or expected-count checks are 79, 121; each is at least 10.",
+      "do_text": "Interval bounds: L = 0.3781, U = 0.4519.",
+      "conclude_text": "We are 90% confident that the interval from 0.3781 to 0.4519 captures the true proportion of circuit boards from the assembly line that pass final quality inspection."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "P",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "carry_through_frq_ci_matched_pairs",
+    "topic": "frq_ci_matched_pairs",
+    "problem": {
+      "data": {
+        "se": 0.44000000000000006,
+        "critical": 1.711,
+        "point": 6.3,
+        "margin": 0.75,
+        "lower": 5.55,
+        "upper": 7.05,
+        "confidence": 90,
+        "df": 24,
+        "n": 25,
+        "sample_sizes": [
+          25
+        ],
+        "population_size": 500,
+        "parameter_description": "the true mean paired difference in student exam scores (after tutoring minus before tutoring)",
+        "context_keywords": [
+          "paired",
+          "student",
+          "exam",
+          "scores"
+        ],
+        "topic": "ci_matched_pairs_t",
+        "procedure_name": "Matched Pairs t-Interval for Mean Difference",
+        "parameter_symbol": "μ_diff",
+        "frq_kind": "matched_ci",
+        "conf_level": 90,
+        "ci_lower": 5.55,
+        "ci_upper": 7.05,
+        "is_test": false
+      }
+    },
+    "sections": {
+      "state_text": "Let μ_diff represent the true mean paired difference in student exam scores (after tutoring minus before tutoring). The confidence level is 90%.",
+      "plan_text": "Matched Pairs t-Interval for Mean Difference. The observations are matched pairs from a random sample. For independence, n = 25 ≤ 0.10N = 50. The paired differences show no strong skewness or outliers.",
+      "do_text": "df = 24; Interval bounds: L = 5.5900, U = 7.0500.",
+      "conclude_text": "We are 90% confident that the interval from 5.5900 to 7.0500 captures the true mean paired difference in student exam scores (after tutoring minus before tutoring)."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "P",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "carry_through_frq_ci_slope",
+    "topic": "frq_ci_slope",
+    "problem": {
+      "data": {
+        "n": 30,
+        "sample_sizes": [
+          30
+        ],
+        "population_size": 600,
+        "degrees_freedom": 28,
+        "df": 28,
+        "slope": 1.432,
+        "standard_error": 0.827,
+        "confidence": 95.0,
+        "lower": -0.2620327062646679,
+        "upper": 3.1260327062646676,
+        "parameter_description": "the true slope of the population regression line relating work experience and salary",
+        "context_keywords": [
+          "work",
+          "experience",
+          "salary"
+        ],
+        "topic": "reg_slope_ci",
+        "procedure_name": "Linear Regression t-Interval for Slope",
+        "parameter_symbol": "β₁",
+        "frq_kind": "slope_ci",
+        "conf_level": 95.0,
+        "ci_lower": -0.2620327062646679,
+        "ci_upper": 3.1260327062646676,
+        "is_test": false
+      }
+    },
+    "sections": {
+      "state_text": "Let β₁ represent the true slope of the population regression line relating work experience and salary. The confidence level is 95%.",
+      "plan_text": "Linear Regression t-Interval for Slope. The sample is random. LINER: the relationship is linear; for independence, n = 30 ≤ 0.10N = 60; residuals are normal; equal variance; and the sample is random.",
+      "do_text": "df = 28; Interval bounds: L = -0.2220, U = 3.1260.",
+      "conclude_text": "We are 95% confident that the interval from -0.2220 to 3.1260 captures the true slope of the population regression line relating work experience and salary."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "P",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "backward_negation_frq_ht_prop_1samp",
+    "topic": "frq_ht_prop_1samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true population proportion of patients who respond to treatment",
+        "null_value": 0.4,
+        "sample_sizes": [
+          80
+        ],
+        "n": 80,
+        "alternative": "<",
+        "alternative_statement": "the true proportion of patients who respond to treatment is less than 0.4",
+        "stat": -4.792572378170203,
+        "stat_name": "z",
+        "test_statistic": -4.792572378170203,
+        "df": null,
+        "p_value": 8.232816985236608e-07,
+        "p_val": 8.232816985236608e-07,
+        "alpha": 0.025,
+        "decision": "Reject H0",
+        "expected_pval": 8.232816985236608e-07,
+        "expected_alpha": 0.025,
+        "expected_pval_op": "≤",
+        "expected_decision": "Reject H0",
+        "expected_evidence": "is convincing",
+        "expected_param": "the true population proportion of patients who respond to treatment",
+        "expected_dir": "is less than",
+        "expected_claim": 0.4,
+        "sample_statistic": 0.1375,
+        "standard_error": 0.05477225575051661,
+        "degrees_freedom": null,
+        "x": 11,
+        "p0": 0.4,
+        "phat": 0.1375,
+        "topic": "ht_prop_z",
+        "procedure_name": "1-Sample z-Test for a Proportion",
+        "parameter_symbol": "p",
+        "context_keywords": [
+          "patient",
+          "respond",
+          "to",
+          "treatment"
+        ],
+        "is_test": true,
+        "direction": "<",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the true population proportion of patients who respond to treatment. H₀: p = 0.4; Hₐ: p < 0.4.",
+      "plan_text": "1-Sample z-Test for a Proportion. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 80 = 800. The success/failure or expected-count checks are 32, 48; each is at least 10.",
+      "do_text": "z = -4.7926; P-value = 0.00000; Use the standard normal model.",
+      "conclude_text": "Since the P-value 0.00000 is less than or equal to α = 0.025, we reject H₀. There is not convincing evidence that the true population proportion of patients who respond to treatment is less than 0.4."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "P"
+    }
+  },
+  {
+    "id": "backward_negation_frq_ht_matched_pairs",
+    "topic": "frq_ht_matched_pairs",
+    "problem": {
+      "data": {
+        "parameter_description": "the true mean paired difference in tire tread depth (after minus before)",
+        "null_value": 0,
+        "sample_sizes": [
+          18
+        ],
+        "n": 18,
+        "alternative": "!=",
+        "alternative_statement": "the true mean paired difference in tire tread depth (after minus before) is different from zero",
+        "stat": 0.9642365197998375,
+        "stat_name": "t",
+        "test_statistic": 0.9642365197998375,
+        "df": 17,
+        "p_value": 0.3484443522918612,
+        "p_val": 0.3484443522918612,
+        "alpha": 0.04,
+        "decision": "Fail to reject H0",
+        "expected_pval": 0.3484443522918612,
+        "expected_alpha": 0.04,
+        "expected_pval_op": ">",
+        "expected_decision": "Fail to reject H0",
+        "expected_evidence": "is not convincing",
+        "expected_param": "the true mean paired difference in tire tread depth (after minus before)",
+        "expected_dir": "differs from",
+        "expected_claim": 0,
+        "sample_statistic": 0.5,
+        "standard_error": 0.5185449728701349,
+        "degrees_freedom": 17,
+        "population_size": 360,
+        "context_keywords": [
+          "tire tread depth",
+          "before rotation",
+          "after rotation"
+        ],
+        "topic": "ht_matched_pairs_t",
+        "procedure_name": "Matched Pairs t-Test for Mean Difference",
+        "parameter_symbol": "μ_diff",
+        "frq_kind": "matched_ht",
+        "direction": "!=",
+        "is_test": true
+      }
+    },
+    "sections": {
+      "state_text": "Let μ_diff represent the true mean paired difference in tire tread depth (after minus before). H₀: μ_diff = 0; Hₐ: μ_diff ≠ 0.",
+      "plan_text": "Matched Pairs t-Test for Mean Difference. The observations are matched pairs from a random sample. For independence, n = 18 ≤ 0.10N = 36. The paired differences show no strong skewness or outliers.",
+      "do_text": "t = 0.9642; P-value = 0.34844; df = 17.",
+      "conclude_text": "Since the P-value 0.34844 is greater than α = 0.04, we fail to reject H₀. There is convincing evidence that the true mean paired difference in tire tread depth (after minus before) is different from zero."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "P"
+    }
+  },
+  {
+    "id": "backward_negation_frq_chi_independence",
+    "topic": "frq_chi_independence",
+    "problem": {
+      "data": {
+        "expected_pval": 0.18984992370193532,
+        "expected_alpha": 0.01,
+        "expected_decision": "fail to reject H0",
+        "alternative": "different",
+        "parameter_description": "major housing type college students",
+        "alternative_statement": "major and housing type are associated (not independent) in the population of college students (the distribution differs from the null hypothesis)",
+        "null_statement": "major and housing type are independent in the population of college students",
+        "sample_sizes": [
+          194
+        ],
+        "population_sizes": [
+          3880
+        ],
+        "n": 194,
+        "population_size": 3880,
+        "df": 2,
+        "statistic": 3.3230427883808926,
+        "p_value": 0.18984992370193532,
+        "alpha": 0.01,
+        "expected_counts": [
+          37.99484536082474,
+          35.649484536082475,
+          17.355670103092784,
+          43.00515463917526,
+          40.350515463917525,
+          19.644329896907216
+        ],
+        "minimum_expected_count": 17.355670103092784,
+        "row_count": 2,
+        "column_count": 3,
+        "topic": "chi_independence",
+        "procedure_name": "Chi-Square Test for Independence",
+        "parameter_symbol": "association",
+        "context_keywords": [
+          "major",
+          "housing",
+          "type",
+          "college",
+          "student",
+          "by",
+          "contain",
+          "3880",
+          "individual",
+          "at",
+          "alpha",
+          "01",
+          "independent",
+          "associated",
+          "not",
+          "distribution",
+          "differ"
+        ],
+        "frq_kind": "chi_independence",
+        "stat": 3.3230427883808926,
+        "p_val": 0.18984992370193532,
+        "is_test": true
+      }
+    },
+    "sections": {
+      "state_text": "H₀: major and housing type are independent in the population of college students. Hₐ: major and housing type are associated (not independent) in the population of college students (the distribution differs from the null hypothesis).",
+      "plan_text": "Chi-Square Test for Independence. The sample design is random. The 10% checks are n = 194 ≤ 0.10N = 388. Expected counts: E_min = 17.36 ≥ 5; all expected counts (37.99, 35.65, 17.36, 43.01, 40.35, 19.64) are at least 5.",
+      "do_text": "df = 2; χ² = 3.3230; P-value = 0.18985.",
+      "conclude_text": "Since the P-value 0.18985 is greater than α = 0.01, we fail to reject H₀. There is convincing evidence that major and housing type are associated (not independent) in the population of college students (the distribution differs from the null hypothesis)."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "P"
+    }
+  },
+  {
+    "id": "sample_parameter_frq_ci_prop_1samp",
+    "topic": "frq_ci_prop_1samp",
+    "problem": {
+      "data": {
+        "se": 0.03456696399743547,
+        "critical": 1.645,
+        "point": 0.395,
+        "margin": 0.05686265577578134,
+        "lower": 0.3381,
+        "upper": 0.4519,
+        "confidence": 90,
+        "sample_sizes": [
+          200
+        ],
+        "x": 79,
+        "phat": 0.395,
+        "parameter_description": "the true proportion of circuit boards from the assembly line that pass final quality inspection",
+        "context_keywords": [
+          "circuit",
+          "boards",
+          "quality",
+          "inspection"
+        ],
+        "topic": "ci_prop_z",
+        "procedure_name": "1-Sample z-Interval for a Proportion",
+        "parameter_symbol": "p",
+        "n": 200,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.1,
+        "conf_level": 90,
+        "ci_lower": 0.3381,
+        "ci_upper": 0.4519
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the sample proportion of circuit boards from the assembly line that pass final quality inspection. The parameter of interest is p, with a 90% confidence level.",
+      "plan_text": "1-Sample z-Interval for a Proportion. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 200 = 2000. The success/failure or expected-count checks are 79, 121; each is at least 10.",
+      "do_text": "Interval bounds: L = 0.3381, U = 0.4519.",
+      "conclude_text": "We are 90% confident that the interval from 0.3381 to 0.4519 captures the true proportion of circuit boards from the assembly line that pass final quality inspection."
+    },
+    "expected": {
+      "state": "P",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "sample_parameter_frq_ci_mean_1samp",
+    "topic": "frq_ci_mean_1samp",
+    "problem": {
+      "data": {
+        "se": 3.475,
+        "critical": 2.131,
+        "point": 40.1,
+        "margin": 7.405225,
+        "lower": 32.69,
+        "upper": 47.51,
+        "confidence": 95,
+        "df": 15,
+        "sample_sizes": [
+          16
+        ],
+        "xbar": 40.1,
+        "s": 13.9,
+        "parameter_description": "the true mean daily commute time, in minutes, for city residents",
+        "context_keywords": [
+          "city",
+          "residents",
+          "daily",
+          "commute",
+          "minutes"
+        ],
+        "topic": "ci_mean_t",
+        "procedure_name": "1-Sample t-Interval for a Mean",
+        "parameter_symbol": "μ",
+        "n": 16,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.05,
+        "conf_level": 95,
+        "ci_lower": 32.69,
+        "ci_upper": 47.51
+      }
+    },
+    "sections": {
+      "state_text": "Let μ represent the true mean daily commute time, in minutes, for city residents. The parameter of interest is μ, with a 95% confidence level.",
+      "plan_text": "1-Sample t-Interval for a Mean. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 16 = 160. The population is assumed approximately normal, or the sample size supports the CLT: n = 16.",
+      "do_text": "Interval bounds: L = 32.6900, U = 47.5100; df = 15.",
+      "conclude_text": "We are 95% confident that the interval from 32.6900 to 47.5100 captures the sample mean daily commute time, in minutes, for city residents."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "P"
+    }
+  },
+  {
+    "id": "sample_parameter_frq_ht_prop_1samp",
+    "topic": "frq_ht_prop_1samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true population proportion of patients who respond to treatment",
+        "null_value": 0.4,
+        "sample_sizes": [
+          80
+        ],
+        "n": 80,
+        "alternative": "<",
+        "alternative_statement": "the true proportion of patients who respond to treatment is less than 0.4",
+        "stat": -4.792572378170203,
+        "stat_name": "z",
+        "test_statistic": -4.792572378170203,
+        "df": null,
+        "p_value": 8.232816985236608e-07,
+        "p_val": 8.232816985236608e-07,
+        "alpha": 0.025,
+        "decision": "Reject H0",
+        "expected_pval": 8.232816985236608e-07,
+        "expected_alpha": 0.025,
+        "expected_pval_op": "≤",
+        "expected_decision": "Reject H0",
+        "expected_evidence": "is convincing",
+        "expected_param": "the true population proportion of patients who respond to treatment",
+        "expected_dir": "is less than",
+        "expected_claim": 0.4,
+        "sample_statistic": 0.1375,
+        "standard_error": 0.05477225575051661,
+        "degrees_freedom": null,
+        "x": 11,
+        "p0": 0.4,
+        "phat": 0.1375,
+        "topic": "ht_prop_z",
+        "procedure_name": "1-Sample z-Test for a Proportion",
+        "parameter_symbol": "p",
+        "context_keywords": [
+          "patient",
+          "respond",
+          "to",
+          "treatment"
+        ],
+        "is_test": true,
+        "direction": "<",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the sample proportion of patients who respond to treatment. H₀: p = 0.4; Hₐ: p < 0.4.",
+      "plan_text": "1-Sample z-Test for a Proportion. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 80 = 800. The success/failure or expected-count checks are 32, 48; each is at least 10.",
+      "do_text": "z = -4.7926; P-value = 0.00000; Use the standard normal model.",
+      "conclude_text": "Since the P-value 0.00000 is less than or equal to α = 0.025, we reject H₀. There is convincing evidence that the true population proportion of patients who respond to treatment is less than 0.4."
+    },
+    "expected": {
+      "state": "P",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  },
+  {
+    "id": "probability_trap",
+    "topic": "frq_ci_prop_1samp",
+    "problem": {
+      "data": {
+        "se": 0.03456696399743547,
+        "critical": 1.645,
+        "point": 0.395,
+        "margin": 0.05686265577578134,
+        "lower": 0.3381,
+        "upper": 0.4519,
+        "confidence": 90,
+        "sample_sizes": [
+          200
+        ],
+        "x": 79,
+        "phat": 0.395,
+        "parameter_description": "the true proportion of circuit boards from the assembly line that pass final quality inspection",
+        "context_keywords": [
+          "circuit",
+          "boards",
+          "quality",
+          "inspection"
+        ],
+        "topic": "ci_prop_z",
+        "procedure_name": "1-Sample z-Interval for a Proportion",
+        "parameter_symbol": "p",
+        "n": 200,
+        "is_test": false,
+        "stat": null,
+        "stat_name": null,
+        "p_val": null,
+        "direction": null,
+        "alpha": 0.1,
+        "conf_level": 90,
+        "ci_lower": 0.3381,
+        "ci_upper": 0.4519
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the true proportion of circuit boards from the assembly line that pass final quality inspection. The parameter of interest is p, with a 90% confidence level.",
+      "plan_text": "1-Sample z-Interval for a Proportion. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 200 = 2000. The success/failure or expected-count checks are 79, 121; each is at least 10.",
+      "do_text": "Interval bounds: L = 0.3381, U = 0.4519.",
+      "conclude_text": "We are 90% confident that the interval from 0.3381 to 0.4519 captures the true proportion of circuit boards from the assembly line that pass final quality inspection. There is a 95% probability the population parameter is in this interval."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "P"
+    }
+  },
+  {
+    "id": "proof_trap",
+    "topic": "frq_ht_mean_1samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true population mean coffee machine fill volume",
+        "null_value": 75.0,
+        "sample_sizes": [
+          16
+        ],
+        "n": 16,
+        "alternative": "!=",
+        "alternative_statement": "the true mean coffee machine fill volume is different from 75 milliliters",
+        "stat": 1.0873786407766979,
+        "stat_name": "t",
+        "test_statistic": 1.0873786407766979,
+        "df": 15,
+        "p_value": 0.294033992243165,
+        "p_val": 0.294033992243165,
+        "alpha": 0.01,
+        "decision": "Fail to reject H0",
+        "expected_pval": 0.294033992243165,
+        "expected_alpha": 0.01,
+        "expected_pval_op": ">",
+        "expected_decision": "Fail to reject H0",
+        "expected_evidence": "is not convincing",
+        "expected_param": "the true population mean coffee machine fill volume",
+        "expected_dir": "differs from",
+        "expected_claim": 75.0,
+        "sample_statistic": 77.8,
+        "standard_error": 2.575,
+        "degrees_freedom": 15,
+        "mu0": 75.0,
+        "xbar": 77.8,
+        "s": 10.3,
+        "topic": "ht_mean_t",
+        "procedure_name": "1-Sample t-Test for a Mean",
+        "parameter_symbol": "μ",
+        "context_keywords": [
+          "coffee",
+          "machine",
+          "fill",
+          "volume"
+        ],
+        "is_test": true,
+        "direction": "!=",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let μ represent the true population mean coffee machine fill volume. H₀: μ = 75; Hₐ: μ ≠ 75.",
+      "plan_text": "1-Sample t-Test for a Mean. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 16 = 160. The population is assumed approximately normal, or the sample size supports the CLT: n = 16.",
+      "do_text": "t = 1.0874; P-value = 0.29403; df = 15.",
+      "conclude_text": "Since the P-value 0.29403 is greater than α = 0.01, we fail to reject H₀. There is not convincing evidence that the true population mean coffee machine fill volume differs from 75. This proves H0, so we accept H0."
+    },
+    "expected": {
+      "state": "E",
+      "plan": "E",
+      "do": "E",
+      "conclude": "P"
+    }
+  },
+  {
+    "id": "wrong_alternative",
+    "topic": "frq_ht_prop_1samp",
+    "problem": {
+      "data": {
+        "parameter_description": "the true population proportion of patients who respond to treatment",
+        "null_value": 0.4,
+        "sample_sizes": [
+          80
+        ],
+        "n": 80,
+        "alternative": "<",
+        "alternative_statement": "the true proportion of patients who respond to treatment is less than 0.4",
+        "stat": -4.792572378170203,
+        "stat_name": "z",
+        "test_statistic": -4.792572378170203,
+        "df": null,
+        "p_value": 8.232816985236608e-07,
+        "p_val": 8.232816985236608e-07,
+        "alpha": 0.025,
+        "decision": "Reject H0",
+        "expected_pval": 8.232816985236608e-07,
+        "expected_alpha": 0.025,
+        "expected_pval_op": "≤",
+        "expected_decision": "Reject H0",
+        "expected_evidence": "is convincing",
+        "expected_param": "the true population proportion of patients who respond to treatment",
+        "expected_dir": "is less than",
+        "expected_claim": 0.4,
+        "sample_statistic": 0.1375,
+        "standard_error": 0.05477225575051661,
+        "degrees_freedom": null,
+        "x": 11,
+        "p0": 0.4,
+        "phat": 0.1375,
+        "topic": "ht_prop_z",
+        "procedure_name": "1-Sample z-Test for a Proportion",
+        "parameter_symbol": "p",
+        "context_keywords": [
+          "patient",
+          "respond",
+          "to",
+          "treatment"
+        ],
+        "is_test": true,
+        "direction": "<",
+        "conf_level": null,
+        "ci_lower": null,
+        "ci_upper": null
+      }
+    },
+    "sections": {
+      "state_text": "Let p represent the true population proportion of patients who respond to treatment. H₀: p = 0.4; Hₐ: p > 0.4.",
+      "plan_text": "1-Sample z-Test for a Proportion. The samples were randomly selected or randomly assigned. For independence, each sample is at most 10% of its population: 10 × 80 = 800. The success/failure or expected-count checks are 32, 48; each is at least 10.",
+      "do_text": "z = -4.7926; P-value = 0.00000; Use the standard normal model.",
+      "conclude_text": "Since the P-value 0.00000 is less than or equal to α = 0.025, we reject H₀. There is convincing evidence that the true population proportion of patients who respond to treatment is less than 0.4."
+    },
+    "expected": {
+      "state": "P",
+      "plan": "E",
+      "do": "E",
+      "conclude": "E"
+    }
+  }
+]

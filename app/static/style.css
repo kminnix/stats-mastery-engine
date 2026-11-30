@@ -63,6 +63,137 @@ body.stats-docked-bottom #page-wrapper {
     padding-bottom: calc(var(--bottom-dock-h) + 24px);
 }
 
+body.coach-open #page-wrapper {
+    padding-right: calc(var(--right-dock-w) + 376px);
+}
+.coach-drawer {
+    position: fixed;
+    z-index: 450;
+    top: 0;
+    right: var(--right-dock-w);
+    bottom: 0;
+    box-sizing: border-box;
+    width: 360px;
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    border-left: 1px solid #cbd5e1;
+    box-shadow: -8px 0 24px rgba(15, 23, 42, .12);
+    transform: translateX(calc(100% + var(--right-dock-w)));
+    visibility: hidden;
+    transition: transform .2s ease, visibility .2s;
+}
+body.coach-open .coach-drawer {
+    transform: translateX(0);
+    visibility: visible;
+}
+.coach-avatar-sm {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid var(--accent-gold);
+    vertical-align: middle;
+}
+.coach-avatar-lg {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--accent-gold);
+}
+.coach-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 16px 14px 12px;
+    border-bottom: 1px solid #e2e8f0;
+}
+.coach-identity { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.coach-identity .coach-avatar-lg { flex-shrink: 0; }
+.coach-header h2 { margin: 0; font-size: 1rem; }
+.coach-subtitle { margin: 0 0 6px; color: #64748b; font-size: .72rem; }
+.coach-context {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-size: .75rem;
+    overflow-wrap: anywhere;
+}
+.coach-header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.coach-clear, .coach-close, .coach-chips button {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    color: #334155;
+    cursor: pointer;
+}
+.coach-clear { padding: 6px; font-size: .75rem; }
+.coach-close { padding: 0 7px; font-size: 1.35rem; line-height: 1.4; }
+.coach-privacy { margin: 0; padding: 8px 14px; color: #64748b; font-size: .72rem; }
+.coach-messages {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.coach-message {
+    max-width: 90%;
+    padding: 9px 11px;
+    border-radius: 12px;
+    background: #f1f5f9;
+    color: #1e293b;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: .9rem;
+    line-height: 1.45;
+}
+.coach-message.student { align-self: flex-end; background: #dbeafe; }
+.coach-message-row { display: flex; align-items: flex-start; gap: 7px; }
+.coach-message-row .coach-avatar-sm { flex-shrink: 0; }
+.coach-message-row .coach-message { box-sizing: border-box; min-width: 0; }
+.coach-message-label { display: block; margin-bottom: 3px; font-size: .75rem; font-weight: 600; }
+.coach-divider { color: #64748b; text-align: center; font-size: .75rem; }
+.coach-composer { padding: 12px; border-top: 1px solid #e2e8f0; }
+.coach-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.coach-chips button { padding: 5px 8px; font-size: .75rem; }
+.coach-chips button:disabled { opacity: .5; cursor: not-allowed; }
+.coach-input-label { display: block; margin-bottom: 4px; font-size: .75rem; font-weight: 600; }
+.coach-input-row { display: flex; align-items: stretch; gap: 8px; }
+.coach-input-row textarea {
+    box-sizing: border-box;
+    flex: 1;
+    min-width: 0;
+    max-height: 120px;
+    padding: 8px;
+    resize: vertical;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    font: inherit;
+}
+.coach-status { min-height: 1em; margin: 5px 0 0; color: #b91c1c; font-size: .75rem; }
+@media (max-width: 760px) {
+    body.coach-open #page-wrapper { padding-right: calc(var(--right-dock-w) + 16px); }
+    .coach-drawer {
+        position: relative;
+        right: auto;
+        width: auto;
+        height: min(65vh, 500px);
+        margin: 0 16px 24px;
+        border: 1px solid #cbd5e1;
+        border-radius: 12px;
+        transform: none;
+        display: none;
+    }
+    body.coach-open .coach-drawer { display: flex; }
+}
+
 #problem-prompt.problem-prompt-sticky {
     padding: 10px 12px;
     overflow: visible;
