@@ -2,11 +2,14 @@
 
 import csv
 import io
+import json
 import math
 import os
 import random
 import re
+import shutil
 import socket
+import subprocess
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -380,6 +383,346 @@ def test_mixed_assessment_and_submission(classroom):
     assert missed["missed_steps"][0]["step_index"] == 1
     assert 0 < missed["points_earned"] < 1
     assert missed["steps_first_try"] == missed["total_steps"] - 1
+
+
+def test_item_analysis_aggregates_and_sorts_question_breakdown(classroom):
+    classroom.create_parent()
+    assessment_id = classroom.parent["id"]
+    classroom.db.rows["assessment_submissions"].extend([
+        {
+            "assessment_id": assessment_id,
+            "details": {"question_breakdown": [
+                {"topic": "zeta", "title": "Zeta", "points_earned": 1, "max_points": 2,
+                 "steps_first_try": 1, "total_steps": 4,
+                 "missed_steps": [{"step_index": 2, "step_label": "Compute"}]},
+                {"topic": "alpha", "title": "Alpha", "points_earned": 1, "max_points": 4,
+                 "steps_first_try": 1, "total_steps": 2,
+                 "missed_steps": [{"step_index": 1, "step_label": "Setup"}]},
+                {"topic": "unknown", "title": "Unknown", "max_points": 0},
+            ]},
+        },
+        {
+            "assessment_id": assessment_id,
+            "details": {"question_breakdown": [
+                {"topic": "zeta", "points_earned": 2, "max_points": 2,
+                 "steps_first_try": 2, "total_steps": 2,
+                 "missed_steps": [{"step_index": 2, "step_label": "Compute"}]},
+                {"topic": "alpha", "points_earned": 3, "max_points": 4,
+                 "steps_first_try": 3, "total_steps": 4,
+                 "missed_steps": [{"step_index": 2, "step_label": "Interpret"}]},
+                None,
+            ]},
+        },
+        {"assessment_id": assessment_id, "details": {"question_breakdown": "invalid"}},
+        {"assessment_id": "unrelated", "details": {"question_breakdown": [
+            {"topic": "alpha", "points_earned": 0, "max_points": 1},
+        ]}},
+    ])
+    result = classroom.request(
+        "GET", f"/api/teacher/classes/{classroom.class_id}/item-analysis", headers=classroom.teacher
+    )
+    assert result["topics"] == [
+        {"topic": "alpha", "title": "Alpha", "total_attempts": 2,
+         "avg_score_pct": 50.0, "first_try_rate": 0.6667},
+        {"topic": "zeta", "title": "Zeta", "total_attempts": 2,
+         "avg_score_pct": 75.0, "first_try_rate": 0.5},
+        {"topic": "unknown", "title": "Unknown", "total_attempts": 1,
+         "avg_score_pct": None, "first_try_rate": None},
+    ]
+    assert [(step["step_topic"], step["step_label"], step["miss_count"])
+            for step in result["most_missed_steps"]] == [
+        ("step__zeta__2", "Compute", 2),
+        ("step__alpha__2", "Interpret", 1),
+        ("step__alpha__1", "Setup", 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("assessment_type", "config", "status"),
+    [
+        ("test", {"allow_hints": True}, 403),
+        ("assignment", {"allow_hints": False}, 403),
+        ("assignment", {"disable_coach": True}, 403),
+        ("assignment", {"allow_hints": True}, 200),
+        ("homework", {}, 200),
+    ],
+)
+def test_coach_assessment_lockout(classroom, monkeypatch, assessment_type, config, status):
+    classroom.create_parent()
+    assessment = classroom.db.new_row("assessments", {
+        "class_id": classroom.class_id, "type": assessment_type, "config": config, "is_active": True,
+    })
+    classroom.db.rows["assessments"].append(assessment)
+    generate = AsyncMock(return_value="Which formula applies?")
+    monkeypatch.setattr(main, "_generate_socratic_reply", generate)
+    response = classroom.client.post("/api/coach/ask", headers=classroom.student, json={
+        "message": "Help", "problem": {"steps": [{"label": "Find the statistic"}]},
+        "current_step": 0, "step_index": 0, "assessment_id": assessment["id"],
+    })
+    assert response.status_code == status
+    if status == 403:
+        assert response.json()["detail"] == "QeDe Ram hints are disabled during tests and unassisted assessments."
+        generate.assert_not_awaited()
+    else:
+        assert response.json()["reply"] == "Which formula applies?"
+        generate.assert_awaited_once()
+
+
+def test_coach_unknown_assessment_does_not_bypass_lockout(classroom):
+    response = classroom.client.post("/api/coach/ask", headers=classroom.student, json={
+        "message": "Help", "problem": {}, "current_step": 0, "assessment_id": "missing",
+    })
+    assert response.status_code == 404
+
+
+def test_blueprint_and_coach_ui_integration(classroom):
+    script = classroom.client.get("/static/app.js").text
+    grapher = classroom.client.get("/static/stats_grapher.js").text
+    assert "queued?.phase === 'remediation'" in script
+    assert "misses >= 2" in script
+    assert "activeTaskState.allowHints !== false" in script
+    assert "box.insertBefore(blueprint, box.querySelector('.stage-input-row'))" in script
+    assert "window.renderSamplingCurveOverlay(overlay" in script
+    assert "statisticResolved ? Number(" in script
+    assert "assessment_id: activeTaskState.taskId, step_index: step" in script
+    assert "window.renderSamplingCurveOverlay = function renderSamplingCurveOverlay" in grapher
+    assert "confidence capture region" in grapher
+    assert "Numeric values are not shown" in grapher
+
+
+def test_sampling_overlay_shades_regions_without_numeric_labels(classroom):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the JavaScript overlay")
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+class Element {
+    constructor(tag) { this.tag = tag; this.children = []; this.attributes = {}; this.textContent = ''; this.listeners = {}; }
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    appendChild(child) { child.parent = this; this.children.push(child); return child; }
+    append(...children) { children.forEach(child => this.appendChild(child)); }
+    replaceChildren() { this.children = []; this.textContent = ''; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+    querySelector(selector) { return this.children.find(child => '.' + child.className === selector) || null; }
+    insertBefore(child, reference) {
+        child.parent = this;
+        this.children.splice(this.children.indexOf(reference), 0, child);
+    }
+    remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); }
+}
+global.window = { dockManager: { register() {} } };
+global.document = {
+    addEventListener() {},
+    createElement: tag => new Element(tag),
+    createElementNS: (_, tag) => new Element(tag)
+};
+const sources = JSON.parse(fs.readFileSync(0, 'utf8'));
+eval(sources.grapher);
+const container = new Element('div');
+const draw = opts => {
+    window.renderSamplingCurveOverlay(container, opts);
+    const svg = container.children[0];
+    assert.equal(svg.tag, 'svg');
+    assert(svg.children.filter(child => child.tag === 'path')
+        .every(child => !/NaN|Infinity/.test(child.attributes.d)));
+    assert(svg.children.filter(child => child.tag === 'text')
+        .every(child => !/\d/.test(child.textContent)));
+    return svg;
+};
+let svg = draw({ distribution: 'normal', region: 'rejection', tail: 'two', alpha: 0.05, statistic: null });
+assert.equal(svg.children.filter(child => child.tag === 'path').length, 3);
+assert.equal(svg.children.filter(child => child.tag === 'text').length, 0);
+assert(container.children[1].textContent.includes('after its step is resolved'));
+svg = draw({ distribution: 't', region: 'capture', alpha: 0.05, df: 8 });
+assert.equal(svg.children.filter(child => child.tag === 'path').length, 2);
+assert.deepEqual(svg.children.filter(child => child.tag === 'text').map(child => child.textContent), ['−t*', '+t*']);
+svg = draw({ distribution: 'chi2', region: 'rejection', tail: 'right', alpha: 0.05, df: 3, statistic: 2.4 });
+assert.equal(svg.children.filter(child => child.tag === 'path').length, 2);
+assert.deepEqual(svg.children.filter(child => child.tag === 'text').map(child => child.textContent), ['χ²']);
+window.renderSamplingCurveOverlay(container, { distribution: 't', region: 'capture', alpha: 0.05, df: 0 });
+assert(container.textContent.includes('unavailable'));
+
+const box = new Element('div');
+const input = new Element('div');
+input.className = 'stage-input-row';
+box.appendChild(input);
+document.getElementById = () => box;
+const overlayCalls = [];
+window.renderSamplingCurveOverlay = (_, options) => overlayCalls.push(options);
+const problem = {
+    type: 'prop_z', metadata: { confidence: 95 },
+    steps: [{ label: 'Critical Value z*:' }]
+};
+const attempts = [{ attemptsUsed: 0, resolved: false, earnedCredit: false }];
+const task = {
+    active: true, taskType: 'assignment', allowHints: true, currentIndex: 1,
+    questionQueue: [{ topic: 'ci_prop_z', phase: 'remediation', blockIndex: 0 }],
+    blockStates: [{ consecutiveStepMisses: {} }]
+};
+const begin = sources.app.indexOf('function updateStageBlueprint(');
+const end = sources.app.indexOf('function bindOptionalStepButtons()', begin);
+assert(begin >= 0 && end > begin);
+const update = new Function('currentProblem', 'currentStepAttemptStates', 'activeTaskState',
+    'targetedStepTopic', sources.app.slice(begin, end) + '; return updateStageBlueprint;')(
+    problem, attempts, task, () => null
+);
+update(0, 'ci_prop_z');
+assert.equal(box.children[0].className, 'step-blueprint');
+assert.equal(box.children[1], input);
+assert.equal(overlayCalls[0].region, 'capture');
+const badges = box.children[0].querySelector('.step-blueprint-badges');
+assert(badges.children.some(badge => badge.textContent === 'p̂'));
+badges.children[0].listeners.click();
+assert(box.children[0].querySelector('.step-blueprint-detail').textContent.includes('Sample proportion'));
+task.questionQueue[0].phase = 'guided';
+attempts[0].attemptsUsed = 2;
+update(0, 'ci_prop_z');
+assert.equal(box.children[0].className, 'step-blueprint');
+task.allowHints = false;
+update(0, 'ci_prop_z');
+assert.equal(box.children.length, 1);
+task.allowHints = true;
+task.questionQueue[0].phase = 'remediation';
+task.questionQueue[0].topic = 'ht_prop_z';
+problem.type = 'ht_prop_z';
+problem.metadata = { alpha: 0.05, alternative: '>', stat: 1.8 };
+problem.steps[0].label = 'Test Statistic:';
+attempts[0].resolved = false;
+update(0, 'ht_prop_z');
+assert.equal(overlayCalls[overlayCalls.length - 1].statistic, null);
+attempts[0].resolved = true;
+update(0, 'ht_prop_z');
+assert.equal(overlayCalls[overlayCalls.length - 1].statistic, 1.8);
+"""
+    result = subprocess.run(
+        [node, "-e", script], input=json.dumps({
+            "grapher": classroom.client.get("/static/stats_grapher.js").text,
+            "app": classroom.client.get("/static/app.js").text,
+        }),
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_stats_plot_hover_details(classroom):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise plot hover behavior")
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+class Element {
+    constructor(tag) {
+        this.tag = tag; this.children = []; this.attributes = {}; this.style = {};
+        this.offsetWidth = 100; this.offsetHeight = 40; this.textContent = '';
+        const classes = new Set();
+        this.classList = { add: value => classes.add(value), remove: value => classes.delete(value),
+            contains: value => classes.has(value) };
+    }
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    appendChild(child) { this.children.push(child); return child; }
+    replaceChildren(...children) { this.children = children; }
+}
+const plot = new Element('svg');
+plot.getScreenCTM = () => ({ inverse: () => ({}) });
+plot.createSVGPoint = () => ({ x: 0, y: 0, matrixTransform() { return this; } });
+const fields = {
+    'stats-plot': plot, 'stats-var-x-1var': { value: 'Measurements' },
+    'stats-var-x-2var': { value: 'Hours' }, 'stats-var-y-2var': { value: 'Score' }
+};
+global.window = { dockManager: { register() {} }, innerWidth: 800, innerHeight: 600 };
+global.document = {
+    getElementById: id => fields[id], addEventListener() {},
+    createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag)
+};
+const anchor = "    document.addEventListener('DOMContentLoaded', () => {";
+const source = fs.readFileSync(0, 'utf8');
+assert(source.includes(anchor));
+eval(source.replace(anchor, `
+    window.plotTest = {
+        state, summary, drawOne, drawTwo, drawCategoricalBars, drawSegmentedBars,
+        drawCategoricalMosaic, drawCategoricalPie, handlePlotHover, hidePlotTooltip,
+        targets: () => hitTargets,
+        reset: () => { hidePlotTooltip(); hitTargets = []; plot.replaceChildren(); },
+        tooltip: value => { plotTooltip = value; }
+    };
+${anchor}`));
+const t = window.plotTest, tip = new Element('div');
+t.tooltip(tip);
+const find = text => t.targets().find(target => target.lines.some(line => line.includes(text)));
+const hover = (x, y) => t.handlePlotHover({ clientX: x, clientY: y });
+const text = () => tip.children.map(child => child.textContent).join('\n');
+
+t.state.plot.one = 'histogram';
+t.drawOne(t.summary([1, 2, 2, 4]));
+assert(find('Frequency f: 3').lines.includes('Relative frequency: 75%'));
+assert(find('Frequency f: 1').lines[0].endsWith(']'));
+t.reset();
+t.state.plot.one = 'dotplot';
+t.drawOne(t.summary([1, 2, 2, 4]));
+assert(find('Measurements: 2').lines.includes('Stack frequency: 2'));
+t.reset();
+t.state.plot.one = 'boxplot';
+t.drawOne(t.summary([1, 2, 3, 4, 5, 100]));
+const outlier = find('Outlier: yes');
+hover(outlier.x, outlier.y);
+assert(text().includes('Upper fence (1.5 × IQR): 9.5'));
+assert(outlier.node.classList.contains('stats-plot-hovered'));
+t.hidePlotTooltip();
+assert.equal(tip.style.display, 'none');
+assert(!outlier.node.classList.contains('stats-plot-hovered'));
+t.reset();
+t.state.plot.two = 'scatterplot';
+t.drawTwo([[1, 2], [2, 4], [3, 7]], { intercept: 0.5, slope: 2 });
+const point = find('Hours: 2');
+hover(point.x, point.y);
+assert(text().includes('Score: 4'));
+assert(text().includes('Predicted ŷ: 4.5'));
+assert(text().includes('Residual e = y − ŷ: -0.5'));
+t.reset();
+t.state.plot.two = 'residual';
+t.drawTwo([[1, 2], [2, 4], [3, 7]], { intercept: 0.5, slope: 2 });
+assert(find('Hours: 2').lines.includes('Residual e = y − ŷ: -0.5'));
+t.reset();
+t.state.plot.two = 'residual-dotplot';
+t.drawTwo([[1, 2], [2, 4], [3, 7]], { intercept: 0.5, slope: 2 });
+assert(find('Residual e = y − ŷ: -0.5').lines.includes('Stack frequency: 2'));
+const categories = { oneVariable: false, labels: ['Yes', 'No'], groupNames: ['A', 'B'],
+    counts: [[4, 2], [1, 3]], groupTotals: [5, 5], total: 10 };
+for (const draw of [t.drawCategoricalBars, t.drawSegmentedBars, t.drawCategoricalMosaic]) {
+    t.reset(); draw(categories);
+    const target = find('Group: A');
+    hover(target.x + target.w / 2, target.y + target.h / 2);
+    assert(text().includes('Conditional (% of group): 80%'));
+    assert(text().includes('Overall: 40%'));
+}
+t.reset();
+t.state.categories.barMode = 'percent';
+t.drawCategoricalBars(categories);
+assert(find('Group: A').lines.includes('Conditional (% of group): 80%'));
+t.reset();
+t.drawCategoricalPie(categories);
+hover(200, 175);
+assert(text().includes('Category: Yes'));
+assert(text().includes('Count n: 6'));
+hover(160, 175);
+assert(text().includes('Category: No'));
+assert(text().includes('Overall: 40%'));
+t.reset();
+const oneCategory = { oneVariable: true, labels: ['Only', 'Empty'], counts: [5, 0],
+    groupNames: [], groupTotals: [], total: 5 };
+t.drawCategoricalPie(oneCategory);
+hover(200, 175);
+assert(text().includes('Group: All observations'));
+assert(text().includes('Count n: 5'));
+assert(text().includes('Overall: 100%'));
+"""
+    result = subprocess.run(
+        [node, "-e", script], input=classroom.client.get("/static/stats_grapher.js").text,
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_coach_guard_and_ui_restriction(classroom, monkeypatch):
