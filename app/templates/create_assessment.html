@@ -201,6 +201,7 @@
         <label><input type="checkbox" data-tool="allow_calc"> Calculator</label>
         <label><input type="checkbox" data-tool="allow_stats_tool"> Stats &amp; Plots</label>
         <label><input type="checkbox" data-tool="allow_tables"> Tables &amp; Formulas</label>
+        <label><input type="checkbox" data-tool="allow_tutor"> Ask QeDe Ram</label>
         <label><input type="checkbox" data-tool="allow_popouts"> Allow Pop-Out Windows</label>
         <small>Defaults to the selected class; changes apply to this assessment.</small>
     </fieldset>
@@ -260,13 +261,27 @@
     }
     function setAssessmentToolPolicy(policy) {
         document.querySelectorAll('#assessment-tool-policy input').forEach(input => {
-            input.checked = policy?.[input.dataset.tool] !== false;
+            const isTestDefault = input.dataset.tool === 'allow_tutor' &&
+                document.getElementById('assessment-type').value === 'test' &&
+                policy?.allow_tutor === undefined;
+            input.checked = isTestDefault ? false : policy?.[input.dataset.tool] !== false;
         });
     }
     function setPolicyFromSelectedClass() {
         const selected = currentClasses.find(item => String(item.id) === document.getElementById('class-select').value);
-        setAssessmentToolPolicy(selected?.tool_policy);
+        const policy = { ...(selected?.tool_policy || {}) };
+        if (document.getElementById('assessment-type').value === 'test') policy.allow_tutor = false;
+        setAssessmentToolPolicy(policy);
         document.getElementById('corrections-scope-select').value = selected?.tool_policy?.corrections_scope || 'missed_steps';
+    }
+    function setTutorPermissionDefault() {
+        const selected = currentClasses.find(item => String(item.id) === document.getElementById('class-select').value);
+        const tutorPermission = document.querySelector('#assessment-tool-policy input[data-tool="allow_tutor"]');
+        if (tutorPermission) {
+            tutorPermission.checked = document.getElementById('assessment-type').value === 'test'
+                ? false
+                : selected?.tool_policy?.allow_tutor !== false;
+        }
     }
 
     function updateCorrectionFields() {
@@ -317,6 +332,24 @@
         renderBlocksList();
     }
 
+    const FRQ_TOPIC_MAP = {
+        ci_prop_z: 'frq_ci_prop_1samp',
+        ci_prop_z_2samp: 'frq_ci_prop_2samp',
+        ci_mean_t: 'frq_ci_mean_1samp',
+        ci_mean_t_2samp: 'frq_ci_mean_2samp',
+        ci_matched_pairs_t: 'frq_ci_matched_pairs',
+        ht_prop_z: 'frq_ht_prop_1samp',
+        ht_prop_z_2samp: 'frq_ht_prop_2samp',
+        ht_mean_t: 'frq_ht_mean_1samp',
+        ht_mean_t_2samp: 'frq_ht_mean_2samp',
+        ht_matched_pairs_t: 'frq_ht_matched_pairs',
+        chi_gof: 'frq_chi_gof',
+        chi_independence: 'frq_chi_independence',
+        chi_homogeneity: 'frq_chi_homogeneity',
+        reg_slope_ci: 'frq_ci_slope',
+        reg_slope_test: 'frq_ht_slope'
+    };
+
     const ASSESSABLE_SKILLS = [
         { id: 'random', title: 'All Normal Types (Mixed)', topic: 'Normal Distributions', notation: '\\mathcal{N}(\\mu, \\sigma)' },
         { id: 'between', title: 'Between Bounds P(a < X < b)', topic: 'Normal Distributions', notation: 'P(a < X < b)' },
@@ -347,9 +380,7 @@
         { id: 'cond_check_prop', title: 'Checking Conditions for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'Random, 10%, Large Counts' },
         { id: 'drill_se_prop', title: 'Standard Error for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'SE = √(p̂(1 − p̂)/n)' },
         { id: 'ci_prop_z', title: '1-Sample z-Interval for Proportion', topic: 'Confidence Intervals for Proportions (p)', notation: 'p' },
-        { id: 'frq_ci_prop_1samp', title: 'Full FRQ: 1-Sample z-Interval for Proportion (p)', topic: 'Confidence Intervals for Proportions (p)', notation: 'p' },
         { id: 'ci_prop_z_2samp', title: '2-Sample z-Interval for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'p_1 - p_2' },
-        { id: 'frq_ci_prop_2samp', title: 'Full FRQ: 2-Sample z-Interval for Proportions (p₁ - p₂)', topic: 'Confidence Intervals for Proportions (p)', notation: 'p_1 - p_2' },
         { id: 'ci_prop_cond', title: 'Checking Conditions for Proportion Intervals', topic: 'Confidence Intervals for Proportions (p)', notation: 'Conditions' },
         { id: 'ci_prop_crit_se', title: 'Critical Value (z*) & Standard Error for p', topic: 'Confidence Intervals for Proportions (p)', notation: 'z^*, SE' },
         { id: 'ci_prop_bounds', title: 'Margin of Error & Interval Bounds for p', topic: 'Confidence Intervals for Proportions (p)', notation: 'E, L, U' },
@@ -359,10 +390,7 @@
         { id: 'drill_stat_prop', title: 'Test Statistic & SE for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'SE_0, z' },
         { id: 'drill_conclusion_prop', title: 'P-Value & Conclusion for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'p-value vs. α' },
         { id: 'ht_prop_z', title: '1-Sample z-Test for Proportion', topic: 'Significance Tests for Proportions (p)', notation: 'H_0: p = p_0' },
-        { id: 'frq_ht_prop_1samp', title: 'Full FRQ: 1-Sample z-Test for Proportion (p)', topic: 'Significance Tests for Proportions (p)', notation: 'H₀, z, P' },
         { id: 'ht_prop_z_2samp', title: '2-Sample z-Test for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'H_0: p_1 = p_2' },
-        { id: 'frq_ht_prop_2samp', title: 'Full FRQ: 2-Sample z-Test for Proportions (p₁ - p₂)', topic: 'Significance Tests for Proportions (p)', notation: 'H₀, z, P' },
-        { id: 'ht_prop_hypo', title: 'Stating Hypotheses for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'H_0, H_a' },
         { id: 'ht_prop_cond', title: 'Checking Conditions for Proportion Tests', topic: 'Significance Tests for Proportions (p)', notation: 'Conditions' },
         { id: 'ht_prop_stat', title: 'Standard Error (SE₀) & z-Statistic for p', topic: 'Significance Tests for Proportions (p)', notation: 'SE_0, z' },
         { id: 'ht_prop_pval', title: 'P-Value & Interpretation for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'P' },
@@ -372,12 +400,9 @@
         { id: 'cond_check_mean', title: 'Checking Conditions for Means', topic: 'Confidence Intervals for Means (μ)', notation: 'Random, 10%, Normality' },
         { id: 'drill_se_mean', title: 'Standard Error & Critical Value (t*) for Means', topic: 'Confidence Intervals for Means (μ)', notation: 'SE = s/√n, t*' },
         { id: 'ci_mean_t', title: '1-Sample t-Interval for Mean', topic: 'Confidence Intervals for Means (μ)', notation: '\\mu' },
-        { id: 'frq_ci_mean_1samp', title: 'Full FRQ: 1-Sample t-Interval for Mean (μ)', topic: 'Confidence Intervals for Means (μ)', notation: '\\mu' },
         { id: 'ci_mean_t_2samp', title: '2-Sample t-Interval for Means', topic: 'Confidence Intervals for Means (μ)', notation: '\\mu_1 - \\mu_2' },
-        { id: 'frq_ci_mean_2samp', title: 'Full FRQ: 2-Sample t-Interval for Means (μ₁ - μ₂)', topic: 'Confidence Intervals for Means (μ)', notation: '\\mu_1 - \\mu_2' },
         { id: 'drill_proc_matched_pairs', title: 'Naming the Procedure (Matched Pairs)', topic: 'Confidence Intervals for Means (μ)', notation: 'Matched Pairs t' },
         { id: 'ci_matched_pairs_t', title: 'Matched Pairs t-Interval for Mean Difference', topic: 'Confidence Intervals for Means (μ)', notation: '\\mu_{\\text{diff}}' },
-        { id: 'frq_ci_matched_pairs', title: 'Full FRQ: Matched Pairs t-Interval for Mean Difference (μ_diff)', topic: 'Confidence Intervals for Means (μ)', notation: '\\mu_{\\text{diff}}' },
         { id: 'ci_mean_cond', title: 'Checking Conditions for Mean Intervals', topic: 'Confidence Intervals for Means (μ)', notation: 'Conditions' },
         { id: 'ci_mean_crit_se', title: 'Degrees of Freedom, t* & SE for μ', topic: 'Confidence Intervals for Means (μ)', notation: 'df, t^*, SE' },
         { id: 'ci_mean_bounds', title: 'Margin of Error & Interval Bounds for μ', topic: 'Confidence Intervals for Means (μ)', notation: 'E, L, U' },
@@ -387,23 +412,16 @@
         { id: 'drill_stat_mean', title: 'Test Statistic & SE for Means', topic: 'Significance Tests for Means (μ)', notation: 'SE_0, t' },
         { id: 'drill_conclusion_mean', title: 'P-Value & Conclusion for Means', topic: 'Significance Tests for Means (μ)', notation: 'p-value vs. α' },
         { id: 'ht_mean_t', title: '1-Sample t-Test for Mean', topic: 'Significance Tests for Means (μ)', notation: 'H_0: \\mu = \\mu_0' },
-        { id: 'frq_ht_mean_1samp', title: 'Full FRQ: 1-Sample t-Test for Mean (μ)', topic: 'Significance Tests for Means (μ)', notation: 'H₀, t, P' },
         { id: 'ht_mean_t_2samp', title: '2-Sample t-Test for Means', topic: 'Significance Tests for Means (μ)', notation: 'H_0: \\mu_1 = \\mu_2' },
-        { id: 'frq_ht_mean_2samp', title: 'Full FRQ: 2-Sample t-Test for Means (μ₁ - μ₂)', topic: 'Significance Tests for Means (μ)', notation: 'H₀, t, P' },
         { id: 'ht_matched_pairs_t', title: 'Matched Pairs t-Test', topic: 'Significance Tests for Means (μ)', notation: 'H_0: \\mu_{\\text{diff}} = 0' },
-        { id: 'frq_ht_matched_pairs', title: 'Full FRQ: Matched Pairs t-Test for Mean Difference (μ_diff)', topic: 'Significance Tests for Means (μ)', notation: '\\mu_{\\text{diff}}, H_0, t, P' },
-        { id: 'ht_mean_hypo', title: 'Stating Hypotheses for Means', topic: 'Significance Tests for Means (μ)', notation: 'H_0, H_a' },
         { id: 'ht_mean_cond', title: 'Checking Conditions for Mean Tests', topic: 'Significance Tests for Means (μ)', notation: 'Conditions' },
         { id: 'ht_mean_stat', title: 'Standard Error & t-Statistic for μ', topic: 'Significance Tests for Means (μ)', notation: 'SE, t' },
         { id: 'ht_mean_pval', title: 'P-Value & Interpretation for Means', topic: 'Significance Tests for Means (μ)', notation: 'P' },
         { id: 'ht_mean_conc', title: 'Decision & Contextual Conclusion for μ', topic: 'Significance Tests for Means (μ)', notation: 'P, \\alpha' },
         { id: 'drill_proc_chi_square', title: 'Naming the Procedure (Chi-Square)', topic: 'Chi-Square Tests (χ²)', notation: 'Chi-Square Tests' },
         { id: 'chi_gof', title: 'Chi-Square Goodness-of-Fit Test', topic: 'Chi-Square Tests (χ²)', notation: 'df = k - 1' },
-        { id: 'frq_chi_gof', title: 'Full FRQ: Chi-Square Goodness-of-Fit Test', topic: 'Chi-Square Tests (χ²)', notation: '\\chi^2, P' },
         { id: 'chi_independence', title: 'Chi-Square Test for Independence', topic: 'Chi-Square Tests (χ²)', notation: 'df = (r-1)(c-1)' },
-        { id: 'frq_chi_independence', title: 'Full FRQ: Chi-Square Test for Independence', topic: 'Chi-Square Tests (χ²)', notation: '\\chi^2, P' },
         { id: 'chi_homogeneity', title: 'Chi-Square Test for Homogeneity', topic: 'Chi-Square Tests (χ²)', notation: 'df = (r-1)(c-1)' },
-        { id: 'frq_chi_homogeneity', title: 'Full FRQ: Chi-Square Test for Homogeneity', topic: 'Chi-Square Tests (χ²)', notation: '\\chi^2, P' },
         { id: 'chi_step_hypo', title: 'Stating Chi-Square Hypotheses', topic: 'Chi-Square Tests (χ²)', notation: 'H_0, H_a' },
         { id: 'chi_step_cond', title: 'Chi-Square Conditions & Minimum Expected Count (E_min)', topic: 'Chi-Square Tests (χ²)', notation: 'E_{min}' },
         { id: 'chi_step_df', title: 'Chi-Square Degrees of Freedom (df)', topic: 'Chi-Square Tests (χ²)', notation: 'df' },
@@ -415,9 +433,7 @@
         { id: 'reg_raw_data', title: 'Regression from Raw Data Table', topic: 'Linear Regression Analysis', notation: 'Data Table → LSRL' },
         { id: 'drill_proc_slope', title: 'Naming the Procedure (Regression Slope)', topic: 'Linear Regression Analysis', notation: 'Regression t' },
         { id: 'reg_slope_ci', title: 'Confidence Interval for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'b_1 ± t*SE_b_1' },
-        { id: 'frq_ci_slope', title: 'Full FRQ: Linear Regression t-Interval for Slope (β₁)', topic: 'Linear Regression Analysis', notation: '\\beta_1, t, df' },
         { id: 'reg_slope_test', title: 'Significance Test for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'H_0: β_1 = 0' },
-        { id: 'frq_ht_slope', title: 'Full FRQ: Linear Regression t-Test for Slope (β₁)', topic: 'Linear Regression Analysis', notation: '\\beta_1, H_0, t, P' },
         { id: 'reg_step_slope_int', title: 'Calculating Slope & y-Intercept', topic: 'Linear Regression Analysis', notation: 'b_0, b_1' },
         { id: 'reg_step_equation', title: 'Writing the LSRL Equation', topic: 'Linear Regression Analysis', notation: '\\hat{y} = b_0 + b_1x' },
         { id: 'reg_step_pred_res', title: 'Calculating Predicted Value (ŷ) & Residual', topic: 'Linear Regression Analysis', notation: '\\hat{y}, e' },
@@ -497,23 +513,9 @@
             category.appendChild(heading);
             const rows = document.createElement('div');
             rows.className = 'builder-skill-rows';
-            const isDrill = skill => /^(?:step__|eda_(?:five_num|iqr_fences|mean_sd)|rv_(?:transform|combine)$|prob_(?:marginal_joint|conditional|venn_(?:union|cond))|study_(?:sampling|scope)|(?:ci_prop|ci_mean)_(?:cond|crit_se|bounds|interp)|(?:ht_prop|ht_mean)_(?:hypo|cond|stat|pval|conc)|(?:chi|reg)_step_|cond_|drill_)/.test(skill.id);
-            const hasDrills = skills.some(isDrill);
-            const ordered = [...skills.filter(skill => !isDrill(skill)), ...skills.filter(isDrill)];
-            let currentGroup = null;
-            ordered.forEach(skill => {
-                const group = isDrill(skill) ? 'drills' : 'full';
-                if (hasDrills && group !== currentGroup) {
-                    const groupHeading = document.createElement('strong');
-                    groupHeading.className = 'builder-skill-group-heading';
-                    groupHeading.dataset.group = group;
-                    groupHeading.textContent = group === 'drills' ? 'Single-Step Skill Drills' : 'Full Multi-Stage Procedures';
-                    rows.appendChild(groupHeading);
-                    currentGroup = group;
-                }
+            skills.forEach(skill => {
                 const row = document.createElement('div');
                 row.className = 'builder-skill-row';
-                row.dataset.group = group;
                 row.dataset.searchText = `${topic} ${skill.title}`.toLowerCase();
                 const info = document.createElement('div');
                 info.className = 'builder-skill-info';
@@ -522,17 +524,24 @@
                 info.append(title);
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
-                const addButton = (label, className, difficulty) => {
+                const addButton = (label, className, difficulty, topicId = skill.id, isFrq = false) => {
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.className = className;
                     button.textContent = label;
                     button.addEventListener('click', () =>
-                        addSkillBlock(skill.id, skill.title, difficulty)
+                        addSkillBlock(topicId, skill.title, difficulty, isFrq)
                     );
                     actions.appendChild(button);
                 };
-                if (supportsAdvancedReading(skill.id)) {
+                const frqTopicId = FRQ_TOPIC_MAP[skill.id];
+                if (frqTopicId) {
+                    row.classList.add('catalog-frq-modes');
+                    addButton('+ Guided', 'btn-secondary btn-sm', 'standard');
+                    addButton('+ Applied', 'btn-primary btn-sm', 'advanced');
+                    addButton('+ FRQ Guided', 'btn-secondary btn-sm', 'standard', frqTopicId, true);
+                    addButton('+ FRQ Applied', 'btn-primary btn-sm', 'advanced', frqTopicId, true);
+                } else if (supportsAdvancedReading(skill.id)) {
                     addButton('+ Guided', 'btn-secondary btn-sm', 'standard');
                     addButton('+ Applied', 'btn-primary btn-sm', 'advanced');
                 } else {
@@ -557,18 +566,13 @@
                 row.style.display = matches ? '' : 'none';
                 if (matches) visible += 1;
             });
-            category.querySelectorAll('.builder-skill-group-heading').forEach(groupHeading => {
-                const groupVisible = [...category.querySelectorAll('.builder-skill-row')]
-                    .some(row => row.dataset.group === groupHeading.dataset.group && row.style.display !== 'none');
-                groupHeading.hidden = !groupVisible;
-            });
             category.style.display = visible ? '' : 'none';
             if (query && visible) category.open = true;
             if (!query) category.open = true;
         });
     }
 
-    function addSkillBlock(skillId, title, difficulty = 'standard') {
+    function addSkillBlock(skillId, title, difficulty = 'standard', isFrq = false) {
         assessmentBlocks.push({
             id: `blk_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
             topic: skillId,
@@ -578,7 +582,7 @@
             reading_difficulty: supportsAdvancedReading(skillId) && difficulty === 'advanced'
                 ? 'advanced'
                 : 'standard',
-            ...(skillId.startsWith('frq_') ? { frq_retry_mode: 'revision' } : {}),
+            ...(isFrq ? { frq_retry_mode: 'revision' } : {}),
             required_passes: defaultMasteryPasses(),
             required_clean_passes: defaultMasteryPasses(),
             max_step_attempts: null,
@@ -1069,6 +1073,7 @@
         loadClassAssessments().catch(error => showBuilderError(error.message));
     });
     document.getElementById('assessment-type').addEventListener('change', () => {
+        setTutorPermissionDefault();
         updateCorrectionFields();
         importParentExam();
     });
@@ -1131,7 +1136,15 @@
                 if (assessment.parent_assessment_id) {
                     document.getElementById('parent-exam-select').value = assessment.parent_assessment_id;
                 }
-                setAssessmentToolPolicy(assessment.config?.tool_policy || currentClasses.find(item => String(item.id) === classSelect.value)?.tool_policy);
+                const classToolPolicy = currentClasses.find(item => String(item.id) === classSelect.value)?.tool_policy || {};
+                const assessmentToolPolicy = assessment.config?.tool_policy;
+                const restoredToolPolicy = assessmentToolPolicy
+                    ? { ...assessmentToolPolicy }
+                    : { ...classToolPolicy };
+                if (assessment.type === 'test' && assessmentToolPolicy?.allow_tutor === undefined) {
+                    restoredToolPolicy.allow_tutor = false;
+                }
+                setAssessmentToolPolicy(restoredToolPolicy);
                 document.getElementById('corrections-scope-select').value =
                     assessment.config?.corrections_scope || currentClasses.find(item => String(item.id) === classSelect.value)?.tool_policy?.corrections_scope || 'missed_steps';
             }

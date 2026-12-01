@@ -53,7 +53,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "191"
+STATIC_VERSION = "193"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -146,6 +146,7 @@ class ToolPolicy(BaseModel):
     allow_stats_tool: bool = True
     allow_tables: bool = True
     allow_popouts: bool = True
+    allow_tutor: bool = True
     mastery_required_passes: Literal[1, 2, 3, 4] = 2
     corrections_scope: Literal["missed_steps", "full_questions"] = "missed_steps"
 
@@ -939,6 +940,153 @@ def _standalone_prompt(problem: Dict[str, Any], selector: str, context: List[str
     )
 
 
+def _format_given_number(value: Any) -> str:
+    if isinstance(value, float):
+        return f"{round(value, 4):.4f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def _latex_symbol(value: Any) -> str:
+    symbols = {
+        "p": "p",
+        "p̂": r"\hat{p}",
+        "p̂₁ - p̂₂": r"\hat{p}_1-\hat{p}_2",
+        "μ": r"\mu",
+        "μ₁ - μ₂": r"\mu_1-\mu_2",
+        "μ_diff": r"\mu_{\mathrm{diff}}",
+        "x̄": r"\bar{x}",
+        "x̄_diff": r"\bar{x}_{\mathrm{diff}}",
+        "β₁": r"\beta_1",
+        "b₁": "b_1",
+    }
+    return symbols.get(str(value), str(value))
+
+
+def _latex_text(value: str) -> str:
+    escaped = value.replace("\\", r"\textbackslash{}")
+    for character, replacement in (
+        ("&", r"\&"),
+        ("%", r"\%"),
+        ("_", r"\_"),
+        ("#", r"\#"),
+        ("$", r"\$"),
+        ("{", r"\{"),
+        ("}", r"\}"),
+    ):
+        escaped = escaped.replace(character, replacement)
+    return rf"\text{{{escaped}}}"
+
+
+def _escape_math_html(value: str) -> str:
+    return value.replace("&", "&amp;").replace("<", "&lt;")
+
+
+def _given_expression(label: str, field_id: str, kind: str) -> str:
+    math_label = re.search(r"\\\((.*?)\\\)", label)
+    if math_label:
+        return math_label.group(1).strip()
+
+    normalized_id = field_id.lower().replace("_", "-")
+    normalized_label = label.lower()
+    if "p-value" in normalized_label or normalized_id in {"stage-pval", "p-value"}:
+        return "P"
+    if "standard error" in normalized_label or normalized_id in {"standard-error", "se"}:
+        return r"SE_0" if kind.startswith("ht_") else "SE"
+    if "test statistic" in normalized_label or "test-statistic" in normalized_id:
+        if re.search(r"\bz\b", normalized_label):
+            return "z"
+        if re.search(r"\bt\b", normalized_label):
+            return "t"
+    if normalized_label in {"lower fence", "lower outlier boundary"}:
+        return _latex_text("Lower outlier boundary")
+    if normalized_label in {"upper fence", "upper outlier boundary"}:
+        return _latex_text("Upper outlier boundary")
+    if normalized_label in {"q1", "q₁"}:
+        return "Q_1"
+    if normalized_label in {"q3", "q₃"}:
+        return "Q_3"
+    if normalized_label in {"critical value", "critical value (t*)"}:
+        return r"t^*"
+    if normalized_label in {"degrees of freedom", "degrees of freedom (df)"}:
+        return "df"
+
+    readable_label = label or field_id
+    readable_label = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", readable_label)
+    readable_label = re.sub(r"[-_]+", " ", readable_label).strip().rstrip(":")
+    return _latex_text(readable_label.title() or "Value")
+
+
+def _format_sliced_given(earlier: Dict[str, Any], kind: str) -> Optional[str]:
+    input_type = earlier.get("input_type")
+    components = {
+        component.get("id"): component
+        for component in earlier.get("components", [])
+        if component.get("id")
+    }
+    if input_type == "hypotheses":
+        values = {
+            component_id: component["expected"][0]
+            for component_id, component in components.items()
+            if isinstance(component.get("expected"), list) and component["expected"]
+        }
+        equations = []
+        for row in earlier.get("rows", []):
+            symbol = values.get(row.get("symbol"))
+            value = values.get(row.get("value"))
+            if symbol is None or value is None:
+                continue
+            operator = row.get("operator")
+            if row.get("operator_component"):
+                operator = values.get(row["operator_component"])
+            operator = {"!=": r"\neq", "≠": r"\neq"}.get(str(operator), operator or "=")
+            hypothesis = "H_0" if "₀" in row.get("label", "") else "H_a"
+            equations.append(
+                f"{hypothesis}: {_latex_symbol(symbol)} {operator} {_format_given_number(value)}"
+            )
+        if equations:
+            formula = _escape_math_html(r",\; ".join(equations))
+            return "Given: \\(" + formula + "\\)."
+
+    if input_type == "statistic_se":
+        values = {
+            component_id: component["expected"][0]
+            for component_id, component in components.items()
+            if isinstance(component.get("expected"), list) and component["expected"]
+        }
+        symbol = values.get("sample-statistic-symbol")
+        statistic = values.get("sample-statistic-value")
+        standard_error = values.get("standard-error")
+        if symbol is not None and statistic is not None and standard_error is not None:
+            se_symbol = r"SE_0" if kind.startswith("ht_") else "SE"
+            formula = (
+                f"{_latex_symbol(symbol)} = {_format_given_number(statistic)},\\;"
+                f"{se_symbol} = {_format_given_number(standard_error)}"
+            )
+            return (
+                "Given: \\("
+                f"{_escape_math_html(formula)}"
+                "\\)."
+            )
+
+    fields = earlier.get("inputs") or earlier.get("components") or [earlier]
+    expressions = []
+    for field in fields:
+        expected = field.get("expected")
+        if not isinstance(expected, list) or not expected:
+            continue
+        value = expected[0]
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            continue
+        label = str(field.get("label") or (earlier.get("label") if field is earlier else "") or "")
+        field_id = str(field.get("id") or "")
+        expression = _given_expression(label, field_id, kind)
+        expressions.append(f"{expression} = {_format_given_number(value)}")
+    if expressions:
+        formula = _escape_math_html(r",\; ".join(expressions))
+        return "Given: \\(" + formula + "\\)."
+    return None
+
+
 def slice_problem_to_step(problem_dict: Dict[str, Any], step_selector: Union[str, int], context_summary: str = "") -> Dict[str, Any]:
     problem = deepcopy(problem_dict)
     steps = problem["steps"]
@@ -955,26 +1103,9 @@ def slice_problem_to_step(problem_dict: Dict[str, Any], step_selector: Union[str
             raise ValueError(f"Step number out of range: {step_selector}")
         selected = steps[step_selector - 1]
         for earlier in steps[:step_selector - 1]:
-            fields = earlier.get("inputs") or earlier.get("components") or [earlier]
-            values = []
-            for field in fields:
-                expected = field.get("expected")
-                if isinstance(expected, list) and expected:
-                    label = field.get("label") or field.get("id") or earlier.get("label", "Value")
-                    label = str(label).strip().rstrip(":")
-                    if field is earlier:
-                        probability = re.search(r"(\\\(P\(X\s*=.*?\)\\\))", label)
-                        if probability:
-                            label = probability.group(1)
-                    label = label.replace("Lower fence", "Lower outlier boundary").replace(
-                        "Upper fence", "Upper outlier boundary"
-                    )
-                    value = expected[0]
-                    if isinstance(value, float):
-                        value = f"{round(value, 4):.4f}".rstrip("0").rstrip(".")
-                    values.append(f"{html.escape(label)} = {html.escape(str(value))}")
-            if values:
-                context.append("Given: " + "; ".join(values) + ".")
+            given = _format_sliced_given(earlier, kind)
+            if given:
+                context.append(given)
         context.append(f"Solve only this step: {html.escape(str(selected.get('label', '')))}")
     elif step_selector == "cond":
         selected = find("Check Conditions")
@@ -1154,6 +1285,7 @@ def generate_single_step(
         parent = random.choice(["reg_slope_ci", "reg_slope_test"])
         selector = "slope_interval" if parent == "reg_slope_ci" else "conc"
     result = slice_problem_to_step(generators[engine](), selector)
+    result["topic_id"] = topic
     return tag_problem_input_types(apply_reading_difficulty(result, reading_difficulty))
 
 @app.get("/api/problem/targeted-step")

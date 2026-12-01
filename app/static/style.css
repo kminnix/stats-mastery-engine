@@ -426,7 +426,22 @@ header {
     display: inline-flex;
     gap: 6px;
     align-items: center;
+    flex-wrap: wrap;
+    min-width: 0;
     flex-shrink: 0;
+}
+.catalog-item-row.catalog-frq-modes,
+.builder-skill-row.catalog-frq-modes {
+    align-items: flex-start;
+    flex-direction: column;
+}
+.catalog-frq-modes .catalog-item-title,
+.catalog-frq-modes .builder-skill-info {
+    width: 100%;
+}
+.catalog-frq-modes .catalog-level-actions {
+    width: 100%;
+    justify-content: flex-start;
 }
 .level-pill {
     display: inline-flex;
@@ -677,9 +692,32 @@ header {
 .stage-input-row.full-width > select { flex: 1 1 100%; width: 100%; max-width: none; }
 .stage-input-row.full-width > button { margin-left: auto; }
 .stage-parameter-definition {
-    flex-wrap: wrap;
+    display: block;
     line-height: 2.8;
 }
+.stage-inline-control,
+.stage-cloze-control {
+    display: inline-flex;
+    align-items: center;
+    vertical-align: middle;
+    max-width: 100%;
+    white-space: nowrap;
+}
+.stage-inline-control .stage-long-select-wrap,
+.stage-cloze-control .stage-long-select-wrap {
+    display: inline-flex;
+    flex: 0 1 auto;
+    width: auto;
+    max-width: 100%;
+    vertical-align: middle;
+}
+.stage-parameter-definition .stage-inline-control select.stage-long-select,
+.stage-cloze-control select.stage-long-select {
+    width: auto;
+    max-width: min(100%, 520px);
+}
+.stage-inline-control .stage-select-text,
+.stage-cloze-control .stage-select-text { display: none; }
 .stage-hypothesis-lines {
     align-items: stretch;
     flex-direction: column;
@@ -699,16 +737,11 @@ header {
     flex: 1 1 100%;
     margin: 0;
     line-height: 2.8;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    display: block;
     width: 100%;
 }
 .stage-cloze p br {
-    flex-basis: 100%;
-    height: 0;
-    margin: 0;
+    display: block;
 }
 .stage-cloze input[type=number] {
     display: inline-block;

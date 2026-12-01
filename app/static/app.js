@@ -1,6 +1,8 @@
 ﻿document.addEventListener('wheel', window.preventNumberInputWheel, { passive: false });
 
 const STORAGE_KEY = 'qederam_state_v1';
+const ACTIVE_SESSION_KEY = 'qederam_active_session_v1';
+const ACTIVE_SESSION_VERSION = 1;
 const urlParams = new URLSearchParams(window.location.search);
 const taskId = urlParams.get('task_id');
 
@@ -42,11 +44,17 @@ function updateEvaluationDisplay(control, rawAnswer, numericAnswer, isCorrect) {
 }
 
 let currentProblem = null;
+let problemLoadSequence = 0;
 let isMultiStage = false;
+let isFrqMode = false;
+let currentStageIdx = 0;
+let hadStageMistake = false;
 let currentFrqAttemptCount = 0;
 let currentFrqEvaluation = null;
 let currentQuestionAnswers = [];
 let currentStepAttemptStates = [];
+let pendingActiveSessionRestore = null;
+let activeSessionSaveTimer = null;
 let coachHistory = [];
 let coachRevision = 0;
 let coachRequest = null;
@@ -97,6 +105,24 @@ if (window.SUPABASE_URL && window.SUPABASE_KEY && window.supabase) {
     }
 };
 
+const FRQ_TOPIC_MAP = {
+    ci_prop_z: 'frq_ci_prop_1samp',
+    ci_prop_z_2samp: 'frq_ci_prop_2samp',
+    ci_mean_t: 'frq_ci_mean_1samp',
+    ci_mean_t_2samp: 'frq_ci_mean_2samp',
+    ci_matched_pairs_t: 'frq_ci_matched_pairs',
+    ht_prop_z: 'frq_ht_prop_1samp',
+    ht_prop_z_2samp: 'frq_ht_prop_2samp',
+    ht_mean_t: 'frq_ht_mean_1samp',
+    ht_mean_t_2samp: 'frq_ht_mean_2samp',
+    ht_matched_pairs_t: 'frq_ht_matched_pairs',
+    chi_gof: 'frq_chi_gof',
+    chi_independence: 'frq_chi_independence',
+    chi_homogeneity: 'frq_chi_homogeneity',
+    reg_slope_ci: 'frq_ci_slope',
+    reg_slope_test: 'frq_ht_slope'
+};
+
 const TOPIC_REGISTRY = [
     { id: 'random', title: 'All Normal Types (Mixed)', topic: 'Normal Distributions', notation: 'Normal(μ, σ)' },
     { id: 'between', title: 'Between Bounds P(a < X < b)', topic: 'Normal Distributions', notation: 'P(a < X < b)' },
@@ -127,9 +153,7 @@ const TOPIC_REGISTRY = [
     { id: 'cond_check_prop', title: 'Checking Conditions for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'Random, 10%, Large Counts' },
     { id: 'drill_se_prop', title: 'Standard Error for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'SE = √(p̂(1 − p̂)/n)' },
     { id: 'ci_prop_z', title: '1-Sample z-Interval for Proportion', topic: 'Confidence Intervals for Proportions (p)', notation: 'p' },
-    { id: 'frq_ci_prop_1samp', title: 'Full FRQ: 1-Sample z-Interval for Proportion (p)', topic: 'Confidence Intervals for Proportions (p)', notation: 'p' },
     { id: 'ci_prop_z_2samp', title: '2-Sample z-Interval for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'p₁ - p₂' },
-    { id: 'frq_ci_prop_2samp', title: 'Full FRQ: 2-Sample z-Interval for Proportions (p₁ - p₂)', topic: 'Confidence Intervals for Proportions (p)', notation: 'p₁ - p₂' },
     { id: 'ci_prop_cond', title: 'Checking Conditions for Proportion Intervals', topic: 'Confidence Intervals for Proportions (p)', notation: 'Conditions' },
     { id: 'ci_prop_crit_se', title: 'Critical Value (z*) & Standard Error for p', topic: 'Confidence Intervals for Proportions (p)', notation: 'z*, SE' },
     { id: 'ci_prop_bounds', title: 'Margin of Error & Interval Bounds for p', topic: 'Confidence Intervals for Proportions (p)', notation: 'E, L, U' },
@@ -139,10 +163,7 @@ const TOPIC_REGISTRY = [
     { id: 'drill_stat_prop', title: 'Test Statistic & SE for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'SE₀, z' },
     { id: 'drill_conclusion_prop', title: 'P-Value & Conclusion for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'p-value vs. α' },
     { id: 'ht_prop_z', title: '1-Sample z-Test for Proportion', topic: 'Significance Tests for Proportions (p)', notation: 'H₀: p = p₀' },
-    { id: 'frq_ht_prop_1samp', title: 'Full FRQ: 1-Sample z-Test for Proportion (p)', topic: 'Significance Tests for Proportions (p)', notation: 'H₀, z, P' },
     { id: 'ht_prop_z_2samp', title: '2-Sample z-Test for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'H₀: p₁ = p₂' },
-    { id: 'frq_ht_prop_2samp', title: 'Full FRQ: 2-Sample z-Test for Proportions (p₁ - p₂)', topic: 'Significance Tests for Proportions (p)', notation: 'H₀, z, P' },
-    { id: 'ht_prop_hypo', title: 'Stating Hypotheses for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'H₀, Hₐ' },
     { id: 'ht_prop_cond', title: 'Checking Conditions for Proportion Tests', topic: 'Significance Tests for Proportions (p)', notation: 'Conditions' },
     { id: 'ht_prop_stat', title: 'Standard Error (SE₀) & z-Statistic for p', topic: 'Significance Tests for Proportions (p)', notation: 'SE₀, z' },
     { id: 'ht_prop_pval', title: 'P-Value & Interpretation for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'P-value' },
@@ -152,12 +173,9 @@ const TOPIC_REGISTRY = [
     { id: 'cond_check_mean', title: 'Checking Conditions for Means', topic: 'Confidence Intervals for Means (μ)', notation: 'Random, 10%, Normality' },
     { id: 'drill_se_mean', title: 'Standard Error & Critical Value (t*) for Means', topic: 'Confidence Intervals for Means (μ)', notation: 'SE = s/√n, t*' },
     { id: 'ci_mean_t', title: '1-Sample t-Interval for Mean', topic: 'Confidence Intervals for Means (μ)', notation: 'μ' },
-    { id: 'frq_ci_mean_1samp', title: 'Full FRQ: 1-Sample t-Interval for Mean (μ)', topic: 'Confidence Intervals for Means (μ)', notation: 'μ' },
     { id: 'ci_mean_t_2samp', title: '2-Sample t-Interval for Means', topic: 'Confidence Intervals for Means (μ)', notation: 'μ₁ - μ₂' },
-    { id: 'frq_ci_mean_2samp', title: 'Full FRQ: 2-Sample t-Interval for Means (μ₁ - μ₂)', topic: 'Confidence Intervals for Means (μ)', notation: 'μ₁ - μ₂' },
     { id: 'drill_proc_matched_pairs', title: 'Naming the Procedure (Matched Pairs)', topic: 'Confidence Intervals for Means (μ)', notation: 'Matched Pairs t' },
     { id: 'ci_matched_pairs_t', title: 'Matched Pairs t-Interval for Mean Difference', topic: 'Confidence Intervals for Means (μ)', notation: 'μ_diff' },
-    { id: 'frq_ci_matched_pairs', title: 'Full FRQ: Matched Pairs t-Interval for Mean Difference (μ_diff)', topic: 'Confidence Intervals for Means (μ)', notation: 'μ_diff' },
     { id: 'ci_mean_cond', title: 'Checking Conditions for Mean Intervals', topic: 'Confidence Intervals for Means (μ)', notation: 'Conditions' },
     { id: 'ci_mean_crit_se', title: 'Degrees of Freedom, t* & SE for μ', topic: 'Confidence Intervals for Means (μ)', notation: 'df, t*, SE' },
     { id: 'ci_mean_bounds', title: 'Margin of Error & Interval Bounds for μ', topic: 'Confidence Intervals for Means (μ)', notation: 'E, L, U' },
@@ -167,23 +185,16 @@ const TOPIC_REGISTRY = [
     { id: 'drill_stat_mean', title: 'Test Statistic & SE for Means', topic: 'Significance Tests for Means (μ)', notation: 'SE₀, t' },
     { id: 'drill_conclusion_mean', title: 'P-Value & Conclusion for Means', topic: 'Significance Tests for Means (μ)', notation: 'p-value vs. α' },
     { id: 'ht_mean_t', title: '1-Sample t-Test for Mean', topic: 'Significance Tests for Means (μ)', notation: 'H₀: μ = μ₀' },
-    { id: 'frq_ht_mean_1samp', title: 'Full FRQ: 1-Sample t-Test for Mean (μ)', topic: 'Significance Tests for Means (μ)', notation: 'H₀, t, P' },
     { id: 'ht_mean_t_2samp', title: '2-Sample t-Test for Means', topic: 'Significance Tests for Means (μ)', notation: 'H₀: μ₁ = μ₂' },
-    { id: 'frq_ht_mean_2samp', title: 'Full FRQ: 2-Sample t-Test for Means (μ₁ - μ₂)', topic: 'Significance Tests for Means (μ)', notation: 'H₀, t, P' },
     { id: 'ht_matched_pairs_t', title: 'Matched Pairs t-Test', topic: 'Significance Tests for Means (μ)', notation: 'H₀: μ_diff = 0' },
-    { id: 'frq_ht_matched_pairs', title: 'Full FRQ: Matched Pairs t-Test for Mean Difference (μ_diff)', topic: 'Significance Tests for Means (μ)', notation: 'μ_diff, H₀, t, P' },
-    { id: 'ht_mean_hypo', title: 'Stating Hypotheses for Means', topic: 'Significance Tests for Means (μ)', notation: 'H₀, Hₐ' },
     { id: 'ht_mean_cond', title: 'Checking Conditions for Mean Tests', topic: 'Significance Tests for Means (μ)', notation: 'Conditions' },
     { id: 'ht_mean_stat', title: 'Standard Error & t-Statistic for μ', topic: 'Significance Tests for Means (μ)', notation: 'SE, t' },
     { id: 'ht_mean_pval', title: 'P-Value & Interpretation for Means', topic: 'Significance Tests for Means (μ)', notation: 'P-value' },
     { id: 'ht_mean_conc', title: 'Decision & Contextual Conclusion for μ', topic: 'Significance Tests for Means (μ)', notation: 'P-value, α' },
     { id: 'drill_proc_chi_square', title: 'Naming the Procedure (Chi-Square)', topic: 'Chi-Square Tests (χ²)', notation: 'Chi-Square Tests' },
     { id: 'chi_gof', title: 'Chi-Square Goodness-of-Fit Test', topic: 'Chi-Square Tests (χ²)', notation: 'df = k - 1' },
-    { id: 'frq_chi_gof', title: 'Full FRQ: Chi-Square Goodness-of-Fit Test', topic: 'Chi-Square Tests (χ²)', notation: 'χ², P-value' },
     { id: 'chi_independence', title: 'Chi-Square Test for Independence', topic: 'Chi-Square Tests (χ²)', notation: 'df = (r-1)(c-1)' },
-    { id: 'frq_chi_independence', title: 'Full FRQ: Chi-Square Test for Independence', topic: 'Chi-Square Tests (χ²)', notation: 'χ², P-value' },
     { id: 'chi_homogeneity', title: 'Chi-Square Test for Homogeneity', topic: 'Chi-Square Tests (χ²)', notation: 'df = (r-1)(c-1)' },
-    { id: 'frq_chi_homogeneity', title: 'Full FRQ: Chi-Square Test for Homogeneity', topic: 'Chi-Square Tests (χ²)', notation: 'χ², P-value' },
     { id: 'chi_step_hypo', title: 'Stating Chi-Square Hypotheses', topic: 'Chi-Square Tests (χ²)', notation: 'H₀, Hₐ' },
     { id: 'chi_step_cond', title: 'Chi-Square Conditions & Minimum Expected Count (E_min)', topic: 'Chi-Square Tests (χ²)', notation: 'E_min' },
     { id: 'chi_step_df', title: 'Chi-Square Degrees of Freedom (df)', topic: 'Chi-Square Tests (χ²)', notation: 'df' },
@@ -195,9 +206,7 @@ const TOPIC_REGISTRY = [
     { id: 'reg_raw_data', title: 'Regression from Raw Data Table', topic: 'Linear Regression Analysis', notation: 'Data Table → LSRL' },
     { id: 'reg_slope_ci', title: 'Confidence Interval for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'b₁ ± t*SE_b₁' },
     { id: 'drill_proc_slope', title: 'Naming the Procedure (Regression Slope)', topic: 'Linear Regression Analysis', notation: 'Regression t' },
-    { id: 'frq_ci_slope', title: 'Full FRQ: Linear Regression t-Interval for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'β₁, t, df' },
     { id: 'reg_slope_test', title: 'Significance Test for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'H₀: β₁ = 0' },
-    { id: 'frq_ht_slope', title: 'Full FRQ: Linear Regression t-Test for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'β₁, H₀, t, P' },
     { id: 'reg_step_slope_int', title: 'Calculating Slope & y-Intercept', topic: 'Linear Regression Analysis', notation: 'b₀, b₁' },
     { id: 'reg_step_equation', title: 'Writing the LSRL Equation', topic: 'Linear Regression Analysis', notation: 'ŷ = b₀ + b₁x' },
     { id: 'reg_step_pred_res', title: 'Calculating Predicted Value (ŷ) & Residual', topic: 'Linear Regression Analysis', notation: 'ŷ, e' },
@@ -226,7 +235,8 @@ function mergeStudentToolPermissions(assignmentPolicy = null, classPolicy = null
         allow_calc: true,
         allow_stats_tool: true,
         allow_tables: true,
-        allow_popouts: true
+        allow_popouts: true,
+        allow_tutor: true
     };
     
     // Start with full permissions
@@ -239,11 +249,14 @@ function mergeStudentToolPermissions(assignmentPolicy = null, classPolicy = null
         });
     }
     
-    // Apply assignment policy (if any) - further restricts
+    // Assignment tool restrictions apply; Ask QeDe Ram can explicitly override the class default.
     if (assignmentPolicy) {
         Object.keys(merged).forEach(key => {
             if (assignmentPolicy[key] === false) merged[key] = false;
         });
+        if (typeof assignmentPolicy.allow_tutor === 'boolean') {
+            merged.allow_tutor = assignmentPolicy.allow_tutor;
+        }
     }
     
     return merged;
@@ -311,7 +324,8 @@ function applyStudentToolPermissions(policy = {}) {
         allow_calc: true,
         allow_stats_tool: true,
         allow_tables: true,
-        allow_popouts: true
+        allow_popouts: true,
+        allow_tutor: true
     };
     const mergedPolicy = { ...defaultPolicy, ...policy };
     
@@ -328,10 +342,33 @@ function applyStudentToolPermissions(policy = {}) {
         if (!allowed && tool && getComputedStyle(tool).display !== 'none' && typeof close === 'function') close();
     });
     document.querySelectorAll('.tool-popout').forEach(button => { button.hidden = mergedPolicy.allow_popouts === false; });
+    const tutorButton = document.getElementById('coach-toggle');
+    const tutorDrawer = document.getElementById('coach-drawer');
+    if (tutorButton) tutorButton.hidden = mergedPolicy.allow_tutor === false;
+    if (mergedPolicy.allow_tutor === false && tutorDrawer && !tutorDrawer.hidden) closeCoachDrawer();
+    activeStudentToolPolicy = mergedPolicy;
 }
 window.applyStudentToolPermissions = applyStudentToolPermissions;
 
-const LEGACY_TOPIC_TITLES = { chi_two_way: 'Chi-Square Test of Independence / Homogeneity' };
+const LEGACY_TOPIC_TITLES = {
+    chi_two_way: 'Chi-Square Test of Independence / Homogeneity',
+    ht_prop_hypo: 'Stating Hypotheses for Proportions',
+    ht_mean_hypo: 'Stating Hypotheses for Means'
+};
+let activeStudentToolPolicy = {
+    allow_calc: true,
+    allow_stats_tool: true,
+    allow_tables: true,
+    allow_popouts: true,
+    allow_tutor: true
+};
+
+function getTopicEntry(topicId) {
+    const topic = TOPIC_REGISTRY.find(item => item.id === topicId);
+    if (topic) return topic;
+    const baseTopicId = Object.keys(FRQ_TOPIC_MAP).find(id => FRQ_TOPIC_MAP[id] === topicId);
+    return baseTopicId ? TOPIC_REGISTRY.find(item => item.id === baseTopicId) : null;
+}
 
 Object.entries(window.TARGETED_STEP_LABELS || {}).forEach(([parentId, labels]) => {
     const parent = TOPIC_REGISTRY.find(topic => topic.id === parentId);
@@ -344,15 +381,41 @@ Object.entries(window.TARGETED_STEP_LABELS || {}).forEach(([parentId, labels]) =
 });
 
 function getTaskTopics(task) {
-    const supportedTopics = [...TOPIC_REGISTRY.map(topic => topic.id), ...Object.keys(LEGACY_TOPIC_TITLES)];
+    const supportedTopics = [
+        ...TOPIC_REGISTRY.map(topic => topic.id),
+        ...Object.values(FRQ_TOPIC_MAP),
+        ...Object.keys(LEGACY_TOPIC_TITLES)
+    ];
     const configuredTopics = Array.isArray(task.config?.topics) ? task.config.topics : [];
     return configuredTopics.filter(topic => supportedTopics.includes(topic));
 }
 
 function updateCurrentTopicName() {
     const topicName = document.getElementById('current-skill-name');
-    const topic = TOPIC_REGISTRY.find(item => item.id === state.selectedTopic);
-    if (topicName) topicName.textContent = topic?.title || LEGACY_TOPIC_TITLES[state.selectedTopic] || 'All Normal Types (Mixed)';
+    const topic = getTopicEntry(state.selectedTopic);
+    const hasUnresolvedProcedureStep = currentProblem?.steps?.some((step, index) => {
+        const stepContent = [
+            step.label,
+            ...(step.components || []).concat(step.inputs || []).flatMap(component => [
+                component.id,
+                component.label,
+                ...(component.options || []).map(option => option.label)
+            ]),
+            ...(step.rows || []).flatMap(row => [
+                row.label,
+                row.component,
+                row.symbol,
+                row.value,
+                row.operator_component
+            ]),
+            ...(step.parts || []).map(part => typeof part === 'string' ? part : part.component)
+        ].filter(Boolean).join(' ');
+        return /procedure/i.test(stepContent) && !currentStepAttemptStates[index]?.resolved;
+    });
+    const title = hasUnresolvedProcedureStep
+        ? 'Inference Procedure Selection'
+        : topic?.title || LEGACY_TOPIC_TITLES[state.selectedTopic] || 'All Normal Types (Mixed)';
+    if (topicName) topicName.textContent = title;
     updateActiveLevelBadge();
 }
 
@@ -394,30 +457,38 @@ function renderTopicCatalog() {
         skills.className = 'catalog-category-skills';
         const skillsInner = document.createElement('div');
         skillsInner.className = 'catalog-category-skills-inner';
-        const isDrill = topic => /^(?:step__|eda_(?:five_num|iqr_fences|mean_sd)|rv_(?:transform|combine)$|prob_(?:marginal_joint|conditional|venn_(?:union|cond))|study_(?:sampling|scope)|(?:ci_prop|ci_mean)_(?:cond|crit_se|bounds|interp)|(?:ht_prop|ht_mean)_(?:hypo|cond|stat|pval|conc)|(?:chi|reg)_step_|cond_|drill_)/.test(topic.id);
-        const hasDrills = topics.some(isDrill);
-        const ordered = [...topics.filter(topic => !isDrill(topic)), ...topics.filter(isDrill)];
-        let currentGroup = null;
-        ordered.forEach(topic => {
-            const group = isDrill(topic) ? 'drills' : 'full';
-            if (hasDrills && group !== currentGroup) {
-                const groupHeading = document.createElement('strong');
-                groupHeading.className = 'catalog-skill-group-heading';
-                groupHeading.dataset.group = group;
-                groupHeading.textContent = group === 'drills' ? 'Single-Step Skill Drills' : 'Full Multi-Stage Procedures';
-                skillsInner.appendChild(groupHeading);
-                currentGroup = group;
-            }
+        topics.forEach(topic => {
             const row = document.createElement('div');
             row.className = 'catalog-item-row';
-            row.dataset.group = group;
             row.dataset.searchText = `${topic.topic} ${topic.title}`.toLowerCase();
 
             const title = document.createElement('div');
             title.className = 'catalog-item-title';
             title.textContent = topic.title;
 
-            if (supportsAdvancedReading(topic.id)) {
+            const frqTopicId = FRQ_TOPIC_MAP[topic.id];
+            if (frqTopicId) {
+                row.classList.add('catalog-frq-modes');
+                const actions = document.createElement('div');
+                actions.className = 'catalog-level-actions';
+                [
+                    ['btn-secondary btn-sm', 'Guided →', 'Guided practice', topic.id, 'standard', false],
+                    ['btn-primary btn-sm', 'Applied →', 'Applied practice', topic.id, 'advanced', false],
+                    ['btn-secondary btn-sm', 'FRQ Guided →', 'Guided free-response practice', frqTopicId, 'standard', true],
+                    ['btn-primary btn-sm', 'FRQ Applied →', 'Applied free-response practice', frqTopicId, 'advanced', true]
+                ].forEach(([className, label, tooltip, selectedTopicId, difficulty, isFrqMode]) => {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = className;
+                    button.textContent = label;
+                    button.title = tooltip;
+                    button.addEventListener('click', () =>
+                        startPracticingTopic(selectedTopicId, topic.title, difficulty, isFrqMode)
+                    );
+                    actions.appendChild(button);
+                });
+                row.append(title, actions);
+            } else if (supportsAdvancedReading(topic.id)) {
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
                 [
@@ -430,7 +501,7 @@ function renderTopicCatalog() {
                     button.textContent = label;
                     button.title = tooltip;
                     button.addEventListener('click', () =>
-                        startPracticingTopic(topic.id, topic.title, difficulty)
+                        startPracticingTopic(topic.id, topic.title, difficulty, false)
                     );
                     actions.appendChild(button);
                 });
@@ -441,7 +512,7 @@ function renderTopicCatalog() {
                 practiceButton.className = 'btn-primary btn-sm catalog-practice-btn';
                 practiceButton.textContent = 'Practice →';
                 practiceButton.addEventListener('click', () =>
-                    startPracticingTopic(topic.id, topic.title, 'standard')
+                    startPracticingTopic(topic.id, topic.title, 'standard', false)
                 );
                 row.append(title, practiceButton);
             }
@@ -466,11 +537,6 @@ function filterTopicCatalog() {
             row.style.display = matches ? '' : 'none';
             if (matches) visibleTopics += 1;
         });
-        category.querySelectorAll('.catalog-skill-group-heading').forEach(groupHeading => {
-            const visible = [...category.querySelectorAll('.catalog-item-row')]
-                .some(row => row.dataset.group === groupHeading.dataset.group && row.style.display !== 'none');
-            groupHeading.hidden = !visible;
-        });
         category.style.display = visibleTopics ? '' : 'none';
         const heading = category.querySelector('.catalog-category-heading');
         const chevron = category.querySelector('.catalog-category-chevron');
@@ -488,7 +554,7 @@ function getActivePracticeView() {
     });
 }
 
-function switchPracticeView(targetView, skipHistoryPush = false) {
+function switchPracticeView(targetView, skipHistoryPush = false, shouldPersist = true) {
     if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted && targetView !== 'practice') {
         alert(targetView === 'catalog'
             ? 'Skill Directory and worked examples are locked while a test is in progress.'
@@ -532,6 +598,7 @@ function switchPracticeView(targetView, skipHistoryPush = false) {
     } else if (targetView === 'catalog') {
         renderTopicCatalog();
     }
+    if (shouldPersist) persistActiveSession();
 }
 
 function handleBackNavigation() {
@@ -542,10 +609,12 @@ function handleBackNavigation() {
             exitActiveTask();
             return;
         }
+        clearActiveSession();
         const dest = state.previousView === 'tasks' ? 'tasks' : 'catalog';
-        switchPracticeView(dest, true);
+        switchPracticeView(dest, true, false);
     } else if (tasksView && tasksView.style.display !== 'none') {
-        switchPracticeView('catalog', true);
+        clearActiveSession();
+        switchPracticeView('catalog', true, false);
     }
 }
 window.handleBackNavigation = handleBackNavigation;
@@ -574,19 +643,20 @@ window.addEventListener('popstate', event => {
     }
 });
 
-function startPracticingTopic(topicId, title, difficulty = 'standard') {
+function startPracticingTopic(topicId, title, difficulty = 'standard', frqMode = false) {
     if (activeTaskState.active) return;
 
     state.selectedTopic = topicId;
+    isFrqMode = Boolean(frqMode);
     state.readingDifficulty = supportsAdvancedReading(topicId) && difficulty === 'advanced'
         ? 'advanced'
         : 'standard';
     syncFreePracticeDifficulty();
     const topicName = document.getElementById('current-skill-name');
-    const topic = TOPIC_REGISTRY.find(item => item.id === topicId);
+    const topic = getTopicEntry(topicId);
     if (topicName) topicName.textContent = title || topic?.title || 'All Normal Types (Mixed)';
     saveState();
-    switchPracticeView('practice');
+    switchPracticeView('practice', false, false);
     loadProblem();
 }
 
@@ -723,7 +793,29 @@ function captureTaskQuestionState() {
     if (!activeTaskState.active || !currentProblem) return;
     const index = activeTaskState.currentIndex - 1;
     const existing = activeTaskState.questionsState[index] || {};
+    const captured = captureCurrentQuestionState(existing);
+    activeTaskState.questionsState[index] = captured;
+    const blockState = activeTaskState.blockStates[activeTaskState.currentBlockIndex];
+    if (blockState) {
+        blockState.cachedProblem = currentProblem;
+        blockState.cachedInputs = {
+            answer: captured.answer || '',
+            stageInputs: currentQuestionAnswers.slice()
+        };
+    }
+}
+
+function captureCurrentQuestionState(existing = {}) {
+    if (!currentProblem) return null;
     const singleInput = document.getElementById('answer-input');
+    const completed = existing.completed ?? (
+        currentProblem.problem_mode === 'full_frq'
+            ? Boolean(document.getElementById('frq-submit-full')?.hidden)
+            : currentProblem.steps?.length
+                ? currentStepAttemptStates.length === currentProblem.steps.length &&
+                    currentStepAttemptStates.every(step => step.resolved)
+                : Boolean(singleInput?.disabled && document.getElementById('submit-btn')?.style.display === 'none')
+    );
     const stageStates = currentProblem.steps
         ? currentProblem.steps.map((_step, stageIndex) => {
             const controls = Array.from(
@@ -755,9 +847,10 @@ function captureTaskQuestionState() {
             };
         })
         : [];
-    activeTaskState.questionsState[index] = {
+    return {
         ...existing,
         problem: currentProblem,
+        completed,
         answer: singleInput?.value || '',
         answerDisabled: Boolean(singleInput?.disabled),
         stageInputs: currentQuestionAnswers.slice(),
@@ -769,14 +862,6 @@ function captureTaskQuestionState() {
         solutionHtml: document.getElementById('solution-content')?.innerHTML || '',
         solutionDisplay: document.getElementById('solution-card')?.style.display || 'none'
     };
-    const blockState = activeTaskState.blockStates[activeTaskState.currentBlockIndex];
-    if (blockState) {
-        blockState.cachedProblem = currentProblem;
-        blockState.cachedInputs = {
-            answer: singleInput?.value || '',
-            stageInputs: currentQuestionAnswers.slice()
-        };
-    }
 }
 
 function restoreTaskQuestionState(questionState) {
@@ -1076,7 +1161,11 @@ async function startStudentTask(task) {
     if (isCorrection && task.parent_submission_missing) throw new Error('Submit the original assessment before starting corrections.');
     if (isCorrection && task.correction_error) throw new Error(task.correction_error);
     const assignedTopic = task.skill_topic || task.config?.skill_topic || task.config?.topic;
-    const supportedTopics = new Set([...TOPIC_REGISTRY.map(topic => topic.id), ...Object.keys(LEGACY_TOPIC_TITLES)]);
+    const supportedTopics = new Set([
+        ...TOPIC_REGISTRY.map(topic => topic.id),
+        ...Object.values(FRQ_TOPIC_MAP),
+        ...Object.keys(LEGACY_TOPIC_TITLES)
+    ]);
     const questionQueue = [];
     if (isCorrection && (!Array.isArray(task.missed_questions) || !task.missed_questions.length)) {
         throw new Error('No missed questions are available. Contact your teacher.');
@@ -1290,12 +1379,16 @@ async function startStudentTask(task) {
             0
         );
     }
-    applyStudentToolPermissions(
-        mergeStudentToolPermissions(
-            task.config?.tool_policy || null,
-            task.tool_policy || null
-        )
+    const effectiveToolPolicy = mergeStudentToolPermissions(
+        task.config?.tool_policy || null,
+        task.tool_policy || null
     );
+    if (isTest && task.config?.tool_policy?.allow_tutor !== true) {
+        effectiveToolPolicy.allow_tutor = false;
+    }
+    activeTaskState.allowTutor = effectiveToolPolicy.allow_tutor;
+    activeTaskState.toolPolicy = effectiveToolPolicy;
+    applyStudentToolPermissions(effectiveToolPolicy);
     updateTaskRunnerUI();
 
     document.getElementById('task-completion-modal').style.display = 'none';
@@ -1343,6 +1436,7 @@ function exitActiveTask() {
             return;
         }
     }
+    clearActiveSession();
     const previousTopic = activeTaskState.previousTopic;
     activeTaskState = {
         active: false,
@@ -1387,7 +1481,7 @@ function exitActiveTask() {
     renderTaskNavigationChips();
     document.getElementById('task-completion-modal').style.display = 'none';
     removeTaskIdFromUrl();
-    switchPracticeView('tasks');
+    switchPracticeView('tasks', false, false);
 }
 window.exitActiveTask = exitActiveTask;
 
@@ -1410,7 +1504,7 @@ function buildQuestionBreakdown(questionIndex, points, steps, totalSteps) {
     const problem = activeTaskState.questionsState[questionIndex - 1]?.problem ||
         (questionIndex === activeTaskState.currentIndex ? currentProblem : null);
     const topic = question.topic || '';
-    const title = block?.title || TOPIC_REGISTRY.find(item => item.id === topic)?.title ||
+    const title = block?.title || getTopicEntry(topic)?.title ||
         LEGACY_TOPIC_TITLES[topic] || topic || 'Question';
     return {
         q_num: questionIndex,
@@ -1680,6 +1774,124 @@ function saveState() {
     } catch (e) {}
 }
 
+function captureActiveSession() {
+    if (activeTaskState.active) captureTaskQuestionState();
+    const activeView = getActivePracticeView() || 'catalog';
+    const questionState = currentProblem
+        ? captureCurrentQuestionState(
+            activeTaskState.active
+                ? activeTaskState.questionsState[activeTaskState.currentIndex - 1] || {}
+                : {}
+        )
+        : null;
+    const formValues = Array.from(document.querySelectorAll(
+        '#practice-view #answer-input, #practice-view .frq-text-input, #practice-view [data-frq-number], #practice-view #frq-mathfield'
+    )).filter(control => control.id).map(control => ({
+        id: control.id,
+        value: control.matches('math-field') ? control.getValue() : control.value,
+        disabled: control.matches('math-field') ? control.readOnly : control.disabled
+    }));
+    return {
+        version: ACTIVE_SESSION_VERSION,
+        view: activeView,
+        previousView: state.previousView,
+        userId: currentUser?.id || null,
+        selectedTopic: state.selectedTopic || 'random',
+        readingDifficulty: state.readingDifficulty,
+        isFrqMode,
+        currentProblem,
+        currentStageIdx,
+        hadStageMistake,
+        currentFrqAttemptCount,
+        currentFrqEvaluation,
+        activeTaskState,
+        activeStudentToolPolicy,
+        problemState: questionState,
+        formValues
+    };
+}
+
+function persistActiveSession() {
+    try {
+        sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(captureActiveSession()));
+    } catch (error) {
+        console.warn('Could not save the active practice session:', error);
+    }
+}
+
+function queuePersistActiveSession() {
+    if (activeSessionSaveTimer) clearTimeout(activeSessionSaveTimer);
+    activeSessionSaveTimer = setTimeout(persistActiveSession, 200);
+}
+
+function clearActiveSession() {
+    if (activeSessionSaveTimer) clearTimeout(activeSessionSaveTimer);
+    activeSessionSaveTimer = null;
+    try {
+        sessionStorage.removeItem(ACTIVE_SESSION_KEY);
+    } catch (error) {
+        console.warn('Could not clear the active practice session:', error);
+    }
+}
+
+function readActiveSession() {
+    try {
+        const raw = sessionStorage.getItem(ACTIVE_SESSION_KEY);
+        if (!raw) return null;
+        const saved = JSON.parse(raw);
+        const validView = ['tasks', 'catalog', 'practice'].includes(saved?.view);
+        const validProblem = saved?.currentProblem &&
+            (typeof saved.currentProblem.prompt === 'string' || Array.isArray(saved.currentProblem.steps));
+        const validProblemTopic = validProblem &&
+            (!saved.currentProblem.topic_id || saved.currentProblem.topic_id === saved.selectedTopic);
+        if (saved?.version !== ACTIVE_SESSION_VERSION || !validView ||
+            ((saved.view === 'practice' || saved.activeTaskState?.active) && !validProblemTopic)) {
+            clearActiveSession();
+            return null;
+        }
+        if (taskId && (!saved.activeTaskState?.active ||
+            String(saved.activeTaskState.taskId) !== String(taskId))) {
+            clearActiveSession();
+            return null;
+        }
+        return saved;
+    } catch (error) {
+        console.warn('Could not read the active practice session:', error);
+        clearActiveSession();
+        return null;
+    }
+}
+
+async function restoreActiveSession(saved) {
+    state.selectedTopic = saved.selectedTopic || 'random';
+    state.readingDifficulty = saved.readingDifficulty === 'advanced' ? 'advanced' : 'standard';
+    state.previousView = ['tasks', 'catalog'].includes(saved.previousView) ? saved.previousView : 'catalog';
+    isFrqMode = Boolean(saved.isFrqMode);
+    currentStageIdx = Number.isInteger(saved.currentStageIdx) ? saved.currentStageIdx : 0;
+    hadStageMistake = Boolean(saved.hadStageMistake);
+    currentFrqAttemptCount = Number(saved.currentFrqAttemptCount) || 0;
+    currentFrqEvaluation = saved.currentFrqEvaluation || null;
+    activeTaskState = saved.activeTaskState || activeTaskState;
+    activeTaskState.isSubmitting = false;
+    activeTaskState.isVerifying = false;
+    activeTaskState.isLoadingQuestion = false;
+    applyStudentToolPermissions(saved.activeStudentToolPolicy || activeTaskState.toolPolicy || {});
+    pendingActiveSessionRestore = saved;
+    if (activeTaskState.active) {
+        updateTaskRunnerUI();
+        const navBar = document.getElementById('task-nav-bar');
+        if (navBar) navBar.style.display = 'flex';
+        renderTaskNavigationChips();
+    }
+    switchPracticeView('practice', true, false);
+    state.previousView = ['tasks', 'catalog'].includes(saved.previousView) ? saved.previousView : 'catalog';
+    await loadProblem(saved.currentProblem);
+    if (saved.activeTaskState?.active && saved.view !== 'practice' &&
+        !(activeTaskState.taskType === 'test' && !activeTaskState.examCompleted)) {
+        switchPracticeView(saved.view, true, false);
+    }
+}
+
 function onTopicChange() {
     const topicSelect = document.getElementById('topic-select');
     state.selectedTopic = topicSelect?.value || state.selectedTopic || 'random';
@@ -1704,8 +1916,8 @@ function triggerKaTeX(element) {
 
 function coachAllowed() {
     return getActivePracticeView() === 'practice' &&
-        !(activeTaskState.active && (activeTaskState.taskType === 'test' || activeTaskState.allowHints === false ||
-            activeTaskState.assessmentHintsDisabled || activeTaskState.disableCoach));
+        activeStudentToolPolicy.allow_tutor !== false &&
+        !(activeTaskState.active && activeTaskState.disableCoach);
 }
 
 function getCoachStepIndex() {
@@ -2025,6 +2237,7 @@ function showKeepPracticingButton(afterElement) {
 }
 
 async function loadProblem(problemToRender = null) {
+    const loadSequence = ++problemLoadSequence;
     coachProblemReady = false;
     resetCoachConversation();
     document.getElementById('keep-practicing-btn')?.remove();
@@ -2039,6 +2252,23 @@ async function loadProblem(problemToRender = null) {
     currentStepAttemptStates = [];
 
     const topic = state.selectedTopic || 'random';
+    const restoringSession = pendingActiveSessionRestore?.selectedTopic === topic;
+    isFrqMode = topic.startsWith('frq_');
+    if (!restoringSession) {
+        currentStageIdx = 0;
+        hadStageMistake = false;
+        currentFrqAttemptCount = 0;
+        currentFrqEvaluation = null;
+    }
+    const taskId = activeTaskState.active ? activeTaskState.taskId : null;
+    const taskIndex = activeTaskState.active ? activeTaskState.currentIndex : null;
+    const isCurrentLoad = () => loadSequence === problemLoadSequence
+        && (state.selectedTopic || 'random') === topic
+        && (taskId === null
+            ? !activeTaskState.active
+            : activeTaskState.active
+                && activeTaskState.taskId === taskId
+                && activeTaskState.currentIndex === taskIndex);
     isMultiStage = topic.startsWith('frq_') || topic.startsWith('step__') || topic.startsWith('ci_') || topic.startsWith('ht_') || topic.startsWith('chi_') ||
         topic.startsWith('reg_') ||
         topic.startsWith('cond_') || topic.startsWith('drill_') ||
@@ -2046,6 +2276,10 @@ async function loadProblem(problemToRender = null) {
         topic.startsWith('eda_') || topic.startsWith('rv_') || topic.startsWith('study_') ||
         topic === 'empirical_rule' || topic === 'type_errors';
     currentProblem = problemToRender;
+    if (currentProblem?.topic_id && currentProblem.topic_id !== topic) {
+        throw new Error(`The requested ${topic} drill returned content for ${currentProblem.topic_id}.`);
+    }
+    updateCurrentTopicName();
 
     if (isMultiStage) {
         document.getElementById('single-input-panel').style.display = 'none';
@@ -2084,8 +2318,14 @@ async function loadProblem(problemToRender = null) {
             const notationParam = isRegression || topic.startsWith('step__') ? `&notation=${encodeURIComponent(notation)}` : '';
             const difficultyParam = `&reading_difficulty=${encodeURIComponent(getActiveReadingDifficulty())}`;
             const res = await fetch(`${endpoint}?topic=${encodeURIComponent(problemTopic)}${notationParam}${difficultyParam}`);
+            if (!isCurrentLoad()) return;
             if (!res.ok) throw new Error(`Could not load problem (${res.status}).`);
-            currentProblem = await res.json();
+            const fetchedProblem = await res.json();
+            if (!isCurrentLoad()) return;
+            currentProblem = fetchedProblem;
+            if (currentProblem.topic_id && currentProblem.topic_id !== topic) {
+                throw new Error(`The requested ${topic} drill returned content for ${currentProblem.topic_id}.`);
+            }
         }
         renderMultiStageUI(topic);
     } else {
@@ -2100,7 +2340,11 @@ async function loadProblem(problemToRender = null) {
 
         if (!currentProblem) {
             const res = await fetch(`/api/problem/normal?topic=${encodeURIComponent(topic)}&reading_difficulty=${encodeURIComponent(getActiveReadingDifficulty())}`);
-            currentProblem = await res.json();
+            if (!isCurrentLoad()) return;
+            if (!res.ok) throw new Error(`Could not load problem (${res.status}).`);
+            const fetchedProblem = await res.json();
+            if (!isCurrentLoad()) return;
+            currentProblem = fetchedProblem;
         }
 
         document.getElementById('input-label').innerText = currentProblem.input_label || "Answer:";
@@ -2128,6 +2372,39 @@ async function loadProblem(problemToRender = null) {
         }
         renderTaskNavigationChips();
     }
+    if (pendingActiveSessionRestore?.selectedTopic === topic) {
+        const saved = pendingActiveSessionRestore;
+        if (!activeTaskState.active && saved.problemState && currentProblem.problem_mode !== 'full_frq') {
+            restoreTaskQuestionState(saved.problemState);
+        }
+        saved.formValues?.forEach(item => {
+            const control = document.getElementById(item.id);
+            if (!control) return;
+            if (control.matches('math-field')) {
+                control.setValue(item.value || '');
+                control.readOnly = Boolean(item.disabled);
+            } else {
+                control.value = item.value || '';
+                control.disabled = Boolean(item.disabled);
+            }
+        });
+        const savedQuestionState = activeTaskState.active
+            ? activeTaskState.questionsState[activeTaskState.currentIndex - 1]
+            : saved.problemState;
+        if (currentProblem.problem_mode === 'full_frq' && savedQuestionState?.completed) {
+            const submit = document.getElementById('frq-submit-full');
+            const next = document.getElementById('frq-next-question');
+            if (submit) submit.hidden = true;
+            if (next) next.hidden = !activeTaskState.active;
+            document.querySelectorAll(
+                '#multi-stage-panel .frq-text-input, #multi-stage-panel [data-frq-number], #multi-stage-panel #frq-equation-builder button'
+            ).forEach(control => { control.disabled = true; });
+            const mathfield = document.getElementById('frq-mathfield');
+            if (mathfield) mathfield.readOnly = true;
+        }
+        pendingActiveSessionRestore = null;
+    }
+    updateCurrentTopicName();
     if (topic.startsWith('chi_')) {
         const solutionContent = document.getElementById('solution-content');
         if (solutionContent) solutionContent.innerHTML = currentProblem.solution;
@@ -2135,6 +2412,7 @@ async function loadProblem(problemToRender = null) {
     }
     coachProblemReady = true;
     resetCoachConversation(true);
+    persistActiveSession();
 }
 
 function getStageInputDefinitions(step) {
@@ -2264,6 +2542,7 @@ function showFrqResult(idx, revealDetails) {
 }
 
 async function submitFrqConclusion(idx, regrade = false) {
+    currentStageIdx = idx;
     const stepState = currentStepAttemptStates[idx];
     const textarea = document.getElementById('frq-conclusion-input');
     const text = textarea.value.trim();
@@ -2320,13 +2599,12 @@ async function submitFrqConclusion(idx, regrade = false) {
         stepState.frqCheckedPVal = studentPVal;
         stepState.resolved = result.passed || stepState.attemptsUsed >= 2;
         stepState.earnedCredit = result.passed;
+        updateCurrentTopicName();
         updateStageBlueprint(idx, state.selectedTopic);
         currentQuestionAnswers[idx] = text;
         const isTest = activeTaskState.active && activeTaskState.taskType === 'test';
         showFrqResult(idx, !isTest);
         showStageInputWarning(idx, '');
-        const switchButton = document.querySelector(`#stage-box-${idx} .stage-header button`);
-        if (switchButton) switchButton.disabled = true;
         textarea.disabled = stepState.resolved;
         button.disabled = stepState.resolved;
         if (!isTest && stepState.resolved) {
@@ -2477,8 +2755,10 @@ function insertFrqInlineCalculation(input) {
 }
 
 function renderFullFrqUI(container) {
-    currentFrqAttemptCount = 0;
-    currentFrqEvaluation = null;
+    if (!pendingActiveSessionRestore) {
+        currentFrqAttemptCount = 0;
+        currentFrqEvaluation = null;
+    }
     container.classList.add('full-frq-workspace');
     container.style.display = 'grid';
     const toolbarRow = document.createElement('div');
@@ -2561,25 +2841,6 @@ function renderFullFrqUI(container) {
     });
     responseCard.appendChild(responseInput);
     container.appendChild(responseCard);
-
-    const checklist = document.createElement('details');
-    checklist.className = 'frq-structure-checklist';
-    checklist.style.gridColumn = '1 / -1';
-    const checklistSummary = document.createElement('summary');
-    checklistSummary.textContent = 'Need structure? Show State / Plan / Do / Conclude checklist';
-    const checklistItems = document.createElement('ul');
-    [
-        'State: parameter in context and hypotheses or confidence level.',
-        'Plan: procedure and condition checks, supported by the problem’s numbers.',
-        'Do: calculations, test statistic and P-value or confidence interval.',
-        'Conclude: decision and interpretation in context.'
-    ].forEach(item => {
-        const listItem = document.createElement('li');
-        listItem.textContent = item;
-        checklistItems.appendChild(listItem);
-    });
-    checklist.append(checklistSummary, checklistItems);
-    container.appendChild(checklist);
 
     const submit = document.createElement('button');
     submit.type = 'button';
@@ -2728,6 +2989,7 @@ async function submitFullFrqResponse() {
         feedback.textContent = error.message || 'Could not evaluate this response.';
     } finally {
         submit.disabled = false;
+        persistActiveSession();
     }
 }
 
@@ -2743,7 +3005,8 @@ function renderMultiStageUI(topic) {
     const questionState = activeTaskState.active
         ? activeTaskState.questionsState[activeTaskState.currentIndex - 1]
         : null;
-    const savedStepStates = questionState?.stepAttemptStates || [];
+    const savedStepStates = questionState?.stepAttemptStates ||
+        pendingActiveSessionRestore?.problemState?.stepAttemptStates || [];
     currentStepAttemptStates = currentProblem.steps.map((step, index) => {
         const saved = savedStepStates[index];
         return {
@@ -2760,6 +3023,7 @@ function renderMultiStageUI(topic) {
             frqFirstScore: saved?.frqFirstScore ?? null
         };
     });
+    updateCurrentTopicName();
     const showHints = !isTest && (
         topic.startsWith('chi_') ||
         !activeTaskState.active ||
@@ -2892,24 +3156,29 @@ function renderMultiStageUI(topic) {
             const definition = step.components.find(component => component.id === componentId);
             appendControl(parent, definition);
         };
+        const appendInlineComponent = (parent, componentId, className = 'stage-inline-control') => {
+            const wrapper = document.createElement('span');
+            wrapper.className = className;
+            appendComponent(wrapper, componentId);
+            parent.appendChild(wrapper);
+            return wrapper;
+        };
         if (step.input_type === 'parameter_definition') {
             inputRow.classList.add('stage-parameter-definition');
             if (topic === 'reg_slope_test') {
                 inputRow.append('Choose the parameter definition for ');
-                appendComponent(inputRow, 'parameter-symbol');
+                appendInlineComponent(inputRow, 'parameter-symbol');
                 inputRow.append(': ');
-                appendComponent(inputRow, 'parameter-context');
+                appendInlineComponent(inputRow, 'parameter-context');
             } else {
                 inputRow.append('Let ');
-                appendComponent(inputRow, 'parameter-symbol');
+                appendInlineComponent(inputRow, 'parameter-symbol');
                 inputRow.append(' represent ');
-                appendComponent(inputRow, 'parameter-context');
-                inputRow.append('.');
+                appendInlineComponent(inputRow, 'parameter-context').append('.');
             }
             if (step.components.some(component => component.id === 'procedure-name')) {
                 inputRow.append(' Procedure: ');
-                appendComponent(inputRow, 'procedure-name');
-                inputRow.append('.');
+                appendInlineComponent(inputRow, 'procedure-name').append('.');
             }
         } else if (step.input_type === 'hypotheses') {
             inputRow.classList.add('stage-hypothesis-lines');
@@ -2989,10 +3258,25 @@ function renderMultiStageUI(topic) {
                 inputRow.appendChild(rows);
             } else {
                 const paragraph = document.createElement('p');
+                let lastInlineControl = null;
                 step.parts.forEach(part => {
-                    if (part === '<br>') paragraph.appendChild(document.createElement('br'));
-                    else if (typeof part === 'string') paragraph.append(part);
-                    else appendComponent(paragraph, part.component);
+                    if (part === '<br>') {
+                        paragraph.appendChild(document.createElement('br'));
+                        lastInlineControl = null;
+                    } else if (typeof part === 'string') {
+                        const punctuation = part.match(/^(\s*[.,;:!?]+)/);
+                        if (lastInlineControl && punctuation) {
+                            lastInlineControl.append(punctuation[1]);
+                            part = part.slice(punctuation[1].length);
+                        }
+                        paragraph.append(part);
+                    } else {
+                        lastInlineControl = appendInlineComponent(
+                            paragraph,
+                            part.component,
+                            'stage-cloze-control'
+                        );
+                    }
                 });
                 inputRow.appendChild(paragraph);
             }
@@ -3014,19 +3298,15 @@ function renderMultiStageUI(topic) {
             verifyButton.id = `stage-btn-${idx}`;
             verifyButton.textContent = 'Verify Step';
             verifyButton.disabled = idx > 0;
-            verifyButton.addEventListener('click', () => submitStage(idx));
+            verifyButton.addEventListener('click', () =>
+                Promise.resolve(submitStage(idx)).finally(persistActiveSession)
+            );
             inputRow.appendChild(verifyButton);
         }
 
         let frqPanel = null;
         if (isFrqConclusionStep(step)) {
             const stepState = currentStepAttemptStates[idx];
-            const switchButton = document.createElement('button');
-            switchButton.type = 'button';
-            switchButton.textContent = stepState.frqEnabled
-                ? 'Switch to Guided Selection'
-                : '✍️ Switch to Free-Response FRQ Mode';
-            switchButton.disabled = stepState.attemptsUsed > 0;
             frqPanel = document.createElement('div');
             frqPanel.className = 'frq-conclusion-panel';
             frqPanel.hidden = !stepState.frqEnabled;
@@ -3042,21 +3322,13 @@ function renderMultiStageUI(topic) {
             check.id = `frq-check-${idx}`;
             check.textContent = 'Check FRQ Conclusion';
             check.disabled = textarea.disabled;
-            check.addEventListener('click', () => submitFrqConclusion(idx));
+            check.addEventListener('click', () =>
+                Promise.resolve(submitFrqConclusion(idx)).finally(persistActiveSession)
+            );
             const feedback = document.createElement('div');
             feedback.id = `frq-feedback-${idx}`;
             feedback.setAttribute('aria-live', 'polite');
             frqPanel.append(textarea, check, feedback);
-            switchButton.addEventListener('click', () => {
-                stepState.frqEnabled = !stepState.frqEnabled;
-                inputRow.hidden = stepState.frqEnabled;
-                frqPanel.hidden = !stepState.frqEnabled;
-                switchButton.textContent = stepState.frqEnabled
-                    ? 'Switch to Guided Selection'
-                    : '✍️ Switch to Free-Response FRQ Mode';
-                captureTaskQuestionState();
-            });
-            header.appendChild(switchButton);
         }
 
         const hint = document.createElement('div');
@@ -3102,7 +3374,7 @@ function renderMultiStageUI(topic) {
             if (event.key === 'Enter' && !control.matches('textarea')) {
                 event.preventDefault();
                 if (isTest) submitTestQuestion();
-                else submitStage(0);
+                else Promise.resolve(submitStage(0)).finally(persistActiveSession);
             }
         });
     });
@@ -3180,12 +3452,15 @@ async function submitTestQuestion() {
                 earnedCredit: stepCorrect
             };
         });
+        currentStageIdx = Math.max(0, currentProblem.steps.length - 1);
+        hadStageMistake = currentStepAttemptStates.some(step => step.firstAttemptCorrect === false);
     } finally {
         activeTaskState.isVerifying = false;
     }
     const questionScore = currentProblem.steps.length
         ? firstAttemptCorrectCount / currentProblem.steps.length
         : 0;
+    updateCurrentTopicName();
     await finalizeProblem(
         firstAttemptCorrectCount === currentProblem.steps.length,
         submittedAnswers,
@@ -3194,6 +3469,7 @@ async function submitTestQuestion() {
 }
 
 async function submitStage(idx) {
+    currentStageIdx = idx;
     const step = currentProblem.steps[idx];
     const stepState = currentStepAttemptStates[idx];
     if (!stepState || stepState.resolved) return;
@@ -3271,6 +3547,7 @@ async function submitStage(idx) {
     if (isCorrect) {
         stepState.resolved = true;
         stepState.earnedCredit = true;
+        updateCurrentTopicName();
         updateStageBlueprint(idx, state.selectedTopic);
         revealEl.textContent = '';
         revealEl.style.display = 'none';
@@ -3283,6 +3560,7 @@ async function submitStage(idx) {
     }
 
     if (stepState.attemptsUsed < stepState.maxAttempts) {
+        hadStageMistake = true;
         updateStageBlueprint(idx, state.selectedTopic);
         controls.forEach(({ control, definition }, index) => {
             if (controls.length > 1 && isSelectDefinition(definition)) {
@@ -3312,6 +3590,8 @@ async function submitStage(idx) {
 
     stepState.resolved = true;
     stepState.earnedCredit = false;
+    hadStageMistake = true;
+    updateCurrentTopicName();
     updateStageBlueprint(idx, state.selectedTopic);
     statusEl.innerHTML = '<span style="color: #d97706;">&#10008; No attempts remaining</span>';
     box.className = 'stage-box revealed';
@@ -3334,6 +3614,7 @@ function showStageInputWarning(idx, message) {
 }
 
 function unlockNextStage(idx) {
+    currentStageIdx = Math.min(idx + 1, currentProblem.steps.length - 1);
     if (idx + 1 < currentProblem.steps.length) {
         const nextBox = document.getElementById(`stage-box-${idx + 1}`);
         nextBox.className = 'stage-box active';
@@ -3354,7 +3635,7 @@ function unlockNextStage(idx) {
             control.addEventListener('keydown', event => {
                 if (event.key === 'Enter' && !control.matches('textarea')) {
                     event.preventDefault();
-                    submitStage(idx + 1);
+                    Promise.resolve(submitStage(idx + 1)).finally(persistActiveSession);
                 }
             });
         });
@@ -3410,7 +3691,8 @@ async function submitSingleAnswer() {
 
 function targetedStepTopic(topic, index) {
     if (topic.startsWith('step__')) return topic;
-    const candidate = `step__${topic}__${index + 1}`;
+    const targetTopic = getTopicEntry(topic)?.id || topic;
+    const candidate = `step__${targetTopic}__${index + 1}`;
     return TOPIC_REGISTRY.some(item => item.id === candidate) ? candidate : null;
 }
 
@@ -3843,26 +4125,54 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
     nextBtn.style.display = 'none';
     showTaskAdvanceButton();
     document.getElementById('task-advance-btn')?.focus();
+    persistActiveSession();
 }
 
-window.addEventListener('load', async () => {
+async function initApp() {
     const notationSelect = document.getElementById('lsrl-notation-select');
     if (notationSelect) notationSelect.value = state.lsrlNotationStyle;
-    const rootView = taskId ? 'tasks' : 'catalog';
+    let savedSession = readActiveSession();
+    const rootView = savedSession?.view || (taskId ? 'tasks' : 'catalog');
     state.previousView = rootView;
     history.replaceState({ appView: rootView, navigationRoot: true }, '', `#${rootView}`);
     history.pushState({ appView: rootView, navigationRoot: true }, '', `#${rootView}`);
 
+    document.addEventListener('input', event => {
+        if (event.target.closest('#practice-view')) queuePersistActiveSession();
+    });
+    document.addEventListener('change', event => {
+        if (event.target.closest('#practice-view')) queuePersistActiveSession();
+    });
+    window.addEventListener('pagehide', () => {
+        if (getActivePracticeView() === 'practice') persistActiveSession();
+    });
+
     await initAuth();
+    if (savedSession?.userId && savedSession.userId !== currentUser?.id) {
+        clearActiveSession();
+        savedSession = null;
+    }
     const finishTaskButton = document.getElementById('btn-finish-task');
     if (finishTaskButton) finishTaskButton.addEventListener('click', finishStudentTask);
+    const ansInput = document.getElementById('answer-input');
+    if (ansInput) {
+        ansInput.addEventListener('keydown', event => {
+            if (event.key === 'Enter') submitSingleAnswer();
+        });
+    }
+
+    if ((savedSession?.view === 'practice' || savedSession?.activeTaskState?.active) &&
+        (!savedSession.activeTaskState?.active || currentUser)) {
+        await restoreActiveSession(savedSession);
+        return;
+    }
     if (taskId) {
         try {
             await startAssignedTask(taskId);
         } catch (error) {
             console.error('Could not start assigned task:', error);
             await fetchStudentTasks();
-            switchPracticeView('tasks', true);
+            switchPracticeView('tasks', true, false);
             const message = document.createElement('p');
             message.setAttribute('role', 'alert');
             message.className = 'banner incorrect';
@@ -3871,16 +4181,16 @@ window.addEventListener('load', async () => {
         }
     } else {
         const tasks = await fetchStudentTasks();
-        if (tasks && tasks.length > 0) {
-            switchPracticeView('tasks', true);
-        } else {
-            switchPracticeView('catalog', true);
-        }
+        const preferredView = ['tasks', 'catalog'].includes(savedSession?.view)
+            ? savedSession.view
+            : tasks && tasks.length > 0 ? 'tasks' : 'catalog';
+        switchPracticeView(preferredView, true, false);
     }
-    const ansInput = document.getElementById('answer-input');
-    if (ansInput) {
-        ansInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') submitSingleAnswer();
-        });
-    }
+}
+
+window.addEventListener('load', () => {
+    initApp().catch(error => {
+        console.error('Could not initialize the student workspace:', error);
+        alert(error.message || 'Could not initialize the student workspace.');
+    });
 });

@@ -186,6 +186,7 @@ class SingleStepDrillTests(unittest.TestCase):
             for _ in range(15):
                 with self.subTest(topic=topic):
                     problem = main.generate_single_step(topic)
+                    self.assertEqual(problem["topic_id"], topic)
                     prompt = problem["prompt"]
                     if topic.startswith("step__"):
                         self.assertIn("Solve only this step:", prompt)
@@ -225,11 +226,55 @@ class SingleStepDrillTests(unittest.TestCase):
             ],
         }
         prompt = main.slice_problem_to_step(problem, 3)["prompt"]
-        self.assertIn(r"Given: \(P(X=2)\) = 0.26.", prompt)
-        self.assertIn("Lower outlier boundary = 27.2", prompt)
-        self.assertIn("Upper outlier boundary = 3.6", prompt)
+        self.assertIn(
+            r"Given: \(P(X=2) = 0.26,\; \text{Lower outlier boundary} = 27.2,\; "
+            r"\text{Upper outlier boundary} = 3.6\).",
+            prompt,
+        )
         self.assertNotIn("Missing probability", prompt)
         self.assertIn('class="problem-step-context"', prompt)
+
+    def test_sliced_context_formats_hypotheses_and_statistics_as_math(self):
+        problem = {
+            "type": "ht_prop_z",
+            "prompt": "Study.",
+            "steps": [
+                {
+                    "label": "Hypotheses:",
+                    "input_type": "hypotheses",
+                    "components": [
+                        {"id": "h0-symbol", "expected": ["p"]},
+                        {"id": "ha-symbol", "expected": ["p"]},
+                        {"id": "ha-direction", "expected": [">"]},
+                        {"id": "h0-value", "expected": [0.5]},
+                        {"id": "ha-value", "expected": [0.5]},
+                    ],
+                    "rows": [
+                        {"label": "H₀:", "symbol": "h0-symbol", "operator": "=", "value": "h0-value"},
+                        {
+                            "label": "Hₐ:",
+                            "symbol": "ha-symbol",
+                            "operator_component": "ha-direction",
+                            "value": "ha-value",
+                        },
+                    ],
+                },
+                {
+                    "label": "Sample Statistic & Standard Error:",
+                    "input_type": "statistic_se",
+                    "components": [
+                        {"id": "sample-statistic-symbol", "expected": ["p̂"]},
+                        {"id": "sample-statistic-value", "expected": [0.3875]},
+                        {"id": "standard-error", "expected": [0.0559]},
+                    ],
+                },
+                {"label": "Next:", "expected": [1]},
+            ],
+        }
+        prompt = main.slice_problem_to_step(problem, 3)["prompt"]
+        self.assertIn(r"Given: \(H_0: p = 0.5,\; H_a: p > 0.5\).", prompt)
+        self.assertIn(r"Given: \(\hat{p} = 0.3875,\; SE_0 = 0.0559\).", prompt)
+        self.assertNotIn("h0-value", prompt)
 
     def test_distribution_prompts_are_contextual_in_advanced_mode(self):
         for distribution in ("binomial", "geometric"):
