@@ -279,6 +279,336 @@ def generate_twoway_prob_problem(
     }
 
 
+def generate_venn_prob_problem(
+    reading_difficulty: str = "standard",
+) -> Dict[str, Any]:
+    scenarios = [
+        ("college students", "works at least 20 hours per week", "takes an online course"),
+        ("local households", "has a pet", "subscribes to a streaming service"),
+        ("clinic patients", "uses a fitness tracker", "meets weekly exercise goals"),
+        ("library members", "borrows fiction books", "attends a library program"),
+    ]
+    population, event_a, event_b = random.choice(scenarios)
+    p_a, p_b, p_intersection = random.choice([
+        (0.40, 0.35, 0.15),
+        (0.50, 0.40, 0.20),
+        (0.30, 0.40, 0.00),
+        (0.70, 0.50, 0.40),
+    ])
+    p_union = p_a + p_b - p_intersection
+    p_neither = 1 - p_union
+    p_a_only = p_a - p_intersection
+    p_conditional = p_intersection / p_b
+    given_intersection = random.choice([True, False])
+
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180" '
+        'viewBox="0 0 300 180" role="img" aria-label="Two-circle Venn diagram for events A and B">'
+        '<rect width="300" height="180" rx="10" fill="#f8fafc"/>'
+        '<circle cx="112" cy="88" r="58" fill="#93c5fd" fill-opacity="0.72" stroke="#2563eb" stroke-width="3"/>'
+        '<circle cx="188" cy="88" r="58" fill="#86efac" fill-opacity="0.68" stroke="#15803d" stroke-width="3"/>'
+        '<text x="79" y="91" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="700" fill="#1e3a8a">A</text>'
+        '<text x="221" y="91" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="700" fill="#166534">B</text>'
+        '<text x="150" y="91" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#0f172a">A ∩ B</text>'
+        '<text x="150" y="163" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#475569">Not to scale</text>'
+        '</svg>'
+    )
+    given_probability = p_intersection if given_intersection else p_union
+    given_label = "P(A ∩ B)" if given_intersection else "P(A ∪ B)"
+    prompt = (
+        f"A person is selected at random from {population}. Let A mean the person "
+        f"{event_a}, and let B mean the person {event_b}. "
+        f"Given P(A) = {p_a:.2f}, P(B) = {p_b:.2f}, and {given_label} = "
+        f"{given_probability:.2f}, use the Venn diagram to answer the questions below."
+        f'<div style="margin: 12px 0;">{svg}</div>'
+    )
+    if reading_difficulty == "advanced":
+        prompt = (
+            f"A probability study considers how often two characteristics overlap among "
+            f"{population}. " + prompt
+        )
+
+    if given_intersection:
+        step1_label = "Union Probability P(A ∪ B):"
+        step1_hint = r"Use the addition rule: \(P(A\cup B)=P(A)+P(B)-P(A\cap B)\)."
+        step1_answer = p_union
+        step1_solution = (
+            f"\\(P(A\\cup B)={p_a:.2f}+{p_b:.2f}-{p_intersection:.2f}="
+            f"{p_union:.2f}\\)."
+        )
+    else:
+        step1_label = "Intersection Probability P(A ∩ B):"
+        step1_hint = r"Rearrange the addition rule: \(P(A\cap B)=P(A)+P(B)-P(A\cup B)\)."
+        step1_answer = p_intersection
+        step1_solution = (
+            f"\\(P(A\\cap B)={p_a:.2f}+{p_b:.2f}-{p_union:.2f}="
+            f"{p_intersection:.2f}\\)."
+        )
+
+    independence_choices = [
+        "Not mutually exclusive (P(A ∩ B) > 0) and NOT independent (P(A | B) ≠ P(A))",
+        "Not mutually exclusive (P(A ∩ B) > 0), but INDEPENDENT (P(A | B) = P(A))",
+        "Mutually exclusive (P(A ∩ B) = 0) and NOT independent",
+        "Mutually exclusive (P(A ∩ B) = 0) and INDEPENDENT",
+    ]
+    if p_intersection == 0:
+        independence_answer = independence_choices[2]
+    elif math.isclose(p_intersection, p_a * p_b):
+        independence_answer = independence_choices[1]
+    else:
+        independence_answer = independence_choices[0]
+    random.shuffle(independence_choices)
+
+    return {
+        "type": "prob_venn",
+        "title": "General Probability, Venn Diagrams & Conditional Rules",
+        "prompt": prompt,
+        "steps": [
+            {
+                "step_num": 1,
+                "label": step1_label,
+                "input_type": "number",
+                "placeholder": "Probability",
+                "expected": [step1_answer],
+                "tolerance": 0.005,
+                "hint": step1_hint,
+            },
+            _step(2, "Complement / Neither Probability:", [
+                _field("venn-neither", "P(Aᶜ ∩ Bᶜ)", p_neither),
+                _field("venn-a-only", "P(A ∩ Bᶜ)", p_a_only),
+            ], r"Use \(P(A^c\cap B^c)=1-P(A\cup B)\) and \(P(A\cap B^c)=P(A)-P(A\cap B)\)."),
+            {
+                "step_num": 3,
+                "label": "Conditional Probability P(A | B):",
+                "input_type": "math",
+                "math_symbols": ["frac"],
+                "placeholder": "P(A | B)",
+                "expected": [p_conditional],
+                "tolerance": 0.005,
+                "hint": r"Restrict the denominator to event B: \(P(A\mid B)=P(A\cap B)/P(B)\).",
+            },
+            {
+                "step_num": 4,
+                "label": "Mutually Exclusive & Independence Check:",
+                "input_type": "select",
+                "options": [
+                    {"value": choice, "label": choice}
+                    for choice in independence_choices
+                ],
+                "expected": [independence_answer],
+                "hint": (
+                    "Mutual exclusivity depends on whether the intersection is zero. "
+                    "Independence requires P(A ∩ B) = P(A)P(B)."
+                ),
+            },
+        ],
+        "solution": (
+            f"<p><strong>Step 1 — Addition rule:</strong> {step1_solution}</p>"
+            f"<p><strong>Step 2 — Complements:</strong> "
+            f"\\(P(A^c\\cap B^c)=1-{p_union:.2f}={p_neither:.2f}\\), and "
+            f"\\(P(A\\cap B^c)={p_a:.2f}-{p_intersection:.2f}={p_a_only:.2f}\\).</p>"
+            f"<p><strong>Step 3 — Conditional probability:</strong> "
+            f"\\(P(A\\mid B)={p_intersection:.2f}/{p_b:.2f}={p_conditional:.4f}\\).</p>"
+            f"<p><strong>Step 4 — Relationship:</strong> {independence_answer}. "
+            f"Here \\(P(A)P(B)={p_a:.2f}({p_b:.2f})={p_a * p_b:.2f}\\) and "
+            f"\\(P(A\\cap B)={p_intersection:.2f}\\).</p>"
+        ),
+    }
+
+
+def generate_empirical_rule_problem() -> Dict[str, Any]:
+    mu = random.choice([50, 60, 70, 80])
+    sigma = random.choice([5, 10, 15])
+    z_score = random.choice([-3, -2, -1, 0, 1, 2, 3])
+    observation = mu + z_score * sigma
+    empirical_cases = [
+        (f"between {mu - sigma} and {mu + sigma}", 0.68, "within one standard deviation"),
+        (f"between {mu - 2 * sigma} and {mu + 2 * sigma}", 0.95, "within two standard deviations"),
+        (f"between {mu - 3 * sigma} and {mu + 3 * sigma}", 0.997, "within three standard deviations"),
+        (f"above {mu + sigma}", 0.16, "above one standard deviation"),
+        (f"below {mu - sigma}", 0.16, "below one standard deviation"),
+        (f"above {mu + 2 * sigma}", 0.025, "above two standard deviations"),
+        (f"below {mu - 2 * sigma}", 0.025, "below two standard deviations"),
+        (f"below {mu + sigma}", 0.84, "below one standard deviation above the mean"),
+    ]
+    interval_question, proportion, interval_description = random.choice(empirical_cases)
+    unusual = abs(z_score) > 2
+    standing_choices = [
+        "Unusual — more than 2 standard deviations from the mean (|z| > 2)",
+        "Not unusual — within 2 standard deviations of the mean (|z| ≤ 2)",
+    ]
+    standing_answer = standing_choices[0] if unusual else standing_choices[1]
+    random.shuffle(standing_choices)
+
+    return {
+        "type": "empirical_rule",
+        "title": "Empirical Rule (68-95-99.7) & z-Score Standing",
+        "prompt": (
+            f"The distribution of {random.choice(['delivery times', 'battery runtimes', 'exam scores'])} "
+            f"is approximately Normal with mean \\(\\mu={mu}\\) and standard deviation "
+            f"\\(\\sigma={sigma}\\). One observed value is \\(x={observation}\\). "
+            f"Use the Empirical Rule to find the proportion of observations {interval_question}."
+        ),
+        "steps": [
+            {
+                "step_num": 1,
+                "label": "Standardize x to a z-Score:",
+                "input_type": "math",
+                "math_symbols": ["frac"],
+                "placeholder": "z",
+                "expected": [z_score],
+                "tolerance": 0.02,
+                "hint": r"Use \(z=(x-\mu)/\sigma\).",
+            },
+            {
+                "step_num": 2,
+                "label": "Empirical Rule Proportion:",
+                "input_type": "number",
+                "placeholder": "Proportion",
+                "expected": [proportion],
+                "tolerance": 0.005,
+                "hint": (
+                    "Use the 68-95-99.7 rule: about 68%, 95%, and 99.7% fall within "
+                    "1, 2, and 3 standard deviations of the mean."
+                ),
+            },
+            {
+                "step_num": 3,
+                "label": "Unusualness / Relative Standing:",
+                "input_type": "select",
+                "options": [
+                    {"value": choice, "label": choice} for choice in standing_choices
+                ],
+                "expected": [standing_answer],
+                "hint": "An observation is unusual by this rule when its z-score is more than 2 standard deviations from zero.",
+            },
+        ],
+        "solution": (
+            f"<p><strong>Step 1 — Standardize:</strong> "
+            f"\\(z=\\frac{{x-\\mu}}{{\\sigma}}=\\frac{{{observation}-{mu}}}{{{sigma}}}="
+            f"{z_score}\\).</p>"
+            f"<p><strong>Step 2 — Empirical Rule:</strong> The requested region is "
+            f"{interval_description}, so its approximate proportion is "
+            f"\\({proportion:g}\\).</p>"
+            f"<p><strong>Step 3 — Relative standing:</strong> "
+            f"\\(|z|={abs(z_score)}\\) is {'greater than' if unusual else 'not greater than'} 2. "
+            f"{standing_answer}.</p>"
+        ),
+    }
+
+
+def generate_type_errors_problem(
+    reading_difficulty: str = "standard",
+) -> Dict[str, Any]:
+    scenarios = [
+        {
+            "setting": "A regional water agency",
+            "unit": "wells",
+            "outcome": "exceeding a drinking-water safety limit",
+            "threshold": 0.02,
+            "action": "issue a boil-water advisory",
+        },
+        {
+            "setting": "A manufacturer",
+            "unit": "devices",
+            "outcome": "having a serious defect",
+            "threshold": 0.03,
+            "action": "halt production and recall the current batch",
+        },
+        {
+            "setting": "A medical-device safety board",
+            "unit": "patients",
+            "outcome": "experiencing a serious adverse event",
+            "threshold": 0.05,
+            "action": "pause the rollout and investigate",
+        },
+    ]
+    scenario = random.choice(scenarios)
+    threshold = scenario["threshold"]
+    threshold_pct = f"{threshold:.0%}"
+    type_i = (
+        f"Type I error: Reject a true H₀ and {scenario['action']} when the true "
+        f"proportion is {threshold_pct}."
+    )
+    type_ii = (
+        f"Type II error: Fail to reject a false H₀ and do not {scenario['action']} "
+        f"when the true proportion is greater than {threshold_pct}."
+    )
+    wrong_type_i = (
+        f"Type I error: Fail to reject a false H₀ when the true proportion is "
+        f"greater than {threshold_pct}."
+    )
+    wrong_type_ii = (
+        f"Type II error: Reject a true H₀ and {scenario['action']} when the true "
+        f"proportion is {threshold_pct}."
+    )
+    error_choices = [type_i, type_ii, wrong_type_i, wrong_type_ii]
+    step1_choices = list(error_choices)
+    step2_choices = list(error_choices)
+    random.shuffle(step1_choices)
+    random.shuffle(step2_choices)
+
+    power_choices = [
+        "Holding the effect size and α fixed, increasing n generally increases Power (1 − β). Increasing α also generally increases Power, but raises the Type I error risk.",
+        "Holding the effect size fixed, increasing n generally decreases Power (1 − β). Increasing α also decreases Power and raises the Type II error risk.",
+        "Power is the probability of a Type I error (α), so changing n does not affect Power.",
+        "Holding n fixed, lowering α generally increases Power and decreases the Type II error probability β.",
+    ]
+    power_answer = power_choices[0]
+    random.shuffle(power_choices)
+    prompt = (
+        f"{scenario['setting']} tests whether the true proportion \\(p\\) of {scenario['unit']} "
+        f"{scenario['outcome']} is greater than {threshold_pct}. The hypotheses are "
+        f"\\(H_0:p={threshold:.2f}\\) versus \\(H_a:p>{threshold:.2f}\\). "
+        f"If the evidence supports \\(H_a\\), the decision is to {scenario['action']}."
+    )
+    if reading_difficulty == "advanced":
+        prompt += (
+            " Decision-makers want to balance the cost of an unnecessary response "
+            "against the risk of overlooking a real increase."
+        )
+
+    return {
+        "type": "type_errors",
+        "title": "Type I & Type II Errors and Statistical Power",
+        "prompt": prompt,
+        "steps": [
+            {
+                "step_num": 1,
+                "label": "Identify a Type I Error in Context:",
+                "input_type": "select",
+                "options": [{"value": choice, "label": choice} for choice in step1_choices],
+                "expected": [type_i],
+                "hint": "A Type I error rejects a true null hypothesis: it is a false alarm.",
+            },
+            {
+                "step_num": 2,
+                "label": "Identify a Type II Error in Context:",
+                "input_type": "select",
+                "options": [{"value": choice, "label": choice} for choice in step2_choices],
+                "expected": [type_ii],
+                "hint": "A Type II error fails to reject a false null hypothesis: the real increase is missed.",
+            },
+            {
+                "step_num": 3,
+                "label": "Consequence & Power Relationship:",
+                "input_type": "select",
+                "options": [{"value": choice, "label": choice} for choice in power_choices],
+                "expected": [power_answer],
+                "hint": r"Power is \(1-\beta\). Increasing sample size or α generally increases power, with a higher α also increasing Type I risk.",
+            },
+        ],
+        "solution": (
+            f"<p><strong>Step 1 — Type I:</strong> {type_i} The agency acts even though "
+            f"the null benchmark is true.</p>"
+            f"<p><strong>Step 2 — Type II:</strong> {type_ii} The true increase is missed, "
+            f"so the decision-maker does not respond.</p>"
+            f"<p><strong>Step 3 — Power:</strong> {power_answer} "
+            r"Power is \(1-\beta\), the probability of rejecting a false null hypothesis.</p>"
+        ),
+    }
+
+
 def generate_foundations_problem(
     topic: str, reading_difficulty: str = "standard"
 ) -> Dict[str, Any]:
@@ -286,6 +616,9 @@ def generate_foundations_problem(
         "eda_summary": lambda: generate_eda_summary_problem(reading_difficulty),
         "rv_transform_combine": lambda: generate_rv_transform_combine_problem(reading_difficulty),
         "prob_twoway": lambda: generate_twoway_prob_problem(reading_difficulty),
+        "prob_venn": lambda: generate_venn_prob_problem(reading_difficulty),
+        "empirical_rule": generate_empirical_rule_problem,
+        "type_errors": lambda: generate_type_errors_problem(reading_difficulty),
     }
     if topic not in generators:
         raise ValueError(f"Unknown foundations topic: {topic}")

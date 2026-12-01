@@ -333,9 +333,16 @@
         { id: 'prob_twoway', title: 'Two-Way Tables & Conditional Probability (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\mid B)' },
         { id: 'prob_marginal_joint', title: 'Marginal & Joint Probabilities', topic: 'Exploring Data & Probability Rules', notation: 'P(A), P(A \\cap B)' },
         { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\mid B)' },
+        { id: 'empirical_rule', title: 'Empirical Rule (68-95-99.7) & z-Score Standing', topic: 'Exploring Data & Probability Rules', notation: '68-95-99.7' },
+        { id: 'prob_venn', title: 'General Probability, Venn Diagrams & Conditional Rules (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\cup B), P(A \\mid B)' },
+        { id: 'prob_venn_union', title: 'Step Drill: General Addition & Complement Rules', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\cup B), P(A^c)' },
+        { id: 'prob_venn_cond', title: 'Step Drill: Conditional Probability & Independence (Venn)', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\mid B)' },
         { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Random Variables & Probability Distributions', notation: 'E(X), σ_X' },
         { id: 'prob_binom_geom', title: 'Binomial & Geometric Distributions', topic: 'Random Variables & Probability Distributions', notation: 'Binom(n, p), Geom(p)' },
         { id: 'sampling_dist', title: 'Sampling Distributions for x̄ and p̂', topic: 'Sampling Distributions (CLT)', notation: 'x̄, p̂' },
+        { id: 'study_design', title: 'Sampling Methods, Bias & Experimental Design (Full)', topic: 'Sampling & Experimental Design', notation: 'Sampling, Random Assignment' },
+        { id: 'study_sampling', title: 'Step Drill: Identifying Sampling & Experimental Designs', topic: 'Sampling & Experimental Design', notation: 'Sampling, Design' },
+        { id: 'study_scope', title: 'Step Drill: Scope of Inference (Generalization vs. Causation)', topic: 'Sampling & Experimental Design', notation: 'Inference' },
         { id: 'drill_proc_ci_prop', title: 'Naming the Procedure (Intervals for p)', topic: 'Confidence Intervals for Proportions (p)', notation: 'z-Interval' },
         { id: 'cond_check_prop', title: 'Checking Conditions for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'Random, 10%, Large Counts' },
         { id: 'drill_se_prop', title: 'Standard Error for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'SE = √(p̂(1 − p̂)/n)' },
@@ -360,6 +367,7 @@
         { id: 'ht_prop_stat', title: 'Standard Error (SE₀) & z-Statistic for p', topic: 'Significance Tests for Proportions (p)', notation: 'SE_0, z' },
         { id: 'ht_prop_pval', title: 'P-Value & Interpretation for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'P' },
         { id: 'ht_prop_conc', title: 'Decision & Contextual Conclusion for p', topic: 'Significance Tests for Proportions (p)', notation: 'P, \\alpha' },
+        { id: 'type_errors', title: 'Type I & Type II Errors and Statistical Power', topic: 'Significance Tests for Proportions (p)', notation: '\\alpha, \\beta, Power' },
         { id: 'drill_proc_ci_mean', title: 'Naming the Procedure (Intervals for μ)', topic: 'Confidence Intervals for Means (μ)', notation: 't-Interval' },
         { id: 'cond_check_mean', title: 'Checking Conditions for Means', topic: 'Confidence Intervals for Means (μ)', notation: 'Random, 10%, Normality' },
         { id: 'drill_se_mean', title: 'Standard Error & Critical Value (t*) for Means', topic: 'Confidence Intervals for Means (μ)', notation: 'SE = s/√n, t*' },
@@ -419,6 +427,8 @@
 
     const ADVANCED_SUPPORTED_TOPICS = new Set([
         'eda_summary', 'eda_mean_sd', 'prob_twoway', 'prob_conditional',
+        'prob_venn', 'prob_venn_cond', 'type_errors',
+        'study_design', 'study_sampling', 'study_scope',
         'rv_transform_combine', 'prob_binom_geom', 'sampling_dist',
         ...ASSESSABLE_SKILLS.filter(skill => /^(ci|ht|chi|reg|frq)_/.test(skill.id))
             .map(skill => skill.id)
@@ -487,7 +497,7 @@
             category.appendChild(heading);
             const rows = document.createElement('div');
             rows.className = 'builder-skill-rows';
-            const isDrill = skill => /^(?:step__|eda_(?:five_num|iqr_fences|mean_sd)|rv_(?:transform|combine)$|prob_(?:marginal_joint|conditional)|(?:ci_prop|ci_mean)_(?:cond|crit_se|bounds|interp)|(?:ht_prop|ht_mean)_(?:hypo|cond|stat|pval|conc)|(?:chi|reg)_step_|cond_|drill_)/.test(skill.id);
+            const isDrill = skill => /^(?:step__|eda_(?:five_num|iqr_fences|mean_sd)|rv_(?:transform|combine)$|prob_(?:marginal_joint|conditional|venn_(?:union|cond))|study_(?:sampling|scope)|(?:ci_prop|ci_mean)_(?:cond|crit_se|bounds|interp)|(?:ht_prop|ht_mean)_(?:hypo|cond|stat|pval|conc)|(?:chi|reg)_step_|cond_|drill_)/.test(skill.id);
             const hasDrills = skills.some(isDrill);
             const ordered = [...skills.filter(skill => !isDrill(skill)), ...skills.filter(isDrill)];
             let currentGroup = null;

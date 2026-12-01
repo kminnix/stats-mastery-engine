@@ -110,6 +110,16 @@ class SingleStepDrillTests(unittest.TestCase):
         conditional = main.generate_single_step("prob_conditional")["steps"][0]
         self.assertEqual(len(conditional["inputs"]), 2)
         self.assertEqual(conditional["inputs"][1]["type"], "select")
+        for topic, expected_fields in (("prob_venn_union", 3), ("prob_venn_cond", 2)):
+            problem = main.generate_single_step(topic)
+            self.assertEqual(len(problem["steps"]), 1)
+            self.assertEqual(len(problem["steps"][0]["inputs"]), expected_fields)
+            self.assertTrue(all(field.get("expected") for field in problem["steps"][0]["inputs"]))
+        for topic in ("study_sampling", "study_scope"):
+            problem = main.generate_single_step(topic)
+            self.assertEqual(len(problem["steps"]), 1)
+            self.assertNotIn("Given:", problem["prompt"])
+            self.assertTrue(problem["steps"][0]["expected"])
         for topic in ("ci_prop_bounds", "ci_mean_bounds"):
             problem = main.generate_single_step(topic)
             self.assertEqual(len(problem["steps"][0]["inputs"]), 3)

@@ -113,9 +113,16 @@ const TOPIC_REGISTRY = [
     { id: 'prob_twoway', title: 'Two-Way Tables & Conditional Probability (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
     { id: 'prob_marginal_joint', title: 'Marginal & Joint Probabilities', topic: 'Exploring Data & Probability Rules', notation: 'P(A), P(A ∩ B)' },
     { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
+    { id: 'empirical_rule', title: 'Empirical Rule (68-95-99.7) & z-Score Standing', topic: 'Exploring Data & Probability Rules', notation: '68-95-99.7' },
+    { id: 'prob_venn', title: 'General Probability, Venn Diagrams & Conditional Rules (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A ∪ B), P(A | B)' },
+    { id: 'prob_venn_union', title: 'Step Drill: General Addition & Complement Rules', topic: 'Exploring Data & Probability Rules', notation: 'P(A ∪ B), P(Aᶜ)' },
+    { id: 'prob_venn_cond', title: 'Step Drill: Conditional Probability & Independence (Venn)', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
     { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Random Variables & Probability Distributions', notation: 'E(X), σ_X' },
     { id: 'prob_binom_geom', title: 'Binomial & Geometric Distributions', topic: 'Random Variables & Probability Distributions', notation: 'Binom(n, p), Geom(p)' },
     { id: 'sampling_dist', title: 'Sampling Distributions for x̄ and p̂', topic: 'Sampling Distributions (CLT)', notation: 'x̄, p̂' },
+    { id: 'study_design', title: 'Sampling Methods, Bias & Experimental Design (Full)', topic: 'Sampling & Experimental Design', notation: 'Sampling, Random Assignment' },
+    { id: 'study_sampling', title: 'Step Drill: Identifying Sampling & Experimental Designs', topic: 'Sampling & Experimental Design', notation: 'Sampling, Design' },
+    { id: 'study_scope', title: 'Step Drill: Scope of Inference (Generalization vs. Causation)', topic: 'Sampling & Experimental Design', notation: 'Inference' },
     { id: 'drill_proc_ci_prop', title: 'Naming the Procedure (Intervals for p)', topic: 'Confidence Intervals for Proportions (p)', notation: 'z-Interval' },
     { id: 'cond_check_prop', title: 'Checking Conditions for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'Random, 10%, Large Counts' },
     { id: 'drill_se_prop', title: 'Standard Error for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'SE = √(p̂(1 − p̂)/n)' },
@@ -140,6 +147,7 @@ const TOPIC_REGISTRY = [
     { id: 'ht_prop_stat', title: 'Standard Error (SE₀) & z-Statistic for p', topic: 'Significance Tests for Proportions (p)', notation: 'SE₀, z' },
     { id: 'ht_prop_pval', title: 'P-Value & Interpretation for Proportions', topic: 'Significance Tests for Proportions (p)', notation: 'P-value' },
     { id: 'ht_prop_conc', title: 'Decision & Contextual Conclusion for p', topic: 'Significance Tests for Proportions (p)', notation: 'P-value, α' },
+    { id: 'type_errors', title: 'Type I & Type II Errors and Statistical Power', topic: 'Significance Tests for Proportions (p)', notation: 'α, β, Power' },
     { id: 'drill_proc_ci_mean', title: 'Naming the Procedure (Intervals for μ)', topic: 'Confidence Intervals for Means (μ)', notation: 't-Interval' },
     { id: 'cond_check_mean', title: 'Checking Conditions for Means', topic: 'Confidence Intervals for Means (μ)', notation: 'Random, 10%, Normality' },
     { id: 'drill_se_mean', title: 'Standard Error & Critical Value (t*) for Means', topic: 'Confidence Intervals for Means (μ)', notation: 'SE = s/√n, t*' },
@@ -199,6 +207,8 @@ const TOPIC_REGISTRY = [
 
 const ADVANCED_SUPPORTED_TOPICS = new Set([
     'eda_summary', 'eda_mean_sd', 'prob_twoway', 'prob_conditional',
+    'prob_venn', 'prob_venn_cond', 'type_errors',
+    'study_design', 'study_sampling', 'study_scope',
     'rv_transform_combine', 'prob_binom_geom', 'sampling_dist',
     ...TOPIC_REGISTRY.filter(topic => /^(ci|ht|chi|reg|frq)_/.test(topic.id))
         .map(topic => topic.id)
@@ -384,7 +394,7 @@ function renderTopicCatalog() {
         skills.className = 'catalog-category-skills';
         const skillsInner = document.createElement('div');
         skillsInner.className = 'catalog-category-skills-inner';
-        const isDrill = topic => /^(?:step__|eda_(?:five_num|iqr_fences|mean_sd)|rv_(?:transform|combine)$|prob_(?:marginal_joint|conditional)|(?:ci_prop|ci_mean)_(?:cond|crit_se|bounds|interp)|(?:ht_prop|ht_mean)_(?:hypo|cond|stat|pval|conc)|(?:chi|reg)_step_|cond_|drill_)/.test(topic.id);
+        const isDrill = topic => /^(?:step__|eda_(?:five_num|iqr_fences|mean_sd)|rv_(?:transform|combine)$|prob_(?:marginal_joint|conditional|venn_(?:union|cond))|study_(?:sampling|scope)|(?:ci_prop|ci_mean)_(?:cond|crit_se|bounds|interp)|(?:ht_prop|ht_mean)_(?:hypo|cond|stat|pval|conc)|(?:chi|reg)_step_|cond_|drill_)/.test(topic.id);
         const hasDrills = topics.some(isDrill);
         const ordered = [...topics.filter(topic => !isDrill(topic)), ...topics.filter(isDrill)];
         let currentGroup = null;
@@ -2033,7 +2043,8 @@ async function loadProblem(problemToRender = null) {
         topic.startsWith('reg_') ||
         topic.startsWith('cond_') || topic.startsWith('drill_') ||
         topic.startsWith('prob_') || topic.startsWith('sampling_') ||
-        topic.startsWith('eda_') || topic.startsWith('rv_');
+        topic.startsWith('eda_') || topic.startsWith('rv_') || topic.startsWith('study_') ||
+        topic === 'empirical_rule' || topic === 'type_errors';
     currentProblem = problemToRender;
 
     if (isMultiStage) {
@@ -2046,12 +2057,14 @@ async function loadProblem(problemToRender = null) {
             const isHypothesisTest = topic.startsWith('ht_');
             const isChiSquare = topic.startsWith('chi_');
             const isRegression = topic.startsWith('reg_');
+            const isStudyDesign = topic.startsWith('study_');
             const isInferenceDrill = topic.startsWith('cond_') || topic.startsWith('drill_');
             const isFoundations = topic.startsWith('eda_') || topic.startsWith('rv_') ||
-                ['prob_twoway', 'prob_marginal_joint', 'prob_conditional'].includes(topic);
+                ['prob_twoway', 'prob_marginal_joint', 'prob_conditional', 'prob_venn',
+                    'prob_venn_union', 'prob_venn_cond', 'empirical_rule', 'type_errors'].includes(topic);
             const isProbSampling = topic.startsWith('prob_') || topic.startsWith('sampling_');
             const problemTopic = isHypothesisTest || isChiSquare || isRegression
-                || isProbSampling || isFoundations ? topic
+                || isProbSampling || isFoundations || isStudyDesign ? topic
                 : topic.startsWith('ci_') && !['ci_prop_cond', 'ci_prop_crit_se', 'ci_prop_bounds', 'ci_prop_interp',
                     'ci_mean_cond', 'ci_mean_crit_se', 'ci_mean_bounds', 'ci_mean_interp'].includes(topic)
                     ? topic.replace('ci_', '') : topic;
@@ -2061,6 +2074,7 @@ async function loadProblem(problemToRender = null) {
                 ? '/api/problem/targeted-step'
                 : isInferenceDrill
                 ? '/api/problem/drill'
+                : isStudyDesign ? '/api/problem/study_design'
                 : isFoundations ? '/api/problem/foundations'
                 : isHypothesisTest ? '/api/problem/ht'
                     : isChiSquare ? '/api/problem/chi'

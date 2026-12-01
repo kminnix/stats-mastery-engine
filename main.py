@@ -28,6 +28,7 @@ from app.engine.chi_square import generate_chi_problem
 from app.engine.linear_regression import generate_regression_problem
 from app.engine.probability_sampling import generate_prob_sampling_problem
 from app.engine.foundations import generate_foundations_problem
+from app.engine.study_design import generate_study_design_problem
 from app.engine.input_types import tag_problem_input_types
 from app.engine.reading_difficulty import apply_reading_difficulty
 from app.engine.inference_drills import (
@@ -52,7 +53,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "190"
+STATIC_VERSION = "191"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -680,6 +681,10 @@ SINGLE_STEP_TOPICS = {
     "rv_combine": ("foundations", "rv_transform_combine", "combine"),
     "prob_marginal_joint": ("foundations", "prob_twoway", "marginal"),
     "prob_conditional": ("foundations", "prob_twoway", "cond_prob"),
+    "prob_venn_union": ("foundations", "prob_venn", "venn_union"),
+    "prob_venn_cond": ("foundations", "prob_venn", "venn_cond"),
+    "study_sampling": ("study_design", "study_design", "study_sampling"),
+    "study_scope": ("study_design", "study_design", "study_scope"),
     "ci_prop_cond": ("ci", "prop_z", "cond"),
     "ci_prop_crit_se": ("ci", "prop_z", "crit_se"),
     "ci_prop_bounds": ("ci", "prop_z", "bounds"),
@@ -818,6 +823,23 @@ def _standalone_prompt(problem: Dict[str, Any], selector: str, context: List[str
             base = _before(prompt, " Find the requested probabilities")
             question = ("Find the requested marginal and joint probabilities." if selector == "marginal"
                         else "Find the conditional probability and determine whether the events are independent.")
+    elif kind == "prob_venn":
+        base = prompt
+        question = {
+            "venn_union": "Find the requested union or intersection probability, then find the complement/neither and A-only probabilities.",
+            "venn_cond": "Find P(A | B), then determine whether A and B are mutually exclusive and whether they are independent.",
+        }[selector]
+    elif kind == "study_design":
+        base = _before(prompt, " Use the described selection and assignment procedures")
+        question = {
+            "study_sampling": (
+                "Identify the sampling method or experimental design feature described."
+            ),
+            "study_scope": (
+                "Determine whether the study supports generalization to a population, "
+                "cause-and-effect conclusions, both, or neither."
+            ),
+        }[selector]
     elif kind in {"prop_z", "prop_z_2samp", "mean_t", "mean_t_2samp", "matched_pairs_t"}:
         base = _before(prompt, " Construct a")
         if selector == "cond":
@@ -987,6 +1009,14 @@ def slice_problem_to_step(problem_dict: Dict[str, Any], step_selector: Union[str
         selected = steps[1]
     elif step_selector == "cond_prob":
         selected = _combine_drill_steps(steps[1:3], "Conditional Probability and Independence:")
+    elif step_selector == "venn_union":
+        selected = _combine_drill_steps(steps[:2], "Addition and Complement Rules:")
+    elif step_selector == "venn_cond":
+        selected = _combine_drill_steps(steps[2:4], "Conditional Probability and Independence:")
+    elif step_selector == "study_sampling":
+        selected = steps[0]
+    elif step_selector == "study_scope":
+        selected = steps[2]
     elif step_selector == "crit_se":
         critical = deepcopy(find("Critical Value"))
         critical["label"] = re.sub(r"\s*\(df\s*=\s*\d+\)", "", critical["label"])
@@ -1111,6 +1141,7 @@ def generate_single_step(
             break
     generators = {
         "foundations": lambda: generate_foundations_problem(parent, reading_difficulty),
+        "study_design": lambda: generate_study_design_problem(parent, reading_difficulty),
         "ci": lambda: generate_ci_problem(parent),
         "ht": lambda: generate_ht_problem(parent),
         "chi": lambda: generate_chi_problem(parent),
@@ -1195,11 +1226,30 @@ async def get_foundations_problem(
     try:
         if topic in SINGLE_STEP_TOPICS:
             return generate_single_step(topic, reading_difficulty=reading_difficulty)
-        return tag_problem_input_types(apply_reading_difficulty(
-            generate_foundations_problem(topic, reading_difficulty), reading_difficulty
-        ))
+        problem = (
+            generate_study_design_problem(topic, reading_difficulty)
+            if topic == "study_design"
+            else generate_foundations_problem(topic, reading_difficulty)
+        )
+        return tag_problem_input_types(apply_reading_difficulty(problem, reading_difficulty))
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+@app.get("/api/problem/study_design")
+async def get_study_design_problem(
+    topic: str, reading_difficulty: Literal["standard", "advanced"] = "standard"
+):
+    try:
+        if topic in SINGLE_STEP_TOPICS:
+            return generate_single_step(topic, reading_difficulty=reading_difficulty)
+        problem = generate_study_design_problem(topic, reading_difficulty)
+        return tag_problem_input_types(apply_reading_difficulty(problem, reading_difficulty))
+    except Exception as error:
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to generate study-design problem: {error}",
+        ) from error
 
 @app.get("/api/problem/drill")
 async def get_inference_drill(

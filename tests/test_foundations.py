@@ -169,6 +169,72 @@ class FoundationsTests(unittest.TestCase):
         finally:
             random.setstate(state)
 
+    def test_venn_empirical_rule_and_type_error_inputs(self):
+        state = random.getstate()
+        try:
+            random.seed(505)
+            for _ in range(40):
+                venn = generate_foundations_problem("prob_venn")
+                self.assertIn("<svg", venn["prompt"])
+                given = re.search(
+                    r"P\(A\) = ([0-9.]+), P\(B\) = ([0-9.]+), and "
+                    r"(P\(A [∩∪] B\)) = ([0-9.]+)",
+                    venn["prompt"],
+                )
+                self.assertIsNotNone(given)
+                p_a, p_b, given_label, given_value = (
+                    float(given.group(1)),
+                    float(given.group(2)),
+                    given.group(3),
+                    float(given.group(4)),
+                )
+                if "∩" in given_label:
+                    p_intersection = given_value
+                    p_union = p_a + p_b - p_intersection
+                else:
+                    p_union = given_value
+                    p_intersection = p_a + p_b - p_union
+                self.assertEqual(venn["steps"][0]["input_type"], "number")
+                self.assertAlmostEqual(venn["steps"][0]["expected"][0], p_union if "∩" in given_label else p_intersection)
+                self.assertEqual(
+                    [field["expected"][0] for field in venn["steps"][1]["inputs"]],
+                    [1 - p_union, p_a - p_intersection],
+                )
+                self.assertAlmostEqual(
+                    venn["steps"][2]["expected"][0], p_intersection / p_b
+                )
+                self.assertEqual(venn["steps"][2]["input_type"], "math")
+                self.assertEqual(venn["steps"][2]["math_symbols"], ["frac"])
+                self.assertEqual(venn["steps"][3]["input_type"], "select")
+                self.assertEqual(len(venn["steps"][3]["options"]), 4)
+
+                empirical = generate_foundations_problem("empirical_rule")
+                values = re.search(
+                    r"\\mu=(\d+).*\\sigma=(\d+).*\\x=(\d+)",
+                    empirical["prompt"],
+                )
+                mu, sigma, observation = map(int, values.groups())
+                self.assertEqual(
+                    empirical["steps"][0]["expected"][0],
+                    (observation - mu) / sigma,
+                )
+                self.assertEqual(empirical["steps"][0]["input_type"], "math")
+                self.assertEqual(empirical["steps"][0]["math_symbols"], ["frac"])
+                self.assertEqual(empirical["steps"][1]["input_type"], "number")
+                self.assertEqual(empirical["steps"][2]["input_type"], "select")
+
+                type_errors = generate_foundations_problem("type_errors")
+                self.assertEqual(
+                    [step["input_type"] for step in type_errors["steps"]],
+                    ["select", "select", "select"],
+                )
+                self.assertEqual(
+                    [len(step["options"]) for step in type_errors["steps"]],
+                    [4, 4, 4],
+                )
+        finally:
+            random.setstate(state)
+
     def test_unknown_topic_raises(self):
         with self.assertRaises(ValueError):
             generate_foundations_problem("unknown")
