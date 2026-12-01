@@ -600,6 +600,31 @@ header {
 .stage-box.active { border-color: #93c5fd; background: #ffffff; }
 .stage-box.completed { border-color: #86efac; background: #f0fdf4; }
 .stage-box.revealed { border-color: #fcd34d; background: #fffbeb; }
+
+.step-blueprint {
+    margin: 10px 0;
+    padding: 12px;
+    border: 1px solid #a7c7b5;
+    border-radius: 8px;
+    background: #f4faf6;
+    color: #173c2e;
+}
+.step-blueprint-formula { margin: 6px 0; line-height: 1.5; }
+.step-blueprint-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.step-blueprint-badge {
+    padding: 3px 9px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.step-blueprint-badge.badge-0 { color: #1e4d3b; background: #dceee2; }
+.step-blueprint-badge.badge-1 { color: #754d00; background: #fff1c8; }
+.step-blueprint-badge.badge-2 { color: #304c77; background: #e4edf9; }
+.step-blueprint-detail { margin-top: 5px; font-size: 0.9em; }
+.step-blueprint-detail:empty { display: none; }
+.sampling-curve-overlay { max-width: 400px; margin-top: 8px; font-size: 0.85em; }
+.sampling-curve-overlay svg { display: block; width: 100%; height: auto; }
 .stage-header {
     display: flex;
     align-items: center;
@@ -1629,6 +1654,25 @@ body.stats-standalone #stats-resize-grip,
 #stats-plot text { font-size: 13px; fill: #1e4d3b; }
 #stats-plot text.mosaic-light-label { fill: #fff; }
 #stats-plot text.mosaic-dark-label { fill: #1e4d3b; }
+.stats-plot-tooltip {
+    position: fixed;
+    pointer-events: none;
+    background: #1e4d3b;
+    color: #faf8f3;
+    border: 1px solid #e5b842;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 0.78rem;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.2);
+    z-index: 10080;
+    display: none;
+    max-width: min(320px, calc(100vw - 8px));
+    overflow-wrap: anywhere;
+}
+#stats-plot .stats-plot-hovered {
+    stroke: #e5b842;
+    stroke-width: 3;
+}
 
 .math-input-wrapper {
     display: inline-flex;

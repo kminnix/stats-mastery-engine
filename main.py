@@ -52,7 +52,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "188"
+STATIC_VERSION = "190"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -202,6 +202,8 @@ class CoachRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     problem: Dict[str, Any]
     current_step: int = Field(ge=0)
+    assessment_id: Optional[str] = None
+    step_index: Optional[int] = Field(default=None, ge=0)
     student_inputs: Dict[str, Any] = Field(default_factory=dict)
     history: List[Dict[str, Any]] = Field(default_factory=list, max_length=20)
 
@@ -511,7 +513,19 @@ def _safe_coach_fallback(message: str, context: Dict[str, Any], problem: Dict[st
 
 
 @app.post("/api/coach/ask")
-async def ask_coach(payload: CoachRequest):
+async def ask_coach(payload: CoachRequest, authorization: Optional[str] = Header(None)):
+    if payload.assessment_id is not None:
+        db = get_scoped_supabase(authorization)
+        result = db.table("assessments").select("type, config").eq("id", payload.assessment_id).execute()
+        if not result.data:
+            raise HTTPException(status_code=404, detail="Assessment not found")
+        assessment = result.data[0]
+        config = assessment.get("config") or {}
+        if assessment.get("type") == "test" or config.get("allow_hints") is False or config.get("disable_coach") is True:
+            raise HTTPException(
+                status_code=403,
+                detail="QeDe Ram hints are disabled during tests and unassisted assessments.",
+            )
     message = payload.message.strip()
     if not message:
         raise HTTPException(status_code=422, detail="Enter a message for QeDe Ram.")

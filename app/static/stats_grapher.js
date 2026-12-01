@@ -40,6 +40,9 @@
     const nameIds = ['stats-var-x-1var', 'stats-var-x-2var', 'stats-var-y-2var'];
     let savedNotation = 'ab';
     let maximizedFrom = null;
+    let hitTargets = [];
+    let plotTooltip = null;
+    let hoveredTarget = null;
 
     function storageError(message, error) {
         console.error(message, error);
@@ -135,6 +138,71 @@
         if (text) node.textContent = text;
         element('stats-plot').appendChild(node);
         return node;
+    }
+
+    function addPlotHit(node, region, lines) {
+        node.setAttribute('aria-label', lines.join('; '));
+        hitTargets.push({ ...region, node, lines });
+    }
+
+    function addRectHit(node, x, y, w, h, lines) {
+        addPlotHit(node, { type: 'rect', x, y: h ? y : y - 4, w, h: h || 4 }, lines);
+    }
+
+    function addCircleHit(node, x, y, r, lines, angles = {}) {
+        addPlotHit(node, { type: 'circle', x, y, r: Math.max(r, 7), ...angles }, lines);
+    }
+
+    function hidePlotTooltip() {
+        if (hoveredTarget) hoveredTarget.node.classList.remove('stats-plot-hovered');
+        hoveredTarget = null;
+        if (plotTooltip) plotTooltip.style.display = 'none';
+    }
+
+    function handlePlotHover(event) {
+        const plot = element('stats-plot');
+        const matrix = plot.getScreenCTM();
+        if (!matrix) {
+            hidePlotTooltip();
+            return;
+        }
+        const point = plot.createSVGPoint();
+        point.x = event.clientX;
+        point.y = event.clientY;
+        const position = point.matrixTransform(matrix.inverse());
+        const matches = hitTargets.filter(target => {
+            const dx = position.x - target.x, dy = position.y - target.y;
+            if (target.type === 'rect') {
+                return dx >= 0 && dx <= target.w && dy >= 0 && dy <= target.h;
+            }
+            if (dx * dx + dy * dy > target.r * target.r) return false;
+            if (target.startAngle === undefined) return true;
+            const angle = ((Math.atan2(dy, dx) - target.startAngle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+            return angle <= target.endAngle - target.startAngle;
+        });
+        const circles = matches.filter(target => target.type === 'circle');
+        const target = circles.length
+            ? circles.reduce((closest, candidate) =>
+                (position.x - candidate.x) ** 2 + (position.y - candidate.y) ** 2 <
+                (position.x - closest.x) ** 2 + (position.y - closest.y) ** 2 ? candidate : closest)
+            : matches[matches.length - 1];
+        if (!target) {
+            hidePlotTooltip();
+            return;
+        }
+        if (target !== hoveredTarget) {
+            hidePlotTooltip();
+            hoveredTarget = target;
+            target.node.classList.add('stats-plot-hovered');
+            plotTooltip.replaceChildren(...target.lines.map(line => {
+                const row = document.createElement('div');
+                row.textContent = line;
+                return row;
+            }));
+        }
+        plotTooltip.style.display = 'block';
+        plotTooltip.style.left = `${Math.max(4, Math.min(event.clientX + 14, window.innerWidth - plotTooltip.offsetWidth - 4))}px`;
+        plotTooltip.style.top = `${Math.max(4, Math.min(event.clientY + 14, window.innerHeight - plotTooltip.offsetHeight - 4))}px`;
     }
 
     function median(values) {
@@ -343,6 +411,98 @@
         }
         return (low + high) / 2;
     }
+
+    window.renderSamplingCurveOverlay = function renderSamplingCurveOverlay(containerEl, opts) {
+        containerEl.replaceChildren();
+        const { distribution, region, tail, df, statistic } = opts;
+        const alpha = Number(opts.alpha);
+        if (!['normal', 't', 'chi2'].includes(distribution) ||
+            !(alpha > 0 && alpha < 1) ||
+            (distribution !== 'normal' && !(Number.isFinite(df) && df > 0)) ||
+            (region === 'rejection' && !['left', 'right', 'two'].includes(tail))) {
+            containerEl.textContent = 'Distribution preview unavailable: the required model information is missing.';
+            return;
+        }
+        const cdf = distribution === 'normal' ? normalCDF
+            : distribution === 't' ? value => tCDF(value, df)
+            : value => 1 - gammaUpper(df / 2, value / 2);
+        const quantile = p => {
+            if (distribution !== 'chi2') return inverseCDF(p, cdf);
+            let low = 0, high = Math.max(1, df);
+            while (cdf(high) < p) high *= 2;
+            for (let i = 0; i < 80; i++) {
+                const mid = (low + high) / 2;
+                if (cdf(mid) < p) low = mid; else high = mid;
+            }
+            return (low + high) / 2;
+        };
+        const density = x => {
+            if (distribution === 'normal') return Math.exp(-x * x / 2);
+            if (distribution === 't') return Math.pow(1 + x * x / df, -(df + 1) / 2);
+            if (x <= 0) return 0;
+            return Math.exp((df / 2 - 1) * Math.log(x) - x / 2 -
+                (df / 2) * Math.log(2) - logGamma(df / 2));
+        };
+        const interval = region === 'capture';
+        const leftCut = interval || tail === 'two' ? quantile(alpha / 2)
+            : tail === 'left' ? quantile(alpha) : null;
+        const rightCut = interval || tail === 'two' ? quantile(1 - alpha / 2)
+            : tail === 'right' ? quantile(1 - alpha) : null;
+        const visibleStat = Number.isFinite(statistic) ? statistic : null;
+        const xMin = distribution === 'chi2' ? 0 : Math.min(-3.5, (leftCut ?? 0) * 1.3, (visibleStat ?? 0) * 1.2);
+        const xMax = distribution === 'chi2'
+            ? Math.max(quantile(0.999), (rightCut ?? 0) * 1.2, (visibleStat ?? 0) * 1.2)
+            : Math.max(3.5, (rightCut ?? 0) * 1.3, (visibleStat ?? 0) * 1.2);
+        const width = 400, baseline = 125, left = 20, right = 380;
+        const xPos = x => left + (x - xMin) / (xMax - xMin) * (right - left);
+        const samples = Array.from({ length: 241 }, (_, i) => {
+            const x = xMin + (xMax - xMin) * i / 240;
+            return { x, y: density(x || (xMax - xMin) / 480) };
+        });
+        const maxDensity = Math.max(...samples.map(point => point.y));
+        const yPos = x => baseline - 95 * density(x || (xMax - xMin) / 480) / maxDensity;
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', `0 0 ${width} 155`);
+        svg.setAttribute('role', 'img');
+        svg.setAttribute('aria-label', `${distribution === 'chi2' ? 'Chi-square' : distribution} distribution; ${interval ? 'confidence capture region' : 'rejection region'} shaded. Numeric values are not shown.`);
+        const add = (tag, attrs, text) => {
+            const node = document.createElementNS(ns, tag);
+            Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+            if (text) node.textContent = text;
+            svg.appendChild(node);
+        };
+        const shaded = (start, end) => {
+            const points = [start, ...samples.map(point => point.x).filter(x => x > start && x < end), end];
+            const path = `M ${xPos(start)} ${baseline} ` +
+                points.map(x => `L ${xPos(x)} ${yPos(x)}`).join(' ') + ` L ${xPos(end)} ${baseline} Z`;
+            add('path', { d: path, fill: interval ? '#1e4d3b' : '#c99622', 'fill-opacity': '0.32' });
+        };
+        if (interval) shaded(leftCut, rightCut);
+        else {
+            if (leftCut !== null) shaded(xMin, leftCut);
+            if (rightCut !== null) shaded(rightCut, xMax);
+        }
+        add('path', { d: samples.map((point, i) => `${i ? 'L' : 'M'} ${xPos(point.x)} ${yPos(point.x)}`).join(' '),
+            fill: 'none', stroke: '#1e4d3b', 'stroke-width': '2.5' });
+        add('line', { x1: left, y1: baseline, x2: right, y2: baseline, stroke: '#475569' });
+        const symbol = distribution === 'normal' ? 'z' : distribution === 't' ? 't' : 'χ²';
+        if (interval) {
+            [[leftCut, `−${symbol}*`], [rightCut, `+${symbol}*`]].forEach(([value, label]) => {
+                const x = xPos(value);
+                add('line', { x1: x, y1: baseline, x2: x, y2: yPos(value), stroke: '#1e4d3b', 'stroke-dasharray': '4 3' });
+                add('text', { x, y: 145, 'text-anchor': 'middle', fill: '#1e4d3b', 'font-size': '12' }, label);
+            });
+        } else if (visibleStat !== null) {
+            const x = xPos(visibleStat);
+            add('line', { x1: x, y1: baseline, x2: x, y2: yPos(visibleStat), stroke: '#9a6700', 'stroke-width': '2' });
+            add('text', { x, y: 145, 'text-anchor': 'middle', fill: '#744c00', 'font-size': '12' }, symbol);
+        }
+        containerEl.appendChild(svg);
+        const caption = document.createElement('div');
+        caption.textContent = interval ? 'Shaded: confidence capture region.'
+            : `Shaded: rejection region.${visibleStat === null ? ' The statistic is marked after its step is resolved.' : ''}`;
+        containerEl.appendChild(caption);
+    };
 
     function infNumber(value) {
         if (value === Infinity) return '∞';
@@ -900,9 +1060,14 @@
             svg('text', { x: x.at(value), y: 323, 'text-anchor': 'middle' }, String(value));
         });
         svg('text', { x: 330, y: 347, 'text-anchor': 'middle' }, label);
-        values.forEach((value, index) => svg('circle', {
-            cx: x.at(value), cy: axisY - radius - 2 - (counts[index] - 1) * spacing, r: radius, fill: colors.brown
-        }));
+        values.forEach((value, index) => {
+            const cx = x.at(value), cy = axisY - radius - 2 - (counts[index] - 1) * spacing;
+            const dot = svg('circle', { cx, cy, r: radius, fill: colors.brown });
+            addCircleHit(dot, cx, cy, radius, [
+                label === 'Residual' ? `Residual e = y − ŷ: ${value}` : `${label}: ${value}`,
+                `Stack frequency: ${stacks.get(value)}`
+            ]);
+        });
     }
 
     function drawStemplot(values, name) {
@@ -1177,6 +1342,16 @@
         output.appendChild(breakdown);
     }
 
+    function categoricalHoverLines(label, count, groupTotal, total, group) {
+        return [
+            `Group: ${group == null ? 'All observations' : group.trim() || 'Unnamed group'}`,
+            `Category: ${label.trim() || 'Unnamed category'}`,
+            `Count n: ${count}`,
+            `Conditional (% of group): ${groupTotal ? `${100 * count / groupTotal}%` : 'undefined (empty group)'}`,
+            `Overall: ${total ? `${100 * count / total}%` : 'undefined'}`
+        ];
+    }
+
     function drawCategoricalBars(data) {
         const percentMode = state.categories.barMode === 'percent';
         const oneVariable = data.oneVariable;
@@ -1197,7 +1372,8 @@
                     x, y: yAt(value), width, height: bottom - yAt(value),
                     fill: categoryColor(index), stroke: colors.cream
                 });
-                addSvgTitle(rect, `${name}: ${data.counts[index]} (${data.total ? format(100 * data.counts[index] / data.total) : 0}%)`);
+                addRectHit(rect, x, yAt(value), width, bottom - yAt(value),
+                    categoricalHoverLines(name, data.counts[index], data.total, data.total));
                 const text = svg('text', { x: 65 + slot * (index + 0.5), y: 324, 'text-anchor': 'middle' }, shortCategory(name));
                 addSvgTitle(text, name);
             });
@@ -1219,7 +1395,8 @@
                     width: Math.max(1, barWidth - 2), height: bottom - yAt(value),
                     fill: categoryColor(col), stroke: colors.cream
                 });
-                addSvgTitle(rect, `${group} — ${response}: ${count} (${data.groupTotals[col] ? format(100 * count / data.groupTotals[col]) : 0}%)`);
+                addRectHit(rect, startX + col * barWidth, yAt(value), Math.max(1, barWidth - 2), bottom - yAt(value),
+                    categoricalHoverLines(response, count, data.groupTotals[col], data.total, group));
             });
             const text = svg('text', { x: 65 + slot * (row + 0.5), y: 324, 'text-anchor': 'middle' }, shortCategory(response));
             addSvgTitle(text, response);
@@ -1249,7 +1426,8 @@
                     const rect = svg('rect', { x, y, width: barWidth, height: segmentHeight,
                         fill: categoryColor(index), stroke: colors.cream });
                     const percentage = 100 * count / data.total;
-                    addSvgTitle(rect, `${name}: ${count} (${format(percentage)}%)`);
+                    addRectHit(rect, x, y, barWidth, segmentHeight,
+                        categoricalHoverLines(name, count, data.total, data.total));
                     if (segmentHeight >= 24) {
                         svg('text', { x: x + barWidth / 2, y: y + segmentHeight / 2 + 4,
                             'text-anchor': 'middle', class: index % 3 === 2 ? 'mosaic-dark-label' : 'mosaic-light-label' },
@@ -1266,7 +1444,8 @@
                     const rect = svg('rect', { x, y, width: barWidth, height: segmentHeight,
                         fill: categoryColor(row), stroke: colors.cream });
                     const percentage = 100 * count / groupTotal;
-                    addSvgTitle(rect, `${data.groupNames[barIndex]} — ${response}: ${count} (${format(percentage)}%)`);
+                    addRectHit(rect, x, y, barWidth, segmentHeight,
+                        categoricalHoverLines(response, count, groupTotal, data.total, data.groupNames[barIndex]));
                     if (segmentHeight >= 24) {
                         svg('text', { x: x + barWidth / 2, y: y + segmentHeight / 2 + 4,
                             'text-anchor': 'middle', class: row % 3 === 2 ? 'mosaic-dark-label' : 'mosaic-light-label' },
@@ -1295,7 +1474,8 @@
                 const rect = svg('rect', { x, y: top, width: segmentWidth, height,
                     fill: categoryColor(index), stroke: colors.cream });
                 const percentage = 100 * count / data.total;
-                addSvgTitle(rect, `${name}: ${count} (${format(percentage)}%)`);
+                addRectHit(rect, x, top, segmentWidth, height,
+                    categoricalHoverLines(name, count, data.total, data.total));
                 if (segmentWidth >= 48) {
                     svg('text', { x: x + segmentWidth / 2, y: top + height / 2,
                         'text-anchor': 'middle', class: index % 3 === 2 ? 'mosaic-dark-label' : 'mosaic-light-label' },
@@ -1322,7 +1502,8 @@
                 const rect = svg('rect', { x, y, width: columnWidth, height: segmentHeight,
                     fill: categoryColor(row), stroke: colors.cream });
                 const percentage = 100 * count / groupTotal;
-                addSvgTitle(rect, `${data.groupNames[col]} — ${response}: ${count} (${format(percentage)}%)`);
+                addRectHit(rect, x, y, columnWidth, segmentHeight,
+                    categoricalHoverLines(response, count, groupTotal, data.total, data.groupNames[col]));
                 const text = `${format(percentage)}%`;
                 if (segmentHeight >= 22 && columnWidth >= text.length * 7 + 4) {
                     svg('text', { x: x + columnWidth / 2, y: y + segmentHeight / 2 + 4,
@@ -1348,8 +1529,10 @@
         let angle = -Math.PI / 2;
         const positive = counts.map((count, index) => ({ count, index })).filter(item => item.count > 0);
         if (positive.length === 1) {
-            svg('circle', { cx, cy, r: radius, fill: categoryColor(positive[0].index), stroke: colors.cream });
-            addSvgTitle(element('stats-plot').lastChild, `${labels[positive[0].index]}: 100%`);
+            const { count, index } = positive[0];
+            const slice = svg('circle', { cx, cy, r: radius, fill: categoryColor(index), stroke: colors.cream });
+            addCircleHit(slice, cx, cy, radius,
+                categoricalHoverLines(labels[index], count, data.total, data.total, data.oneVariable ? null : 'All groups'));
         } else {
             positive.forEach(({ count, index }) => {
                 const nextAngle = angle + 2 * Math.PI * count / data.total;
@@ -1363,7 +1546,9 @@
                     fill: categoryColor(index),
                     stroke: colors.cream
                 });
-                addSvgTitle(path, `${labels[index]}: ${count} (${format(100 * count / data.total)}%)`);
+                addCircleHit(path, cx, cy, radius,
+                    categoricalHoverLines(labels[index], count, data.total, data.total, data.oneVariable ? null : 'All groups'),
+                    { startAngle: angle, endAngle: nextAngle });
                 const middle = (angle + nextAngle) / 2;
                 if (nextAngle - angle >= 0.28) {
                     svg('text', { x: cx + radius * 0.65 * Math.cos(middle),
@@ -1424,27 +1609,48 @@
             bins.forEach((frequency, index) => {
                 const left = min + span * index / count;
                 const right = min + span * (index + 1) / count;
-                svg('rect', { x: x.at(left), y: y.at(frequency), width: Math.max(1, x.at(right) - x.at(left)),
-                    height: y.at(0) - y.at(frequency), fill: colors.green, stroke: colors.cream });
+                const barX = x.at(left), barY = y.at(frequency);
+                const width = Math.max(1, x.at(right) - barX), height = y.at(0) - barY;
+                const bar = svg('rect', { x: barX, y: barY, width, height, fill: colors.green, stroke: colors.cream });
+                addRectHit(bar, barX, barY, width, height, [
+                    `Bin: [${left}, ${right}${index === count - 1 ? ']' : ')'}`,
+                    `Frequency f: ${frequency}`,
+                    `Relative frequency: ${100 * frequency / info.n}%`
+                ]);
             });
             return;
         }
         if (info.iqr === null) return dotplot(values, name);
         const lowFence = info.q1 - 1.5 * info.iqr, highFence = info.q3 + 1.5 * info.iqr;
         const inside = values.filter(value => value >= lowFence && value <= highFence);
+        const summaryLines = [
+            `Min: ${info.min}`, `Q1: ${info.q1}`, `Med: ${info.median}`,
+            `Q3: ${info.q3}`, `Max: ${info.max}`, `IQR: ${info.iqr}`,
+            `Lower fence (1.5 × IQR): ${lowFence}`,
+            `Upper fence (1.5 × IQR): ${highFence}`
+        ];
         svg('line', { x1: 65, y1: 280, x2: 610, y2: 280, stroke: colors.green });
         x.ticks.forEach(value => {
             svg('text', { x: x.at(value), y: 305, 'text-anchor': 'middle' }, String(value));
         });
         svg('text', { x: 330, y: 347, 'text-anchor': 'middle' }, name);
         svg('line', { x1: x.at(inside[0]), y1: 150, x2: x.at(inside[inside.length - 1]), y2: 150, stroke: colors.green, 'stroke-width': 2 });
-        [inside[0], inside[inside.length - 1]].forEach(value => svg('line', {
-            x1: x.at(value), x2: x.at(value), y1: 130, y2: 170, stroke: colors.green, 'stroke-width': 2
+        const whiskers = [inside[0], inside[inside.length - 1]].map(value => ({
+            value,
+            node: svg('line', { x1: x.at(value), x2: x.at(value), y1: 130, y2: 170, stroke: colors.green, 'stroke-width': 2 })
         }));
-        svg('rect', { x: x.at(info.q1), y: 110, width: Math.max(1, x.at(info.q3) - x.at(info.q1)), height: 80, fill: '#d8e7d8', stroke: colors.green });
-        svg('line', { x1: x.at(info.median), x2: x.at(info.median), y1: 110, y2: 190, stroke: colors.brown, 'stroke-width': 3 });
-        values.filter(value => value < lowFence || value > highFence).forEach(value =>
-            svg('circle', { cx: x.at(value), cy: 150, r: 5, fill: colors.brown }));
+        const boxX = x.at(info.q1), boxWidth = Math.max(1, x.at(info.q3) - boxX);
+        const box = svg('rect', { x: boxX, y: 110, width: boxWidth, height: 80, fill: '#d8e7d8', stroke: colors.green });
+        addRectHit(box, boxX, 110, boxWidth, 80, ['Box', ...summaryLines]);
+        whiskers.forEach(({ value, node }) => addRectHit(
+            node, x.at(value) - 5, 130, 10, 40, [`Whisker: ${value}`, 'Outlier: no', ...summaryLines]
+        ));
+        const medianLine = svg('line', { x1: x.at(info.median), x2: x.at(info.median), y1: 110, y2: 190, stroke: colors.brown, 'stroke-width': 3 });
+        addRectHit(medianLine, x.at(info.median) - 5, 110, 10, 80, ['Median', ...summaryLines]);
+        values.filter(value => value < lowFence || value > highFence).forEach(value => {
+            const dot = svg('circle', { cx: x.at(value), cy: 150, r: 5, fill: colors.brown });
+            addCircleHit(dot, x.at(value), 150, 5, [`Value: ${value}`, 'Outlier: yes', ...summaryLines]);
+        });
     }
 
     function drawTwo(pairs, regression) {
@@ -1467,13 +1673,22 @@
                 x2: x.at(maxX), y2: y.at(regression.intercept + regression.slope * maxX),
                 stroke: colors.brown, 'stroke-width': 2 });
         }
-        pairs.forEach((pair, index) => svg('circle', {
-            cx: x.at(pair[0]), cy: y.at(residual ? residuals[index] : pair[1]), r: 4, fill: colors.green
-        }));
+        const xName = varName('two', 'x'), yName = varName('two', 'y');
+        pairs.forEach((pair, index) => {
+            const cx = x.at(pair[0]), cy = y.at(residual ? residuals[index] : pair[1]);
+            const dot = svg('circle', { cx, cy, r: 4, fill: colors.green });
+            addCircleHit(dot, cx, cy, 4, [
+                `${xName}: ${pair[0]}`, `${yName}: ${pair[1]}`,
+                `Predicted ŷ: ${regression ? regression.intercept + regression.slope * pair[0] : 'unavailable'}`,
+                `Residual e = y − ŷ: ${regression ? residuals[index] : 'unavailable'}`
+            ]);
+        });
     }
 
     function update() {
         const plot = element('stats-plot');
+        hidePlotTooltip();
+        hitTargets = [];
         plot.replaceChildren();
         plot.setAttribute('viewBox', '0 0 640 360');
         const stemActive = state.mode === 'one' && (state.plot.one === 'stemplot' || state.plot.one === 'split_stemplot');
@@ -1626,6 +1841,7 @@
         window.closeStatsGrapherWindow();
     };
     window.closeStatsGrapherWindow = () => {
+        hidePlotTooltip();
         element('floating-stats-window').style.display = 'none';
         window.dockManager.release('stats');
         applyDock('float');
@@ -1638,6 +1854,14 @@
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        plotTooltip = document.createElement('div');
+        plotTooltip.className = 'stats-plot-tooltip';
+        document.body.appendChild(plotTooltip);
+        element('stats-plot').addEventListener('mousemove', handlePlotHover);
+        element('stats-plot').addEventListener('mouseleave', hidePlotTooltip);
+        document.addEventListener('scroll', hidePlotTooltip, true);
+        window.addEventListener('blur', hidePlotTooltip);
+        window.addEventListener('resize', hidePlotTooltip);
         for (const mode of ['one', 'two']) {
             state.rows[mode] = Array.from({ length: 6 }, () => mode === 'one' ? [''] : ['', '']);
         }

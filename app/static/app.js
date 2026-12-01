@@ -1200,6 +1200,8 @@ async function startStudentTask(task) {
         correctionsScope: task.config?.corrections_scope || 'missed_steps',
         resetVersion: task.config?._submission_reset_version || null,
         allowHints: task.config?.allow_hints !== false && task.allow_hints !== false,
+        assessmentHintsDisabled: task.config?.allow_hints === false || task.allow_hints === false,
+        disableCoach: task.config?.disable_coach === true,
         allowFrqConclusion: false,
         totalQuestions: questionQueue.length,
         currentIndex: 1,
@@ -1692,7 +1694,8 @@ function triggerKaTeX(element) {
 
 function coachAllowed() {
     return getActivePracticeView() === 'practice' &&
-        !(activeTaskState.active && (activeTaskState.taskType === 'test' || activeTaskState.allowHints === false));
+        !(activeTaskState.active && (activeTaskState.taskType === 'test' || activeTaskState.allowHints === false ||
+            activeTaskState.assessmentHintsDisabled || activeTaskState.disableCoach));
 }
 
 function getCoachStepIndex() {
@@ -1859,11 +1862,17 @@ async function sendCoachMessage(prefillText) {
     try {
         const response = await fetch('/api/coach/ask', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                ...(currentSession?.access_token ? { Authorization: `Bearer ${currentSession.access_token}` } : {})
+            },
             body: JSON.stringify({
                 message,
                 problem: currentProblem,
                 current_step: step,
+                ...(activeTaskState.active && !activeTaskState.isPreview
+                    ? { assessment_id: activeTaskState.taskId, step_index: step }
+                    : {}),
                 student_inputs: getCoachStudentInputs(step),
                 history: coachHistory.slice(-20)
             }),
@@ -2297,6 +2306,7 @@ async function submitFrqConclusion(idx, regrade = false) {
         stepState.frqCheckedPVal = studentPVal;
         stepState.resolved = result.passed || stepState.attemptsUsed >= 2;
         stepState.earnedCredit = result.passed;
+        updateStageBlueprint(idx, state.selectedTopic);
         currentQuestionAnswers[idx] = text;
         const isTest = activeTaskState.active && activeTaskState.taskType === 'test';
         showFrqResult(idx, !isTest);
@@ -3051,27 +3061,11 @@ function renderMultiStageUI(topic) {
         inputWarning.style.color = '#b45309';
 
         box.appendChild(header);
-        const queued = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
-        const blockState = queued?.blockIndex === undefined ? null : activeTaskState.blockStates[queued.blockIndex];
-        const key = targetedStepTopic(queued?.topic || '', idx) || `${queued?.topic}#${idx + 1}`;
-        if (blockState?.mode === 'mastery' && (blockState.consecutiveStepMisses?.[key] || 0) >= 2) {
-            const match = /^step__(.+)__(\d+)$/.exec(key);
-            const sourceTopic = match ? match[1] : queued.topic;
-            const label = match ? window.TARGETED_STEP_LABELS?.[sourceTopic]?.[Number(match[2]) - 1] || step.label : step.label;
-            const blueprint = document.createElement('div');
-            blueprint.className = 'step-blueprint';
-            blueprint.style.cssText = 'padding:10px;margin:8px 0;border:1px solid #93c5fd;border-radius:6px;background:#eff6ff;';
-            const heading = document.createElement('strong');
-            heading.textContent = '📐 Step Blueprint';
-            const explanation = document.createElement('div');
-            explanation.textContent = stepBlueprint(sourceTopic, label || '');
-            blueprint.append(heading, explanation);
-            box.appendChild(blueprint);
-        }
         box.appendChild(inputRow);
         if (frqPanel) box.appendChild(frqPanel);
         box.append(hint, inputWarning, reveal);
         container.appendChild(box);
+        updateStageBlueprint(idx, topic);
         triggerKaTeX(box);
     });
 
@@ -3263,6 +3257,7 @@ async function submitStage(idx) {
     if (isCorrect) {
         stepState.resolved = true;
         stepState.earnedCredit = true;
+        updateStageBlueprint(idx, state.selectedTopic);
         revealEl.textContent = '';
         revealEl.style.display = 'none';
         statusEl.innerHTML = '<span style="color: #10b981;">&#10004; Correct</span>';
@@ -3274,6 +3269,7 @@ async function submitStage(idx) {
     }
 
     if (stepState.attemptsUsed < stepState.maxAttempts) {
+        updateStageBlueprint(idx, state.selectedTopic);
         controls.forEach(({ control, definition }, index) => {
             if (controls.length > 1 && isSelectDefinition(definition)) {
                 control.style.borderColor = '#f59e0b';
@@ -3302,6 +3298,7 @@ async function submitStage(idx) {
 
     stepState.resolved = true;
     stepState.earnedCredit = false;
+    updateStageBlueprint(idx, state.selectedTopic);
     statusEl.innerHTML = '<span style="color: #d97706;">&#10008; No attempts remaining</span>';
     box.className = 'stage-box revealed';
     showStageInputWarning(idx, '');
@@ -3327,6 +3324,7 @@ function unlockNextStage(idx) {
         const nextBox = document.getElementById(`stage-box-${idx + 1}`);
         nextBox.className = 'stage-box active';
         nextBox.style.display = 'block';
+        updateStageBlueprint(idx + 1, state.selectedTopic);
         triggerKaTeX(nextBox);
         const nextInput = currentStepAttemptStates[idx + 1]?.frqEnabled
             ? nextBox.querySelector('textarea')
@@ -3418,6 +3416,91 @@ function missedMasterySteps(question) {
     });
 }
 
+function updateStageBlueprint(idx, topic) {
+    const box = document.getElementById(`stage-box-${idx}`);
+    const step = currentProblem.steps[idx];
+    const stepState = currentStepAttemptStates[idx];
+    if (!box || !stepState) return;
+    box.querySelector('.step-blueprint')?.remove();
+    const queued = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
+    const blockState = queued?.blockIndex === undefined ? null : activeTaskState.blockStates[queued.blockIndex];
+    const key = queued?.blueprintStepKey || targetedStepTopic(queued?.topic || '', idx) || `${queued?.topic}#${idx + 1}`;
+    const misses = stepState.attemptsUsed - (stepState.resolved && stepState.earnedCredit ? 1 : 0);
+    const hintsAllowed = !activeTaskState.active ||
+        (activeTaskState.taskType !== 'test' && activeTaskState.allowHints !== false && !activeTaskState.assessmentHintsDisabled);
+    if (!hintsAllowed || !(queued?.phase === 'remediation' ||
+        (blockState?.consecutiveStepMisses?.[key] || 0) >= 2 || misses >= 2)) return;
+
+    const match = /^step__(.+)__(\d+)$/.exec(key);
+    const sourceTopic = match ? match[1] : (queued?.topic || topic || '');
+    const label = match ? window.TARGETED_STEP_LABELS?.[sourceTopic]?.[Number(match[2]) - 1] || step.label : step.label;
+    const blueprint = document.createElement('section');
+    blueprint.className = 'step-blueprint';
+    const heading = document.createElement('strong');
+    heading.textContent = 'Step Blueprint';
+    const formula = document.createElement('div');
+    formula.className = 'step-blueprint-formula';
+    formula.textContent = stepBlueprint(
+        /test statistic/i.test(label || '') ? (currentProblem.type || sourceTopic) : sourceTopic,
+        label || ''
+    );
+    const badges = document.createElement('div');
+    badges.className = 'step-blueprint-badges';
+    const details = document.createElement('div');
+    details.className = 'step-blueprint-detail';
+    details.setAttribute('aria-live', 'polite');
+    const variables = /prop/i.test(sourceTopic)
+        ? [['p̂', 'Sample proportion'], ['p₀', 'Null population proportion'], ['n', 'Sample size'], ['SE', 'Standard error']]
+        : /mean|_t|matched/i.test(sourceTopic)
+            ? [['x̄', 'Sample mean'], ['μ₀', 'Null population mean'], ['s', 'Sample standard deviation'],
+                ['n', 'Sample size'], ['df', 'Degrees of freedom'], ['SE', 'Standard error']]
+            : [['n', 'Sample size'], ['df', 'Degrees of freedom'], ['SE', 'Standard error']];
+    variables.forEach(([symbol, description], index) => {
+        const badge = document.createElement('button');
+        badge.type = 'button';
+        badge.className = `step-blueprint-badge badge-${index % 3}`;
+        badge.textContent = symbol;
+        badge.setAttribute('aria-label', `${symbol}: ${description}`);
+        badge.addEventListener('click', () => { details.textContent = `${symbol}: ${description}`; });
+        badges.appendChild(badge);
+    });
+    blueprint.append(heading, formula, badges, details);
+
+    const text = (label || '').toLowerCase();
+    const modelTopic = `${sourceTopic} ${currentProblem.type || ''}`;
+    const isChi = /chi/.test(modelTopic);
+    const isTest = isChi || /(?:^|[\s_])ht_|test_stat|conclusion|slope_test/.test(modelTopic);
+    const isInterval = /(?:^|[\s_])ci_|interval|slope_ci/.test(modelTopic);
+    const overlayStep = isTest ? /test statistic|p.value|decision|conclusion/.test(text)
+        : isInterval && /critical value|lower bound|upper bound|interval bounds/.test(text);
+    if (overlayStep) {
+        const metadata = currentProblem.metadata || {};
+        const distribution = isChi ? 'chi2' : /mean|_t(?:_|$)|matched|slope/.test(modelTopic) ? 't' : 'normal';
+        const confidence = Number(metadata.confidence);
+        const alpha = isTest ? Number(metadata.alpha ?? metadata.expected_alpha)
+            : confidence > 1 ? 1 - confidence / 100 : 1 - confidence;
+        const alternative = metadata.alternative;
+        const tail = isChi ? 'right' : alternative === '<' ? 'left'
+            : alternative === '>' ? 'right' : alternative === '!=' || alternative === '≠' ? 'two' : null;
+        const statisticResolved = /(?:Use test statistic|Given: Standardized Test Statistic[^=]*|Use χ²)\s*=/i
+            .test(currentProblem.prompt || '') || currentProblem.steps.some((candidate, index) =>
+            index <= idx && /test statistic/i.test(candidate.label || '') && currentStepAttemptStates[index]?.resolved
+        );
+        const overlay = document.createElement('div');
+        overlay.className = 'sampling-curve-overlay';
+        blueprint.appendChild(overlay);
+        window.renderSamplingCurveOverlay(overlay, {
+            distribution,
+            region: isTest ? 'rejection' : 'capture',
+            tail,
+            alpha,
+            df: Number(metadata.df),
+            statistic: statisticResolved ? Number(metadata.stat ?? metadata.statistic ?? metadata.test_statistic) : null
+        });
+    }
+    box.insertBefore(blueprint, box.querySelector('.stage-input-row'));
+}
+
 function stepBlueprint(topic, label) {
     const text = label.toLowerCase();
     if (/hypotheses/.test(text)) return 'H₀: θ = θ₀; Hₐ: θ [<, >, ≠] θ₀. θ is the population parameter; θ₀ is its null value.';
@@ -3431,10 +3514,14 @@ function stepBlueprint(topic, label) {
         return 'df = n − 1. n is the sample size.';
     }
     if (/critical value/.test(text)) return 'c* = F⁻¹((1 + C)/2). C is confidence level; F is the appropriate standard normal or t distribution.';
-    if (/margin of error/.test(text)) return 'E = c* × SE. E is margin of error, c* is the critical value, and SE is standard error.';
     if (/lower bound|upper bound|interval bounds/.test(text)) return 'L = estimate − E; U = estimate + E. L and U are the bounds; E is margin of error.';
+    if (/margin of error/.test(text)) return 'E = c* × SE. E is margin of error, c* is the critical value, and SE is standard error.';
     if (/test statistic/.test(text) && topic.startsWith('chi_')) return 'χ² = Σ (O − E)² / E; p = P(χ² ≥ χ²observed | H₀). O and E are observed and expected counts.';
-    if (/test statistic/.test(text)) return 'statistic = (estimate − null value) / SE. SE is the standard error under the null model.';
+    if (/test statistic/.test(text)) {
+        if (/prop/.test(topic) && !/2samp/.test(topic)) return 'z = (p̂ − p₀) / SE; SE = √[p₀(1 − p₀) / n].';
+        if (/mean|matched/.test(topic) && !/2samp/.test(topic)) return 't = (x̄ − μ₀) / SE; SE = s / √n; df = n − 1.';
+        return 'statistic = (estimate − null value) / SE. SE is the standard error under the null model.';
+    }
     if (/p-value|conclusion/.test(text)) return 'p = P(result at least as extreme | H₀); compare p with α. α is the significance level; H₀ is the null hypothesis.';
     if (/standard error|sample statistic and se|mean and standard error/.test(text)) return 'μestimate = E(estimate); SE = √Var(estimate). The estimate is the sample statistic; Var is its sampling variance.';
     if (/point estimate/.test(text)) return 'estimate = the corresponding sample statistic. It estimates the population parameter θ.';
