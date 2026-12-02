@@ -53,7 +53,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "198"
+STATIC_VERSION = "199"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -1266,6 +1266,15 @@ def _escape_math_html(value: str) -> str:
 
 
 def _given_expression(label: str, field_id: str, kind: str) -> str:
+    if kind == "prob_discrete_rv":
+        outcome = re.search(r"(?:probability of\s+|X\s*=\s*)(\d+)", label, re.IGNORECASE)
+        if outcome:
+            return f"P(X = {outcome.group(1)})"
+        if re.search(r"expected value|mean", label, re.IGNORECASE):
+            return "E(X)"
+        if re.search(r"standard deviation", label, re.IGNORECASE):
+            return r"\sigma_X"
+
     math_label = re.search(r"\\\((.*?)\\\)", label)
     if math_label:
         return math_label.group(1).strip()
@@ -1545,6 +1554,8 @@ def slice_problem_to_step(
     else:
         problem["prompt"] += "".join(f'<div class="problem-step-context">{text}</div>' for text in context)
     problem["steps"] = [selected]
+    if isinstance(problem.get("title"), str):
+        problem["title"] = re.sub(r"^Step Drill:\s*", "", problem["title"], flags=re.IGNORECASE)
     return problem
 
 

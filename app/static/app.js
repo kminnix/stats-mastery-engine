@@ -148,18 +148,18 @@ const TOPIC_REGISTRY = [
     { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
     { id: 'empirical_rule', title: 'Empirical Rule (68-95-99.7) & z-Score Standing', topic: 'Exploring Data & Probability Rules', notation: '68-95-99.7' },
     { id: 'prob_venn', title: 'General Probability, Venn Diagrams & Conditional Rules (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A ∪ B), P(A | B)' },
-    { id: 'prob_venn_label', title: 'Step Drill: Labeling Venn Diagram Regions', topic: 'Exploring Data & Probability Rules', notation: 'A only, A ∩ B, B only, Neither' },
-    { id: 'prob_venn_union', title: 'Step Drill: General Addition & Complement Rules', topic: 'Exploring Data & Probability Rules', notation: 'P(A ∪ B), P(Aᶜ)' },
-    { id: 'prob_venn_cond', title: 'Step Drill: Conditional Probability & Independence (Venn)', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
+    { id: 'prob_venn_label', title: 'Labeling Venn Diagram Regions', topic: 'Exploring Data & Probability Rules', notation: 'A only, A ∩ B, B only, Neither' },
+    { id: 'prob_venn_union', title: 'General Addition & Complement Rules', topic: 'Exploring Data & Probability Rules', notation: 'P(A ∪ B), P(Aᶜ)' },
+    { id: 'prob_venn_cond', title: 'Conditional Probability & Independence (Venn)', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
     { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Random Variables & Probability Distributions', notation: 'E(X), σ_X' },
-    { id: 'prob_discrete_rv_missing', title: 'Step Drill: Missing Discrete-RV Probability', topic: 'Random Variables & Probability Distributions', notation: 'P(X = x)' },
-    { id: 'prob_discrete_rv_mean', title: 'Step Drill: Discrete-RV Mean', topic: 'Random Variables & Probability Distributions', notation: 'E(X)' },
-    { id: 'prob_discrete_rv_sd', title: 'Step Drill: Discrete-RV Standard Deviation', topic: 'Random Variables & Probability Distributions', notation: 'σ_X' },
+    { id: 'prob_discrete_rv_missing', title: 'Discrete-RV Missing Probability', topic: 'Random Variables & Probability Distributions', notation: 'P(X = x)' },
+    { id: 'prob_discrete_rv_mean', title: 'Discrete-RV Expected Value', topic: 'Random Variables & Probability Distributions', notation: 'E(X)' },
+    { id: 'prob_discrete_rv_sd', title: 'Discrete-RV Standard Deviation', topic: 'Random Variables & Probability Distributions', notation: 'σ_X' },
     { id: 'prob_binom_geom', title: 'Binomial & Geometric Distributions', topic: 'Random Variables & Probability Distributions', notation: 'Binom(n, p), Geom(p)' },
     { id: 'sampling_dist', title: 'Sampling Distributions for x̄ and p̂', topic: 'Sampling Distributions (CLT)', notation: 'x̄, p̂' },
     { id: 'study_design', title: 'Sampling Methods, Bias & Experimental Design (Full)', topic: 'Sampling & Experimental Design', notation: 'Sampling, Random Assignment' },
-    { id: 'study_sampling', title: 'Step Drill: Identifying Sampling & Experimental Designs', topic: 'Sampling & Experimental Design', notation: 'Sampling, Design' },
-    { id: 'study_scope', title: 'Step Drill: Scope of Inference (Generalization vs. Causation)', topic: 'Sampling & Experimental Design', notation: 'Inference' },
+    { id: 'study_sampling', title: 'Identifying Sampling & Experimental Designs', topic: 'Sampling & Experimental Design', notation: 'Sampling, Design' },
+    { id: 'study_scope', title: 'Scope of Inference (Generalization vs. Causation)', topic: 'Sampling & Experimental Design', notation: 'Inference' },
     { id: 'drill_proc_ci_prop', title: 'Naming the Procedure (Intervals for p)', topic: 'Confidence Intervals for Proportions (p)', notation: 'z-Interval' },
     { id: 'cond_check_prop', title: 'Checking Conditions for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'Random, 10%, Large Counts' },
     { id: 'drill_se_prop', title: 'Standard Error for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'SE = √(p̂(1 − p̂)/n)' },
@@ -3882,37 +3882,38 @@ function updateStageBlueprint(idx, topic) {
     const sourceTopic = match ? match[1] : (queued?.topic || topic || '');
     const label = match ? window.TARGETED_STEP_LABELS?.[sourceTopic]?.[Number(match[2]) - 1] || step.label : step.label;
     const text = (label || '').toLowerCase();
-    const stepMetadata = [step.label, step.hint, step.blueprint, step.formula].filter(Boolean).join(' ');
-    const modelTopic = `${sourceTopic} ${currentProblem.type || ''} ${topic || ''}`.toLowerCase();
+    const stepFields = [
+        ...(Array.isArray(step.fields) ? step.fields : []),
+        ...(Array.isArray(step.inputs) ? step.inputs : []),
+        ...(Array.isArray(step.components) ? step.components : [])
+    ];
+    const stepMetadata = [
+        step.label, step.hint, step.blueprint, step.formula,
+        ...stepFields.flatMap(field => [field.id, field.label, field.placeholder])
+    ].filter(Boolean).join(' ');
+    const modelTopic = [
+        sourceTopic, currentProblem.topic, currentProblem.topic_id,
+        currentProblem.type, topic
+    ].filter(Boolean).join(' ').toLowerCase();
     const isChi = /chi|χ²|χ2/.test(modelTopic);
-    const isChiCondition = /expected counts?|e[_\s-]*min|eₘᵢₙ|minimum expected/i
-        .test(`${modelTopic} ${text} ${stepMetadata}`)
-        || (isChi && /condition/.test(`${text} ${stepMetadata.toLowerCase()}`));
+    const existingGuidance = [step.blueprint, step.hint, step.formula]
+        .find(value => typeof value === 'string' && value.trim());
+    const formulaText = existingGuidance || stepBlueprint(modelTopic, label || '', stepMetadata);
+    const variables = stepBlueprintVariables(modelTopic, label || '', stepMetadata);
+    if (!formulaText && !variables.length) return;
+
     const blueprint = document.createElement('section');
     blueprint.className = 'step-blueprint';
     const heading = document.createElement('strong');
     heading.textContent = 'Step Blueprint';
     const formula = document.createElement('div');
     formula.className = 'step-blueprint-formula';
-    formula.textContent = stepBlueprint(
-        /test statistic/i.test(label || '') ? (currentProblem.type || sourceTopic) : sourceTopic,
-        label || '',
-        stepMetadata
-    );
+    formula.textContent = formulaText;
     const badges = document.createElement('div');
     badges.className = 'step-blueprint-badges';
     const details = document.createElement('div');
     details.className = 'step-blueprint-detail';
     details.setAttribute('aria-live', 'polite');
-    const variables = isChiCondition
-        ? [['Eᵢ', 'Expected count for cell or category i'], ['Oᵢ', 'Observed count for cell or category i'],
-            ['n', 'Total sample size']]
-        : /prop/i.test(sourceTopic)
-        ? [['p̂', 'Sample proportion'], ['p₀', 'Null population proportion'], ['n', 'Sample size'], ['SE', 'Standard error']]
-        : /mean|_t|matched/i.test(sourceTopic)
-            ? [['x̄', 'Sample mean'], ['μ₀', 'Null population mean'], ['s', 'Sample standard deviation'],
-                ['n', 'Sample size'], ['df', 'Degrees of freedom'], ['SE', 'Standard error']]
-            : [['n', 'Sample size'], ['df', 'Degrees of freedom'], ['SE', 'Standard error']];
     variables.forEach(([symbol, description], index) => {
         const badge = document.createElement('button');
         badge.type = 'button';
@@ -3959,46 +3960,153 @@ function updateStageBlueprint(idx, topic) {
 function stepBlueprint(topic, label, stepMetadata = '') {
     const text = label.toLowerCase();
     const topicText = topic.toLowerCase();
-    const isChiTopic = /chi|χ²|χ2/.test(topicText);
-    const mentionsExpectedCounts = /expected counts?|e[_\s-]*min|eₘᵢₙ|minimum expected/i
-        .test(`${topicText} ${text} ${stepMetadata}`);
-    if ((isChiTopic && /conditions?/.test(text)) || mentionsExpectedCounts) {
-        return 'Chi-Square Large Counts: Random sample/assignment + all expected counts Eᵢ ≥ 5, where Eᵢ = n·pᵢ for GOF or (Row Total × Col Total) / Table Total for two-way tables.';
+    const details = `${text} ${stepMetadata.toLowerCase()}`;
+    const isTwoWay = /prob_twoway|prob_marginal_joint|prob_conditional/.test(topicText);
+    const isVenn = /prob_venn/.test(topicText);
+
+    if (isTwoWay) {
+        return /conditional|independence|given|cond_prob/.test(`${topicText} ${details}`)
+            ? 'Conditional: P(A | B) = P(A and B) / P(B) = (Joint Cell) / (Condition Total); Independent iff P(A | B) = P(A).'
+            : 'Marginal: P(A) = (Row or Col Total) / N; Joint: P(A and B) = (Cell Count) / N.';
     }
-    if (/hypotheses/.test(text)) return 'H₀: θ = θ₀; Hₐ: θ [<, >, ≠] θ₀. θ is the population parameter; θ₀ is its null value.';
-    if (/parameter/.test(text)) return 'θ = the population quantity in context. θ describes the population, not the sample.';
-    if (/conditions/.test(text)) return '10% Condition (Independence): n ≤ 0.10N when sampling without replacement, plus randomization and the model-specific Large Counts / Normality condition. Here n = sample size and N = population size.';
-    if (/degrees of freedom/.test(text)) {
-        if (topic === 'chi_gof') return 'df = k − 1. k is the number of categories.';
-        if (topic.startsWith('chi_')) return 'df = (r − 1)(c − 1). r and c are the numbers of rows and columns.';
-        if (topic.startsWith('reg_')) return 'df = n − 2. n is the number of paired observations.';
-        if (topic === 'ci_mean_t_2samp') return 'df = min(n₁ − 1, n₂ − 1). n₁ and n₂ are the two sample sizes.';
-        return 'df = n − 1. n is the sample size.';
+    if (isVenn) {
+        return /conditional|independence|venn_cond/.test(`${topicText} ${details}`)
+            ? 'P(A | B) = P(A ∩ B) / P(B); Independent iff P(A | B) = P(A).'
+            : 'P(A only) = P(A) − P(A ∩ B); P(B only) = P(B) − P(A ∩ B); P(A ∪ B) = P(A) + P(B) − P(A ∩ B); Neither = 1 − P(A ∪ B).';
     }
-    if (/critical value/.test(text)) return 'c* = F⁻¹((1 + C)/2). C is confidence level; F is the appropriate standard normal or t distribution.';
-    if (/lower bound|upper bound|interval bounds/.test(text)) return 'L = estimate − E; U = estimate + E. L and U are the bounds; E is margin of error.';
-    if (/margin of error/.test(text)) return 'E = c* × SE. E is margin of error, c* is the critical value, and SE is standard error.';
-    if (/test statistic/.test(text) && topic.startsWith('chi_')) return 'χ² = Σ (O − E)² / E; p = P(χ² ≥ χ²observed | H₀). O and E are observed and expected counts.';
-    if (/test statistic/.test(text)) {
-        if (/prop/.test(topic) && !/2samp/.test(topic)) return 'z = (p̂ − p₀) / SE; SE = √[p₀(1 − p₀) / n].';
-        if (/mean|matched/.test(topic) && !/2samp/.test(topic)) return 't = (x̄ − μ₀) / SE; SE = s / √n; df = n − 1.';
-        return 'statistic = (estimate − null value) / SE. SE is the standard error under the null model.';
+    if (/prob_discrete_rv/.test(topicText)) {
+        return '∑ P(X = x) = 1; Mean: μ_X = E(X) = ∑ xᵢ·P(xᵢ); SD: σ_X = √[∑ (xᵢ − μ_X)²·P(xᵢ)].';
     }
-    if (/p-value|conclusion/.test(text)) return 'p = P(result at least as extreme | H₀); compare p with α. α is the significance level; H₀ is the null hypothesis.';
-    if (/standard error|sample statistic and se|mean and standard error/.test(text)) return 'μestimate = E(estimate); SE = √Var(estimate). The estimate is the sample statistic; Var is its sampling variance.';
-    if (/point estimate/.test(text)) return 'estimate = the corresponding sample statistic. It estimates the population parameter θ.';
-    if (/iqr|fences/.test(text)) return 'IQR = Q₃ − Q₁; fences = Q₁ − k·IQR and Q₃ + k·IQR. Q₁ and Q₃ are quartiles; k is the fence multiplier.';
-    if (/five.number/.test(text)) return 'minimum ≤ Q₁ ≤ median ≤ Q₃ ≤ maximum. Quartiles describe positions in the ordered data.';
-    if (/sample statistics/.test(text)) return 'x̄ = Σxᵢ/n; s = √[Σ(xᵢ − x̄)²/(n − 1)]. xᵢ are observations and n is their count.';
-    if (/transformation/.test(text)) return 'E(a + bX) = a + bE(X); SD(a + bX) = |b|SD(X). a and b are constants.';
-    if (/combining variables/.test(text)) return 'E(X ± Y) = E(X) ± E(Y); Var(X ± Y) = Var(X) + Var(Y) for independent variables.';
-    if (/residual|prediction/.test(text)) return 'ŷ = a + bx; e = y − ŷ. a is intercept, b is slope, x is predictor and y is observed response.';
-    if (/slope|intercept|regression equation/.test(text)) return 'ŷ = a + bx; b = r(sᵧ/sₓ); a = ȳ − bx̄. a is intercept, b is slope, r is correlation, and sₓ and sᵧ are sample standard deviations.';
-    if (/missing probability/.test(text)) return 'p(missing) = 1 − Σp(other values). Probabilities across all possible values sum to one.';
-    if (/probability/.test(text)) return 'P(A) = P(X ∈ A). A is the event and X follows the stated distribution.';
-    if (/expected value|standard deviation/.test(text)) return 'μ = Σx·P(X=x); σ = √[Σ(x − μ)²P(X=x)]. x is a possible value of X.';
-    if (/correlation|r.squared/.test(text)) return 'R² = r². r is correlation; R² is the fraction of response variability explained by the linear model.';
-    return 'quantity = f(inputs). Identify the relevant variables and apply the relationship stated by the model.';
+    if (/rv_transform|rv_combine/.test(topicText)) {
+        return 'Linear Transform (W = a + bX): μ_W = a + b·μ_X, σ_W = |b|·σ_X; Independent Sum/Diff (X ± Y): μ = μ_X ± μ_Y, σ = √(σ_X² + σ_Y²).';
+    }
+    if (/prob_binom_geom|binomial|geometric/.test(topicText)) {
+        return 'Binomial: P(X = k) = C(n, k)·pᵏ·(1 − p)ⁿ⁻ᵏ, μ = np, σ = √(np(1 − p)); Geometric: P(X = k) = (1 − p)ᵏ⁻¹·p.';
+    }
+    if (/(?:^|[\s_])(?:random|between|left_tail|right_tail|inverse|empirical_rule)(?:$|[\s_])/.test(topicText)) {
+        return 'Standardize: z = (x − μ) / σ; Empirical Rule: 68% within ±1σ, 95% within ±2σ, 99.7% within ±3σ.';
+    }
+    if (/sampling_dist|sampling_mean|sampling_proportion/.test(topicText)) {
+        return 'Sample Proportion: μ_p̂ = p, σ_p̂ = √(p(1 − p) / n); Sample Mean: μ_x̄ = μ, σ_x̄ = σ / √n.';
+    }
+    if (/eda_/.test(topicText)) {
+        return 'IQR = Q3 − Q1; Outlier Fences: Q1 − 1.5·IQR and Q3 + 1.5·IQR; Sample SD: s_x = √[∑(xᵢ − x̄)² / (n − 1)].';
+    }
+    if (/chi|χ²|χ2/.test(topicText)) {
+        return 'Large Counts: all expected counts Eᵢ ≥ 5; GOF: df = k − 1, Eᵢ = n·pᵢ; Two-Way: df = (r − 1)(c − 1), E = (Row Total × Col Total) / N; χ² = ∑(O − E)² / E.';
+    }
+    if (/(?:^|[\s_])(?:ci|ht)_|frq_(?:ci|ht)_/.test(topicText)) {
+        if (/conditions/.test(details)) {
+            return 'Conditions: Random sample/assignment; 10% Condition: n ≤ 0.10N; Large Counts: np ≥ 10 and n(1 − p) ≥ 10; or CLT: n ≥ 30.';
+        }
+        if (/hypotheses/.test(details)) {
+            return 'H₀: θ = θ₀; Hₐ: θ [<, >, ≠] θ₀. θ is the population parameter; θ₀ is its null value.';
+        }
+        if (/degrees of freedom/.test(details)) {
+            return /2samp/.test(topicText)
+                ? 'Two-sample t procedures use df based on both sample sizes; conservative df = min(n₁ − 1, n₂ − 1).'
+                : 'One-sample t procedures use df = n − 1.';
+        }
+        if (/critical value/.test(details)) {
+            return 'A critical value is the appropriate quantile of the standard normal or t distribution for the confidence level and degrees of freedom.';
+        }
+        if (/margin of error|lower bound|upper bound|interval bounds|confidence interval/.test(details)) {
+            return 'Confidence Interval = Estimate ± (Critical Value)·SE; Margin of Error = (Critical Value)·SE.';
+        }
+        if (/test statistic|standard error|sample statistic and se/.test(details)) {
+            return 'Test Statistic = (Statistic − Null) / SE; for a proportion, SE = √[p₀(1 − p₀) / n]; for a mean, SE = s / √n.';
+        }
+        if (/p-value|conclusion/.test(details)) {
+            return 'P-value = probability, under H₀, of a result at least as extreme as the observed result; compare it with α.';
+        }
+        if (/point estimate/.test(details)) {
+            return 'The point estimate is the corresponding sample statistic used to estimate the population parameter.';
+        }
+        return 'Identify the population parameter, null value, and sampling distribution for this inference procedure.';
+    }
+    if (/reg_/.test(topicText)) {
+        return 'LSRL: ŷ = a + bx, b = r·(s_y / s_x), a = ȳ − b·x̄; Residual: e = y − ŷ; Slope Inference: df = n − 2.';
+    }
+    if (/study_/.test(topicText)) {
+        return 'Random sampling supports generalization to a population; random assignment supports cause-and-effect conclusions.';
+    }
+    if (/type_errors/.test(topicText)) {
+        return 'Type I error: reject a true H₀ (probability α); Type II error: fail to reject a false H₀ (probability β); Power = 1 − β.';
+    }
+    if (/hypotheses/.test(details)) return 'H₀: θ = θ₀; Hₐ: θ [<, >, ≠] θ₀. θ is the population parameter; θ₀ is its null value.';
+    if (/parameter/.test(details)) return 'θ is the population quantity in context; it describes the population, not the sample.';
+    if (/conditions/.test(details)) return 'Conditions: randomization, the 10% condition when sampling without replacement, and the model-specific Large Counts or Normality condition.';
+    if (/degrees of freedom/.test(details)) return 'Degrees of freedom depend on the procedure: use n − 1 for a one-sample t procedure, n − 2 for regression slope, and (r − 1)(c − 1) for a two-way chi-square test.';
+    if (/critical value/.test(details)) return 'A critical value is the appropriate quantile of the standard normal or t distribution for the confidence level and degrees of freedom.';
+    if (/lower bound|upper bound|interval bounds/.test(details)) return 'Lower Bound = Estimate − Margin of Error; Upper Bound = Estimate + Margin of Error.';
+    if (/margin of error/.test(details)) return 'Margin of Error = (Critical Value) × (Standard Error).';
+    if (/test statistic/.test(details)) return 'Test Statistic = (Observed Statistic − Null Value) / Standard Error.';
+    if (/p-value|conclusion/.test(details)) return 'P-value = probability, under H₀, of a result at least as extreme as the observed result; compare it with α.';
+    if (/standard error|sample statistic and se|mean and standard error/.test(details)) return 'Standard Error = √(Sampling Variance); identify the sampling statistic and its variance for this procedure.';
+    if (/point estimate/.test(details)) return 'The point estimate is the corresponding sample statistic used to estimate the population parameter.';
+    if (/iqr|fences/.test(details)) return 'IQR = Q3 − Q1; lower fence = Q1 − 1.5·IQR; upper fence = Q3 + 1.5·IQR.';
+    if (/five.number/.test(details)) return 'Five-number summary: minimum, Q1, median, Q3, maximum.';
+    if (/sample statistics/.test(details)) return 'x̄ = ∑xᵢ/n; s_x = √[∑(xᵢ − x̄)²/(n − 1)].';
+    if (/transformation/.test(details)) return 'For W = a + bX: μ_W = a + b·μ_X and σ_W = |b|·σ_X.';
+    if (/combining variables/.test(details)) return 'For independent X and Y: μ_(X±Y) = μ_X ± μ_Y and σ_(X±Y) = √(σ_X² + σ_Y²).';
+    if (/residual|prediction/.test(details)) return 'Predicted response: ŷ = a + bx; residual: e = y − ŷ.';
+    if (/slope|intercept|regression equation/.test(details)) return 'ŷ = a + bx; b = r·(s_y/s_x); a = ȳ − b·x̄.';
+    if (/missing probability/.test(details)) return 'The probabilities of all possible values sum to one: P(missing value) = 1 − ∑P(known values).';
+    if (/expected value|standard deviation/.test(details)) return 'μ_X = E(X) = ∑x·P(X = x); σ_X = √[∑(x − μ_X)²·P(X = x)].';
+    if (/correlation|r.squared/.test(details)) return 'R² = r²; r is the correlation and R² is the proportion of response variability explained by the linear model.';
+    return '';
+}
+
+function stepBlueprintVariables(topic, label, stepMetadata = '') {
+    const topicText = topic.toLowerCase();
+    const details = `${label} ${stepMetadata}`.toLowerCase();
+    const conditional = /conditional|independence|given|venn_cond/.test(`${topicText} ${details}`);
+    if (/prob_twoway|prob_marginal_joint|prob_conditional/.test(topicText)) {
+        return conditional
+            ? [['P(A|B)', 'Conditional probability'], ['P(A)', 'Marginal probability'], ['N', 'Grand total']]
+            : [['N', 'Grand total'], ['P(A)', 'Marginal probability'], ['P(A ∩ B)', 'Joint probability']];
+    }
+    if (/prob_venn/.test(topicText)) {
+        return conditional
+            ? [['P(A|B)', 'Conditional probability'], ['P(A ∩ B)', 'Intersection probability'], ['P(B)', 'Probability of event B']]
+            : [['P(A)', 'Probability of event A'], ['P(B)', 'Probability of event B'], ['P(A ∩ B)', 'Intersection probability']];
+    }
+    if (/prob_discrete_rv/.test(topicText)) {
+        return [['μ_X', 'Mean of random variable X'], ['σ_X', 'Standard deviation of X'], ['P(xᵢ)', 'Probability of value xᵢ']];
+    }
+    if (/rv_transform|rv_combine/.test(topicText)) {
+        return [['μ_X', 'Mean of X'], ['σ_X', 'Standard deviation of X'], ['σ_Y', 'Standard deviation of Y']];
+    }
+    if (/prob_binom_geom|binomial|geometric/.test(topicText)) {
+        return [['n', 'Number of trials'], ['p', 'Probability of success'], ['k', 'Requested count']];
+    }
+    if (/(?:^|[\s_])(?:random|between|left_tail|right_tail|inverse|empirical_rule)(?:$|[\s_])/.test(topicText)) {
+        return [['z', 'Standard score'], ['μ', 'Distribution mean'], ['σ', 'Distribution standard deviation']];
+    }
+    if (/sampling_dist|sampling_mean|sampling_proportion/.test(topicText)) {
+        return [['p', 'Population proportion'], ['μ', 'Population mean'], ['n', 'Sample size']];
+    }
+    if (/eda_/.test(topicText)) {
+        return [['Q1', 'First quartile'], ['Q3', 'Third quartile'], ['IQR', 'Interquartile range']];
+    }
+    if (/chi|χ²|χ2/.test(topicText)) {
+        return [['Eᵢ', 'Expected count'], ['Oᵢ', 'Observed count'], ['df', 'Degrees of freedom']];
+    }
+    if (/(?:^|[\s_])(?:ci|ht)_|frq_(?:ci|ht)_/.test(topicText)) {
+        if (/hypotheses/.test(details)) {
+            return [['θ', 'Population parameter'], ['θ₀', 'Null value'], ['H₀', 'Null hypothesis']];
+        }
+        return /conditions/.test(details)
+            ? [['n', 'Sample size'], ['N', 'Population size'], ['p̂', 'Sample proportion']]
+            : [['SE', 'Standard error'], ['z / t', 'Standardized statistic'], ['df', 'Degrees of freedom']];
+    }
+    if (/reg_/.test(topicText)) {
+        return [['b', 'Slope'], ['a', 'Intercept'], ['r', 'Correlation']];
+    }
+    if (/type_errors/.test(topicText)) {
+        return [['α', 'Type I error probability'], ['β', 'Type II error probability'], ['Power', '1 − β']];
+    }
+    return [];
 }
 
 function bindOptionalStepButtons() {
