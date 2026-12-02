@@ -371,6 +371,9 @@
         { id: 'prob_venn_union', title: 'Step Drill: General Addition & Complement Rules', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\cup B), P(A^c)' },
         { id: 'prob_venn_cond', title: 'Step Drill: Conditional Probability & Independence (Venn)', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\mid B)' },
         { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Random Variables & Probability Distributions', notation: 'E(X), σ_X' },
+        { id: 'prob_discrete_rv_missing', title: 'Step Drill: Missing Discrete-RV Probability', topic: 'Random Variables & Probability Distributions', notation: 'P(X = x)' },
+        { id: 'prob_discrete_rv_mean', title: 'Step Drill: Discrete-RV Mean', topic: 'Random Variables & Probability Distributions', notation: 'E(X)' },
+        { id: 'prob_discrete_rv_sd', title: 'Step Drill: Discrete-RV Standard Deviation', topic: 'Random Variables & Probability Distributions', notation: 'σ_X' },
         { id: 'prob_binom_geom', title: 'Binomial & Geometric Distributions', topic: 'Random Variables & Probability Distributions', notation: 'Binom(n, p), Geom(p)' },
         { id: 'sampling_dist', title: 'Sampling Distributions for x̄ and p̂', topic: 'Sampling Distributions (CLT)', notation: 'x̄, p̂' },
         { id: 'study_design', title: 'Sampling Methods, Bias & Experimental Design (Full)', topic: 'Sampling & Experimental Design', notation: 'Sampling, Random Assignment' },
@@ -443,9 +446,13 @@
 
     const ADVANCED_SUPPORTED_TOPICS = new Set([
         'eda_summary', 'eda_mean_sd', 'prob_twoway', 'prob_conditional',
+        'prob_marginal_joint', 'prob_discrete_rv', 'prob_discrete_rv_missing',
+        'prob_discrete_rv_mean', 'prob_discrete_rv_sd', 'empirical_rule',
         'prob_venn', 'prob_venn_cond', 'type_errors',
         'study_design', 'study_sampling', 'study_scope',
-        'rv_transform_combine', 'prob_binom_geom', 'sampling_dist',
+        'rv_transform_combine', 'rv_transform', 'rv_combine',
+        'prob_binom_geom', 'sampling_dist',
+        'random', 'between', 'left_tail', 'right_tail', 'inverse',
         ...ASSESSABLE_SKILLS.filter(skill => /^(ci|ht|chi|reg|frq)_/.test(skill.id))
             .map(skill => skill.id)
     ]);

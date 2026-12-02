@@ -208,25 +208,41 @@ def generate_twoway_prob_problem(
     if reading_difficulty == "advanced":
         if population == "students":
             person = "student"
-            question = (
-                f"whether being a {row_names[0]} student and commuting by "
-                f"{column_names[0]} are independent."
+            a_description = f"is a {row_names[0]} student"
+            b_description = f"commutes by {column_names[0]}"
+            independence_description = (
+                f"being a {row_names[0]} student and commuting by {column_names[0]}"
             )
         else:
             person = "customer"
-            question = (
-                f"whether being a {row_names[0]} and purchasing {column_names[0]} "
-                "are independent."
+            a_description = f"is a {row_names[0].lower()}"
+            purchase_description = {
+                "Online": "shops online",
+                "In store": "shops in a store",
+                "Phone": "places an order by phone",
+            }[column_names[0]]
+            b_description = purchase_description
+            independence_description = (
+                f"being a {row_names[0].lower()} and "
+                + {
+                    "Online": "shopping online",
+                    "In store": "shopping in a store",
+                    "Phone": "placing an order by phone",
+                }[column_names[0]]
             )
         prompt = (
             f"A survey of {population} produced the table below. Choose one {person} at random. "
-            f"Using appropriate probabilities from the table, determine {question}"
+            f"Find the probability that the {person} {a_description}, and the probability "
+            f"that the {person} {a_description} and {b_description}. Find the probability "
+            f"that the {person} {a_description} given that the {person} {b_description}. "
+            f"Also determine whether "
+            f"{independence_description} are independent."
         )
     else:
         prompt = (
             f"A survey of {population} produced the table below. Choose one person at random. "
             f"Let A be {row_names[0]} and B be {column_names[0]}. "
-            "Find the requested probabilities and decide whether A and B are independent."
+            "Find P(A) and P(A and B), find P(A | B), and decide whether A and B are independent."
         )
     return {
         "type": "prob_twoway",
@@ -240,8 +256,17 @@ def generate_twoway_prob_problem(
         },
         "steps": [
             _step(1, "Marginal and Joint Probabilities:", [
-                _field("two-p-a", f"P({a_label})", p_a),
-                _field("two-p-joint", f"P({a_label} and {b_label})", p_joint),
+                _field(
+                    "two-p-a",
+                    f"P({a_label})" if reading_difficulty != "advanced" else f"P({row_names[0]})",
+                    p_a,
+                ),
+                _field(
+                    "two-p-joint",
+                    f"P({a_label} and {b_label})" if reading_difficulty != "advanced"
+                    else f"P({row_names[0]} and {column_names[0]})",
+                    p_joint,
+                ),
             ], (
                 f"Divide the {a_label} row total and the joint cell count by the grand total."
                 if reading_difficulty == "advanced"
@@ -266,13 +291,18 @@ def generate_twoway_prob_problem(
             },
         ],
         "solution": (
-            (f"<p>Let A denote {row_names[0]} and B denote {column_names[0]}.</p>"
-             if reading_difficulty == "advanced" else "")
-            +
-            f"<p>\\(P(A)={row_totals[0]}/{total}={p_a:.4f}\\) and "
-            f"\\(P(A\\cap B)={joint}/{total}={p_joint:.4f}\\).</p>"
-            f"<p>\\(P(A\\mid B)={joint}/{col_totals[0]}={p_cond:.4f}\\).</p>"
-            f"<p>Compare the exact fractions: \\({joint}\\cdot {total}"
+            (
+                f"<p>\\(P({row_names[0]})={row_totals[0]}/{total}={p_a:.4f}\\) and "
+                f"\\(P({row_names[0]}\\text{{ and }}{column_names[0]})="
+                f"{joint}/{total}={p_joint:.4f}\\).</p>"
+                f"<p>\\(P({row_names[0]}\\mid {column_names[0]})="
+                f"{joint}/{col_totals[0]}={p_cond:.4f}\\).</p>"
+                if reading_difficulty == "advanced"
+                else f"<p>\\(P(A)={row_totals[0]}/{total}={p_a:.4f}\\) and "
+                f"\\(P(A\\cap B)={joint}/{total}={p_joint:.4f}\\).</p>"
+                f"<p>\\(P(A\\mid B)={joint}/{col_totals[0]}={p_cond:.4f}\\).</p>"
+            )
+            + f"<p>Compare the exact fractions: \\({joint}\\cdot {total}"
             f"{relation}{row_totals[0]}\\cdot {col_totals[0]}\\). "
             f"{answer}.</p>"
         ),
@@ -528,9 +558,15 @@ def generate_venn_prob_problem(
     }
 
 
-def generate_empirical_rule_problem() -> Dict[str, Any]:
-    mu = random.choice([50, 60, 70, 80])
-    sigma = random.choice([5, 10, 15])
+def generate_empirical_rule_problem(
+    reading_difficulty: str = "standard",
+) -> Dict[str, Any]:
+    if reading_difficulty == "advanced":
+        mu = random.choice([58, 60, 64, 70])
+        sigma = random.choice([4, 6, 8, 10])
+    else:
+        mu = random.choice([50, 60, 70, 80])
+        sigma = random.choice([5, 10, 15])
     z_score = random.choice([-3, -2, -1, 0, 1, 2, 3])
     observation = mu + z_score * sigma
     empirical_cases = [
@@ -551,16 +587,28 @@ def generate_empirical_rule_problem() -> Dict[str, Any]:
     ]
     standing_answer = standing_choices[0] if unusual else standing_choices[1]
     random.shuffle(standing_choices)
+    if reading_difficulty == "advanced":
+        prompt = (
+            "Resting heart rates for adult runners are approximately Normally "
+            f"distributed with a mean of {mu} bpm and a standard deviation of "
+            f"{sigma} bpm. One runner has a resting heart rate of {observation} bpm. "
+            f"Use the Empirical Rule to find the proportion of adult runners whose "
+            f"resting heart rates are {interval_question}."
+        )
+    else:
+        prompt = (
+            f"Let X represent an adult runner's resting heart rate, where "
+            f"\\(X \\sim N(\\mu, \\sigma)\\), with \\(\\mu={mu}\\) bpm and "
+            f"\\(\\sigma={sigma}\\) bpm. One observed value is "
+            f"\\(x={observation}\\). "
+            f"Use the Empirical Rule to find the proportion of observations "
+            f"{interval_question}."
+        )
 
     return {
         "type": "empirical_rule",
         "title": "Empirical Rule (68-95-99.7) & z-Score Standing",
-        "prompt": (
-            f"The distribution of {random.choice(['delivery times', 'battery runtimes', 'exam scores'])} "
-            f"is approximately Normal with mean \\(\\mu={mu}\\) and standard deviation "
-            f"\\(\\sigma={sigma}\\). One observed value is \\(x={observation}\\). "
-            f"Use the Empirical Rule to find the proportion of observations {interval_question}."
-        ),
+        "prompt": prompt,
         "steps": [
             {
                 "step_num": 1,
@@ -729,7 +777,7 @@ def generate_foundations_problem(
         "rv_transform_combine": lambda: generate_rv_transform_combine_problem(reading_difficulty),
         "prob_twoway": lambda: generate_twoway_prob_problem(reading_difficulty),
         "prob_venn": lambda: generate_venn_prob_problem(reading_difficulty),
-        "empirical_rule": generate_empirical_rule_problem,
+        "empirical_rule": lambda: generate_empirical_rule_problem(reading_difficulty),
         "type_errors": lambda: generate_type_errors_problem(reading_difficulty),
     }
     if topic not in generators:

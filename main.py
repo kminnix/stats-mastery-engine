@@ -53,7 +53,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "197"
+STATIC_VERSION = "198"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -919,10 +919,7 @@ async def get_normal_problem(
     reading_difficulty: Literal["standard", "advanced"] = "standard",
 ):
     selected = topic if topic != "random" else problem_type
-    try:
-        problem = generate_normal_problem(selected)
-    except TypeError:
-        problem = generate_normal_problem()
+    problem = generate_normal_problem(selected, reading_difficulty)
     return apply_reading_difficulty(problem, reading_difficulty)
 
 SINGLE_STEP_TOPICS = {
@@ -933,6 +930,9 @@ SINGLE_STEP_TOPICS = {
     "rv_combine": ("foundations", "rv_transform_combine", "combine"),
     "prob_marginal_joint": ("foundations", "prob_twoway", "marginal"),
     "prob_conditional": ("foundations", "prob_twoway", "cond_prob"),
+    "prob_discrete_rv_missing": ("prob_sampling", "prob_discrete_rv", 1),
+    "prob_discrete_rv_mean": ("prob_sampling", "prob_discrete_rv", 2),
+    "prob_discrete_rv_sd": ("prob_sampling", "prob_discrete_rv", 3),
     "prob_venn_label": ("foundations", "prob_venn", "venn_label"),
     "prob_venn_union": ("foundations", "prob_venn", "venn_union"),
     "prob_venn_cond": ("foundations", "prob_venn", "venn_cond"),
@@ -1017,7 +1017,10 @@ def _before(text: str, marker: str) -> str:
     return text.split(marker, 1)[0].strip()
 
 
-def _standalone_prompt(problem: Dict[str, Any], selector: str, context: List[str]) -> str:
+def _standalone_prompt(
+    problem: Dict[str, Any], selector: str, context: List[str],
+    reading_difficulty: str = "standard",
+) -> str:
     kind, prompt = problem["type"], problem["prompt"]
     metadata = problem.get("metadata") or {}
     steps = problem["steps"]
@@ -1061,21 +1064,49 @@ def _standalone_prompt(problem: Dict[str, Any], selector: str, context: List[str
                 base = f"{description}. They are independent, with {parameters}. Define {combination}."
                 question = "Find the mean and standard deviation of the combined variable."
     elif kind == "prob_twoway":
-        if "Using appropriate probabilities from the table" in prompt:
-            base, relation = prompt.split(" Using appropriate probabilities from the table", 1)
-            relation = _before(relation.split("determine whether ", 1)[1], " are independent")
-            event_a, event_b = relation.split(" and ", 1)
+        if reading_difficulty == "advanced":
+            base = _before(prompt, " Find the probability that")
+            headers = problem["table_data"]["headers"]
+            row_name = problem["table_data"]["rows"][0][0]
+            column_name = headers[1]
+            if headers[0].startswith("Year"):
+                person = "student"
+                a_description = f"is a {row_name} student"
+                b_description = f"commutes by {column_name}"
+                independence_description = (
+                    f"being a {row_name} student and commuting by {column_name}"
+                )
+            else:
+                person = "customer"
+                a_description = f"is a {row_name.lower()}"
+                b_description = {
+                    "Online": "shops online",
+                    "In store": "shops in a store",
+                    "Phone": "places an order by phone",
+                }[column_name]
+                independence_description = (
+                    f"being a {row_name.lower()} and "
+                    f"{'shopping online' if column_name == 'Online' else 'shopping in a store' if column_name == 'In store' else 'placing an order by phone'}"
+                )
             if selector == "marginal":
-                question = f"Find the marginal and joint probabilities for {event_a} and {event_b}."
+                question = (
+                    f"Find the probability that a randomly selected {person} "
+                    f"{a_description}, and the probability that the {person} "
+                    f"{a_description} and {b_description}."
+                )
             else:
                 question = (
-                    f"Find the probability of {event_a} given {event_b}, "
-                    "and determine whether the events are independent."
+                    f"Find the probability that a randomly selected {person} "
+                    f"{a_description} given that the {person} {b_description}, "
+                    f"and determine whether {independence_description} are independent."
                 )
         else:
-            base = _before(prompt, " Find the requested probabilities")
-            question = ("Find the requested marginal and joint probabilities." if selector == "marginal"
-                        else "Find the conditional probability and determine whether the events are independent.")
+            base = _before(prompt, " Let A be")
+            question = (
+                "Find P(A) and P(A and B)."
+                if selector == "marginal"
+                else "Find P(A | B) and determine whether A and B are independent."
+            )
     elif kind == "prob_venn":
         base = prompt
         question = {
@@ -1340,7 +1371,10 @@ def _format_sliced_given(earlier: Dict[str, Any], kind: str) -> Optional[str]:
     return None
 
 
-def slice_problem_to_step(problem_dict: Dict[str, Any], step_selector: Union[str, int], context_summary: str = "") -> Dict[str, Any]:
+def slice_problem_to_step(
+    problem_dict: Dict[str, Any], step_selector: Union[str, int],
+    context_summary: str = "", reading_difficulty: str = "standard",
+) -> Dict[str, Any]:
     problem = deepcopy(problem_dict)
     steps = problem["steps"]
     kind = problem["type"]
@@ -1505,7 +1539,9 @@ def slice_problem_to_step(problem_dict: Dict[str, Any], step_selector: Union[str
         raise ValueError(f"Unknown step selector: {step_selector}")
     selected["step_num"] = 1
     if isinstance(step_selector, str):
-        problem["prompt"] = _standalone_prompt(problem, step_selector, context)
+        problem["prompt"] = _standalone_prompt(
+            problem, step_selector, context, reading_difficulty
+        )
     else:
         problem["prompt"] += "".join(f'<div class="problem-step-context">{text}</div>' for text in context)
     problem["steps"] = [selected]
@@ -1541,7 +1577,9 @@ def generate_single_step(
     if topic == "reg_step_slope_conc":
         parent = random.choice(["reg_slope_ci", "reg_slope_test"])
         selector = "slope_interval" if parent == "reg_slope_ci" else "conc"
-    result = slice_problem_to_step(generators[engine](), selector)
+    result = slice_problem_to_step(
+        generators[engine](), selector, reading_difficulty=reading_difficulty
+    )
     result["topic_id"] = topic
     return tag_problem_input_types(apply_reading_difficulty(result, reading_difficulty))
 

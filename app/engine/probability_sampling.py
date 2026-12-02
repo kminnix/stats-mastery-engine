@@ -8,7 +8,14 @@ def _format_number(value: float, digits: int = 4) -> str:
     return f"{value:.{digits}f}".rstrip("0").rstrip(".")
 
 
-def generate_discrete_rv_problem():
+def generate_discrete_rv_problem(reading_difficulty: str = "standard"):
+    scenarios = [
+        ("warranty claims", "warranty claim", "one device"),
+        ("items purchased", "item", "one checkout"),
+        ("support tickets received", "support ticket", "one day"),
+    ]
+    if reading_difficulty == "advanced":
+        measure, singular, setting = random.choice(scenarios)
     outcome_count = random.choice([4, 5])
     outcomes = list(range(outcome_count))
     cut_points = sorted(random.sample(range(1, 100), outcome_count - 1))
@@ -40,17 +47,39 @@ def generate_discrete_rv_problem():
         f"({outcome} - {mean:.4f})^2({probability:.3f})"
         for outcome, probability in zip(outcomes, probabilities)
     )
+    if reading_difficulty == "advanced":
+        plural = singular + "s"
+        observed_value = outcomes[missing_index]
+        observed_count = singular if observed_value == 1 else plural
+        prompt = (
+            f"The number of {measure} for {setting} follows the distribution in "
+            "the table. One probability is missing. Find the missing probability, "
+            f"the average number of {plural} for {setting}, and the standard "
+            f"deviation in that number."
+        )
+        headers = [measure.capitalize(), "Probability"]
+        missing_label = (
+            f"Probability of {observed_value} {observed_count} for {setting}:"
+        )
+        mean_label = f"Mean {plural} for {setting}:"
+        sd_label = f"Standard deviation in {plural} for {setting}:"
+    else:
+        prompt = (
+            "The table gives the probability distribution of a discrete random "
+            "variable \\(X\\). One probability is missing. Find the missing "
+            "probability, then calculate \\(E(X)\\) and \\(\\sigma_X\\)."
+        )
+        headers = ["x", "P(X = x)"]
+        missing_label = f"Missing probability \\(P(X={outcomes[missing_index]})\\):"
+        mean_label = "Expected value \\(\\mu_X=E(X)\\):"
+        sd_label = "Standard deviation \\(\\sigma_X\\):"
 
     return {
         "type": "prob_discrete_rv",
         "title": "Discrete Random Variable: Mean and Standard Deviation",
-        "prompt": (
-            "The table gives the probability distribution of a discrete random "
-            "variable \\(X\\). One probability is missing. Find the missing "
-            "probability, then calculate \\(E(X)\\) and \\(\\sigma_X\\)."
-        ),
+        "prompt": prompt,
         "table_data": {
-            "headers": ["x", "P(X = x)"],
+            "headers": headers,
             "rows": [
                 [
                     str(outcome),
@@ -64,7 +93,7 @@ def generate_discrete_rv_problem():
         "steps": [
             {
                 "step_num": 1,
-                "label": f"Missing probability \\(P(X={outcomes[missing_index]})\\):",
+                "label": missing_label,
                 "input_type": "number",
                 "placeholder": "e.g. 0.25",
                 "expected": [missing_probability],
@@ -73,7 +102,7 @@ def generate_discrete_rv_problem():
             },
             {
                 "step_num": 2,
-                "label": "Expected value \\(\\mu_X=E(X)\\):",
+                "label": mean_label,
                 "input_type": "number",
                 "placeholder": "e.g. 1.75",
                 "expected": [mean],
@@ -82,7 +111,7 @@ def generate_discrete_rv_problem():
             },
             {
                 "step_num": 3,
-                "label": "Standard deviation \\(\\sigma_X\\):",
+                "label": sd_label,
                 "input_type": "math",
                 "math_symbols": ["sqrt", "pow", "parens"],
                 "placeholder": "e.g. 1.12",
@@ -457,7 +486,7 @@ def generate_prob_sampling_problem(
     topic: str, reading_difficulty: str = "standard"
 ):
     generators = {
-        "prob_discrete_rv": generate_discrete_rv_problem,
+        "prob_discrete_rv": lambda: generate_discrete_rv_problem(reading_difficulty),
         "prob_binom_geom": lambda: generate_binomial_geom_problem(reading_difficulty),
         "sampling_dist": lambda: generate_sampling_dist_problem(reading_difficulty),
     }

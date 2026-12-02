@@ -1,7 +1,7 @@
 ﻿import random
 from scipy.stats import norm
 
-def generate_between_problem():
+def generate_between_problem(reading_difficulty: str = "standard"):
     mu = round(random.uniform(60, 85), 1)
     sigma = round(random.uniform(6, 14), 1)
     
@@ -35,12 +35,20 @@ def generate_between_problem():
         f"<p><em>(Calculator exact via normalcdf: {prob_exact})</em></p>"
     )
 
+    prompt = (
+        f"Scores on a standardized exam are approximately Normally distributed "
+        f"with a mean of {mu} points and a standard deviation of {sigma} points. "
+        f"What proportion of randomly selected scores are between {x1} and {x2} "
+        "points? Round your answer to four decimal places."
+        if reading_difficulty == "advanced"
+        else f"A continuous random variable \\(X\\) is normally distributed with mean \\(\\mu = {mu}\\) and standard deviation \\(\\sigma = {sigma}\\). Find \\(P({x1} < X < {x2})\\). Round your answer to four decimal places."
+    )
     return {
         "type": "between",
         "input_type": "number",
         "input_label": "Probability:",
         "placeholder": "e.g. 0.4532",
-        "prompt": f"A continuous random variable \\(X\\) is normally distributed with mean \\(\\mu = {mu}\\) and standard deviation \\(\\sigma = {sigma}\\). Find \\(P({x1} < X < {x2})\\). Round your answer to four decimal places.",
+        "prompt": prompt,
         "expected_answers": [prob_table, prob_exact],
         "tolerance": 0.005,
         "solution": solution_latex,
@@ -55,7 +63,7 @@ def generate_between_problem():
         }
     }
 
-def generate_left_tail_problem():
+def generate_left_tail_problem(reading_difficulty: str = "standard"):
     mu = round(random.uniform(50, 100), 1)
     sigma = round(random.uniform(5, 15), 1)
     
@@ -77,12 +85,20 @@ def generate_left_tail_problem():
         f"<p><em>(Calculator exact via normalcdf: {prob_exact})</em></p>"
     )
 
+    prompt = (
+        f"Fill weights of cereal packages are approximately Normally distributed "
+        f"with a mean of {mu} grams and a standard deviation of {sigma} grams. "
+        f"What proportion of packages have a fill weight below {x} grams? "
+        "Round your answer to four decimal places."
+        if reading_difficulty == "advanced"
+        else f"A continuous random variable \\(X\\) is normally distributed with mean \\(\\mu = {mu}\\) and standard deviation \\(\\sigma = {sigma}\\). Find \\(P(X < {x})\\). Round your answer to four decimal places."
+    )
     return {
         "type": "left_tail",
         "input_type": "number",
         "input_label": "Probability:",
         "placeholder": "e.g. 0.1587",
-        "prompt": f"A continuous random variable \\(X\\) is normally distributed with mean \\(\\mu = {mu}\\) and standard deviation \\(\\sigma = {sigma}\\). Find \\(P(X < {x})\\). Round your answer to four decimal places.",
+        "prompt": prompt,
         "expected_answers": [prob_table, prob_exact],
         "tolerance": 0.005,
         "solution": solution_latex,
@@ -95,7 +111,7 @@ def generate_left_tail_problem():
         }
     }
 
-def generate_right_tail_problem():
+def generate_right_tail_problem(reading_difficulty: str = "standard"):
     mu = round(random.uniform(50, 100), 1)
     sigma = round(random.uniform(5, 15), 1)
     
@@ -119,12 +135,20 @@ def generate_right_tail_problem():
         f"<p><em>(Calculator exact via normalcdf: {prob_exact})</em></p>"
     )
 
+    prompt = (
+        f"Battery lifespans are approximately Normally distributed with a mean "
+        f"of {mu} hours and a standard deviation of {sigma} hours. What proportion "
+        f"of these batteries last longer than {x} hours? Round your answer to "
+        "four decimal places."
+        if reading_difficulty == "advanced"
+        else f"A continuous random variable \\(X\\) is normally distributed with mean \\(\\mu = {mu}\\) and standard deviation \\(\\sigma = {sigma}\\). Find \\(P(X > {x})\\). Round your answer to four decimal places."
+    )
     return {
         "type": "right_tail",
         "input_type": "number",
         "input_label": "Probability:",
         "placeholder": "e.g. 0.2119",
-        "prompt": f"A continuous random variable \\(X\\) is normally distributed with mean \\(\\mu = {mu}\\) and standard deviation \\(\\sigma = {sigma}\\). Find \\(P(X > {x})\\). Round your answer to four decimal places.",
+        "prompt": prompt,
         "expected_answers": [prob_table, prob_exact],
         "tolerance": 0.005,
         "solution": solution_latex,
@@ -137,7 +161,7 @@ def generate_right_tail_problem():
         }
     }
 
-def generate_inverse_problem():
+def generate_inverse_problem(reading_difficulty: str = "standard"):
     mu = round(random.uniform(60, 120), 1)
     sigma = round(random.uniform(6, 20), 1)
     
@@ -172,12 +196,20 @@ def generate_inverse_problem():
         f"<p><em>(Calculator exact via invNorm: {x_exact})</em></p>"
     )
 
+    prompt = (
+        f"Commute times are approximately Normally distributed with a mean of "
+        f"{mu} minutes and a standard deviation of {sigma} minutes. Find the "
+        f"commute-time cutoff that separates the {direction_text} of commute "
+        "times. Round your answer to one or two decimal places."
+        if reading_difficulty == "advanced"
+        else f"A continuous random variable \\(X\\) is normally distributed with mean \\(\\mu = {mu}\\) and standard deviation \\(\\sigma = {sigma}\\). Find the cutoff score \\(x\\) that separates the <strong>{direction_text}</strong> of values. Round your answer to one or two decimal places."
+    )
     return {
         "type": "inverse",
         "input_type": "number",
         "input_label": "Cutoff Value (x):",
         "placeholder": "e.g. 78.4",
-        "prompt": f"A continuous random variable \\(X\\) is normally distributed with mean \\(\\mu = {mu}\\) and standard deviation \\(\\sigma = {sigma}\\). Find the cutoff score \\(x\\) that separates the <strong>{direction_text}</strong> of values. Round your answer to one or two decimal places.",
+        "prompt": prompt,
         "expected_answers": [x_table, x_exact],
         "tolerance": 0.35,  # Allows slight table vs invNorm decimal rounding
         "solution": solution_latex,
@@ -191,12 +223,14 @@ def generate_inverse_problem():
         }
     }
 
-def generate_normal_problem(topic: str = "random"):
+def generate_normal_problem(
+    topic: str = "random", reading_difficulty: str = "standard"
+):
     generators = {
-        "between": generate_between_problem,
-        "left_tail": generate_left_tail_problem,
-        "right_tail": generate_right_tail_problem,
-        "inverse": generate_inverse_problem
+        "between": lambda: generate_between_problem(reading_difficulty),
+        "left_tail": lambda: generate_left_tail_problem(reading_difficulty),
+        "right_tail": lambda: generate_right_tail_problem(reading_difficulty),
+        "inverse": lambda: generate_inverse_problem(reading_difficulty)
     }
     if topic in generators:
         return generators[topic]()
