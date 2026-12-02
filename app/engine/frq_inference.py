@@ -765,6 +765,75 @@ def _parse_conclusion_p_value(text: str) -> Optional[float]:
     return float(match.group(1)) if match else _extract_labeled_number(text, "p")
 
 
+def _has_statistical_attempt(
+    text: str, data: Dict[str, Any], context_words: List[str]
+) -> bool:
+    normalized = _clean(text)
+    null_reference = r"(?:h\s*0|ho|the\s+null(?:\s+hypothesis)?|null(?:\s+hypothesis)?)"
+    decision = bool(re.search(
+        rf"\b(?:reject(?:ed|ing)?|fail(?:ed|ing)?\s+to\s+reject|"
+        rf"do\s+not\s+reject|don't\s+reject|cannot\s+reject|can't\s+reject)\b"
+        rf".{{0,50}}\b{null_reference}\b"
+        rf"|\b{null_reference}\b.{{0,50}}\b(?:reject(?:ed|ing)?|"
+        rf"fail(?:ed|ing)?\s+to\s+reject|do\s+not\s+reject|don't\s+reject|"
+        rf"cannot\s+reject|can't\s+reject)\b",
+        normalized,
+    ))
+    p_value = _parse_conclusion_p_value(normalized)
+    try:
+        alpha = float(data["alpha"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        alpha = None
+    comparison = bool(
+        p_value is not None
+        and alpha is not None
+        and _contains_number(normalized, alpha, 0.005)
+        and re.search(
+            r"(?:p\s*[- ]?\s*value|pval)[^.!?;\n]{0,80}"
+            r"(?:<=|>=|<|>|less than|greater than|below|above|at most|exceeds)"
+            r"[^.!?;\n]*\b(?:alpha)\b"
+            r"|\balpha\b[^.!?;\n]{0,80}"
+            r"(?:<=|>=|<|>|less than|greater than|below|above|at most|exceeds)"
+            r"[^.!?;\n]*(?:p\s*[- ]?\s*value|pval)",
+            normalized,
+        )
+    )
+    context_or_evidence = _matches_context(normalized, context_words) or bool(re.search(
+        r"\b(?:evidence|statistically significant|significant evidence|"
+        r"convincing evidence|results? (?:support|suggest|indicate)|"
+        r"data (?:support|suggest|indicate))\b",
+        normalized,
+    ))
+    return (decision or comparison) and context_or_evidence
+
+
+def _has_statistical_signal(text: str) -> bool:
+    return bool(re.search(
+        r"\b(?:h\s*0|ho|null|parameter|confidence|interval|sample|"
+        r"proportion|mean|p\s*[- ]?\s*value|pval|alpha|statistic|"
+        r"hypothesis|significant|evidence|random|standard error)\b",
+        _clean(text),
+    ))
+
+
+def _gate_partial_credit(
+    results: Dict[str, Dict[str, str]], has_attempt: bool, submitted_text: str
+) -> None:
+    if has_attempt:
+        return
+    force_needs_revision = not _has_statistical_signal(submitted_text)
+    for section in results.values():
+        if section["score_code"] == "P" or (
+            force_needs_revision and section["score_code"] == "E"
+        ):
+            section["score_code"] = "I"
+            section["score_label"] = "Needs Revision"
+            section["feedback"] = (
+                "Show a statistical decision about H₀ or a numeric P-value-versus-α comparison, "
+                "then connect it to the scenario or statistical evidence."
+            )
+
+
 def _parse_do_results(
     topic: str,
     data: Dict[str, Any],
@@ -1342,6 +1411,10 @@ def _evaluate_extended_frq(
     _rubric_diagnostics(
         results, data, combined_setup, conclude, do_results, data["parameter_symbol"], is_test
     )
+    submitted_text = "\n".join((state, plan, do_text, conclude, procedure))
+    _gate_partial_credit(
+        results, _has_statistical_attempt(submitted_text, data, context_words), submitted_text
+    )
     overall = _grade([item["score_code"] == "E" for item in results.values()])
     try:
         attempt = max(1, int(payload.get("attempt", 1)))
@@ -1647,6 +1720,10 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
     }
     _rubric_diagnostics(
         results, data, combined_setup_text, conclude, do_results, parameter, topic.startswith("ht_")
+    )
+    submitted_text = "\n".join((state, plan, do_text, conclude, procedure))
+    _gate_partial_credit(
+        results, _has_statistical_attempt(submitted_text, data, context_words), submitted_text
     )
     overall = _grade([item["score_code"] == "E" for item in results.values()])
     try:

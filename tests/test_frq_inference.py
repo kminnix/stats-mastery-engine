@@ -31,6 +31,28 @@ class FullFrqInferenceTests(unittest.TestCase):
         sections.update(changes)
         return evaluate_full_frq({"problem": {"data": data}, "sections": sections})
 
+    def test_gibberish_submission_needs_revision_in_every_frq_section(self):
+        for topic in (
+            "frq_ci_prop_1samp",
+            "frq_ht_mean_1samp",
+            "frq_chi_gof",
+            "frq_ht_slope",
+        ):
+            problem = generate_frq_problem(topic)
+            result = evaluate_full_frq({
+                "problem": {"data": problem["data"]},
+                "response_text": "asdf",
+            })
+            with self.subTest(topic=topic):
+                self.assertEqual(
+                    {section["score_code"] for section in result["sections"].values()},
+                    {"I"},
+                )
+                self.assertTrue(all(
+                    section["score_label"] == "Needs Revision"
+                    for section in result["sections"].values()
+                ))
+
     def test_chi_square_hypothesis_aliases_are_graded_without_scalar_parameters(self):
         for topic in (
             "frq_chi_gof",

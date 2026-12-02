@@ -8,7 +8,14 @@ const taskId = urlParams.get('task_id');
 
 function evaluateMathInput(rawStringOrLatex) {
     if (!rawStringOrLatex || !rawStringOrLatex.trim()) return NaN;
-    const str = rawStringOrLatex.trim()
+    const raw = rawStringOrLatex.trim();
+    const percentCount = (raw.match(/%/g) || []).length;
+    if (percentCount) {
+        if (percentCount !== 1 || !/%\s*$/.test(raw)) return NaN;
+        const percentage = evaluateMathInput(raw.slice(0, raw.lastIndexOf('%')).trim());
+        return Number.isFinite(percentage) ? percentage / 100 : NaN;
+    }
+    const str = raw
         .replace(/√\s*\(/g, 'sqrt(')
         .replace(/²/g, '^2')
         .replace(/³/g, '^3');
@@ -141,6 +148,7 @@ const TOPIC_REGISTRY = [
     { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
     { id: 'empirical_rule', title: 'Empirical Rule (68-95-99.7) & z-Score Standing', topic: 'Exploring Data & Probability Rules', notation: '68-95-99.7' },
     { id: 'prob_venn', title: 'General Probability, Venn Diagrams & Conditional Rules (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A ∪ B), P(A | B)' },
+    { id: 'prob_venn_label', title: 'Step Drill: Labeling Venn Diagram Regions', topic: 'Exploring Data & Probability Rules', notation: 'A only, A ∩ B, B only, Neither' },
     { id: 'prob_venn_union', title: 'Step Drill: General Addition & Complement Rules', topic: 'Exploring Data & Probability Rules', notation: 'P(A ∪ B), P(Aᶜ)' },
     { id: 'prob_venn_cond', title: 'Step Drill: Conditional Probability & Independence (Venn)', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
     { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Random Variables & Probability Distributions', notation: 'E(X), σ_X' },
@@ -817,10 +825,8 @@ function captureCurrentQuestionState(existing = {}) {
                 : Boolean(singleInput?.disabled && document.getElementById('submit-btn')?.style.display === 'none')
     );
     const stageStates = currentProblem.steps
-        ? currentProblem.steps.map((_step, stageIndex) => {
-            const controls = Array.from(
-                document.querySelectorAll(`#stage-box-${stageIndex} input, #stage-box-${stageIndex} select, #stage-box-${stageIndex} math-field, #stage-box-${stageIndex} textarea`)
-            );
+        ? currentProblem.steps.map((step, stageIndex) => {
+            const controls = getStageControlElements(stageIndex, step);
             const values = controls.map(control => control.matches('math-field')
                 ? control.getValue()
                 : control.value);
@@ -871,9 +877,7 @@ function restoreTaskQuestionState(questionState) {
     }
     if (currentProblem.steps) {
         questionState.stageStates?.forEach((stage, index) => {
-            const controls = Array.from(
-                document.querySelectorAll(`#stage-box-${index} input, #stage-box-${index} select, #stage-box-${index} math-field, #stage-box-${index} textarea`)
-            );
+            const controls = getStageControlElements(index, currentProblem.steps[index]);
             const box = document.getElementById(`stage-box-${index}`);
             const status = document.getElementById(`stage-status-${index}`);
             const reveal = document.getElementById(`stage-reveal-${index}`);
@@ -2162,6 +2166,107 @@ function drawNormalDistribution(plotData) {
     svg.appendChild(curvePath);
 }
 
+function renderInteractiveVennDiagram(promptContent, metadata) {
+    if (!metadata) return;
+    const namespace = 'http://www.w3.org/2000/svg';
+    const workspace = document.createElement('div');
+    workspace.className = 'venn-diagram-workspace';
+    const svg = document.createElementNS(namespace, 'svg');
+    svg.setAttribute('viewBox', '0 0 600 360');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute(
+        'aria-label',
+        `Venn diagram: A is ${metadata.label_a || 'event A'}; B is ${metadata.label_b || 'event B'}.`
+    );
+    const addSvgElement = (name, attributes, text = '') => {
+        const element = document.createElementNS(namespace, name);
+        Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, value));
+        if (text) element.textContent = text;
+        svg.appendChild(element);
+    };
+    addSvgElement('rect', {
+        x: 10, y: 10, width: 580, height: 340, rx: 12,
+        fill: '#f8fafc', stroke: '#94a3b8', 'stroke-width': 3
+    });
+    addSvgElement('circle', {
+        cx: 240, cy: 190, r: 130,
+        fill: '#93c5fd', 'fill-opacity': 0.62, stroke: '#2563eb', 'stroke-width': 4
+    });
+    addSvgElement('circle', {
+        cx: 360, cy: 190, r: 130,
+        fill: '#86efac', 'fill-opacity': 0.58, stroke: '#15803d', 'stroke-width': 4
+    });
+    addSvgElement('text', {
+        x: 185, y: 74, 'text-anchor': 'middle', class: 'venn-event-label'
+    }, 'A');
+    addSvgElement('text', {
+        x: 415, y: 74, 'text-anchor': 'middle', class: 'venn-event-label'
+    }, 'B');
+    addSvgElement('text', {
+        x: 300, y: 330, 'text-anchor': 'middle', class: 'venn-diagram-caption'
+    }, 'Sample space');
+    workspace.appendChild(svg);
+
+    const regions = [
+        { key: 'p_a_only', label: 'A only', left: '32%', top: '53%' },
+        { key: 'p_both', label: 'A ∩ B', left: '50%', top: '53%' },
+        { key: 'p_b_only', label: 'B only', left: '68%', top: '53%' },
+        { key: 'p_neither', label: 'Neither', left: '87%', top: '24%' }
+    ];
+    regions.forEach(region => {
+        const label = document.createElement('label');
+        label.className = 'venn-region-input';
+        label.dataset.vennRegion = region.key;
+        label.style.left = region.left;
+        label.style.top = region.top;
+        const name = document.createElement('span');
+        name.className = 'venn-region-name';
+        name.textContent = region.label;
+        label.appendChild(name);
+        workspace.appendChild(label);
+    });
+    promptContent.appendChild(workspace);
+}
+
+function getVennRegionLabel(definition) {
+    return ({
+        p_a_only: 'A only',
+        p_both: 'A ∩ B',
+        p_b_only: 'B only',
+        p_neither: 'Neither'
+    })[definition.venn_region] || definition.label || 'Venn region';
+}
+
+function mountVennDiagramInputs(step, stepIndex) {
+    const definitions = step?.inputs || step?.fields || [];
+    const regionDefinitions = definitions.filter(definition => definition.venn_region);
+    if (!regionDefinitions.length) return false;
+
+    const workspaces = document.querySelectorAll(
+        '#problem-prompt .venn-diagram-workspace, #plot-container .venn-diagram-workspace'
+    );
+    const workspace = Array.from(workspaces).find(candidate =>
+        regionDefinitions.every(definition =>
+            candidate.querySelector(`.venn-region-input[data-venn-region="${definition.venn_region}"]`)
+        )
+    );
+    if (!workspace) return false;
+
+    let mountedCount = 0;
+    regionDefinitions.forEach(definition => {
+        const region = workspace.querySelector(
+            `.venn-region-input[data-venn-region="${definition.venn_region}"]`
+        );
+        const control = document.getElementById(getStageControlId(stepIndex, definition));
+        if (!region || !control) return;
+        const fallback = control.closest('.venn-region-fallback');
+        region.appendChild(control);
+        if (fallback) fallback.remove();
+        mountedCount += 1;
+    });
+    return mountedCount === regionDefinitions.length;
+}
+
 function renderProblemPrompt(promptEl, problem) {
     const promptTemplate = document.createElement('template');
     promptTemplate.innerHTML = problem.prompt || '';
@@ -2192,6 +2297,9 @@ function renderProblemPrompt(promptEl, problem) {
     } else {
         promptEl.appendChild(promptContent);
     }
+
+    renderInteractiveVennDiagram(promptContent, problem.venn_diagram);
+    problem.steps?.forEach((step, index) => mountVennDiagramInputs(step, index));
 
     if (tableData && Array.isArray(tableData.headers) && Array.isArray(tableData.rows)) {
         const table = document.createElement('table');
@@ -2241,6 +2349,9 @@ async function loadProblem(problemToRender = null) {
     coachProblemReady = false;
     resetCoachConversation();
     document.getElementById('keep-practicing-btn')?.remove();
+    document.querySelectorAll(
+        '#problem-prompt .venn-diagram-workspace, #plot-container .venn-diagram-workspace'
+    ).forEach(workspace => workspace.remove());
     const feedbackBanner = document.getElementById('feedback-banner');
     const solutionCard = document.getElementById('solution-card');
     const nextBtn = document.getElementById('next-btn');
@@ -2295,7 +2406,8 @@ async function loadProblem(problemToRender = null) {
             const isInferenceDrill = topic.startsWith('cond_') || topic.startsWith('drill_');
             const isFoundations = topic.startsWith('eda_') || topic.startsWith('rv_') ||
                 ['prob_twoway', 'prob_marginal_joint', 'prob_conditional', 'prob_venn',
-                    'prob_venn_union', 'prob_venn_cond', 'empirical_rule', 'type_errors'].includes(topic);
+                    'prob_venn_label', 'prob_venn_union', 'prob_venn_cond',
+                    'empirical_rule', 'type_errors'].includes(topic);
             const isProbSampling = topic.startsWith('prob_') || topic.startsWith('sampling_');
             const problemTopic = isHypothesisTest || isChiSquare || isRegression
                 || isProbSampling || isFoundations || isStudyDesign ? topic
@@ -2433,7 +2545,7 @@ function getStageInputDefinitions(step) {
             });
     }
     if (step.input_type === 'compound') {
-        return (step.inputs || []).map(definition => ({
+        return (step.inputs || step.fields || []).map(definition => ({
             ...definition,
             input_type: definition.input_type || (definition.type === 'select' ? 'select' : 'number')
         }));
@@ -2448,6 +2560,17 @@ function getStageInputDefinitions(step) {
         expected: step.expected,
         tolerance: step.tolerance
     }];
+}
+
+function getStageControlElements(stageIndex, step) {
+    const inStageBox = Array.from(document.querySelectorAll(
+        `#stage-box-${stageIndex} input, #stage-box-${stageIndex} select, ` +
+        `#stage-box-${stageIndex} math-field, #stage-box-${stageIndex} textarea`
+    ));
+    const byDefinition = getStageInputDefinitions(step).map(definition =>
+        document.getElementById(getStageControlId(stageIndex, definition))
+    );
+    return Array.from(new Set([...inStageBox, ...byDefinition].filter(Boolean)));
 }
 
 function getAllowedStepAttempts(step) {
@@ -3031,6 +3154,7 @@ function renderMultiStageUI(topic) {
     );
 
     currentProblem.steps.forEach((step, idx) => {
+        const vennDefinitions = step.inputs || step.fields || [];
         const box = document.createElement('div');
         box.id = `stage-box-${idx}`;
         box.className = idx === 0 ? 'stage-box active' : 'stage-box';
@@ -3054,7 +3178,12 @@ function renderMultiStageUI(topic) {
             );
             control.id = controlId(definition);
             control.autocomplete = 'off';
-            control.setAttribute('aria-label', definition.label || definition.id || step.label);
+            control.setAttribute(
+                'aria-label',
+                definition.venn_region
+                    ? getVennRegionLabel(definition)
+                    : definition.label || definition.id || step.label
+            );
             if (isMathField) {
                 control.className = 'question-mathfield';
                 control.setAttribute('virtual-keyboard-mode', 'manual');
@@ -3087,8 +3216,10 @@ function renderMultiStageUI(topic) {
                 if (definition.id === 'param-context') control.style.maxWidth = 'min(440px, 100%)';
             } else if (!isMathField) {
                 control.type = 'text';
-                control.inputMode = 'decimal';
-                control.placeholder = definition.placeholder || step.placeholder || '';
+                control.inputMode = definition.venn_region ? 'text' : 'decimal';
+                control.placeholder = definition.venn_region
+                    ? '0.20'
+                    : definition.placeholder || step.placeholder || '';
                 if (definition.id === 'stage-pval') {
                     control.style.width = '110px';
                     control.style.textAlign = 'center';
@@ -3280,6 +3411,15 @@ function renderMultiStageUI(topic) {
                 });
                 inputRow.appendChild(paragraph);
             }
+        } else if (step.venn_regions || vennDefinitions.some(definition => definition.venn_region)) {
+            inputRow.classList.add('venn-region-verify-row');
+            vennDefinitions.forEach(definition => {
+                const fallback = document.createElement('label');
+                fallback.className = 'venn-region-fallback';
+                fallback.appendChild(document.createTextNode(getVennRegionLabel(definition)));
+                appendControl(fallback, definition);
+                inputRow.appendChild(fallback);
+            });
         } else if (step.input_type === 'compound') {
             inputRow.classList.add('compound');
             (step.inputs || []).forEach(definition => {
@@ -3351,6 +3491,7 @@ function renderMultiStageUI(topic) {
         if (frqPanel) box.appendChild(frqPanel);
         box.append(hint, inputWarning, reveal);
         container.appendChild(box);
+        mountVennDiagramInputs(step, idx);
         updateStageBlueprint(idx, topic);
         triggerKaTeX(box);
     });
@@ -3365,10 +3506,13 @@ function renderMultiStageUI(topic) {
     }
     const firstInput = currentStepAttemptStates[0]?.frqEnabled
         ? document.getElementById('frq-conclusion-input')
-        : container.querySelector('#stage-box-0 input, #stage-box-0 select, #stage-box-0 math-field');
+        : getStageControlElements(0, currentProblem.steps[0])[0];
     const activeStepInputs = isTest
-        ? container.querySelectorAll('input, select, math-field, textarea')
-        : container.querySelectorAll('#stage-box-0 input, #stage-box-0 select, #stage-box-0 math-field, #stage-box-0 textarea');
+        ? Array.from(new Set([
+            ...container.querySelectorAll('input, select, math-field, textarea'),
+            ...currentProblem.steps.flatMap((step, index) => getStageControlElements(index, step))
+        ]))
+        : getStageControlElements(0, currentProblem.steps[0]);
     activeStepInputs.forEach(control => {
         control.addEventListener('keydown', event => {
             if (event.key === 'Enter' && !control.matches('textarea')) {
@@ -3543,7 +3687,7 @@ async function submitStage(idx) {
     const statusEl = document.getElementById(`stage-status-${idx}`);
     const box = document.getElementById(`stage-box-${idx}`);
     const revealEl = document.getElementById(`stage-reveal-${idx}`);
-    const stageInputs = Array.from(box.querySelectorAll('input, select, math-field, textarea'));
+    const stageInputs = getStageControlElements(idx, step);
     if (isCorrect) {
         stepState.resolved = true;
         stepState.earnedCredit = true;
@@ -3730,6 +3874,13 @@ function updateStageBlueprint(idx, topic) {
     const match = /^step__(.+)__(\d+)$/.exec(key);
     const sourceTopic = match ? match[1] : (queued?.topic || topic || '');
     const label = match ? window.TARGETED_STEP_LABELS?.[sourceTopic]?.[Number(match[2]) - 1] || step.label : step.label;
+    const text = (label || '').toLowerCase();
+    const stepMetadata = [step.label, step.hint, step.blueprint, step.formula].filter(Boolean).join(' ');
+    const modelTopic = `${sourceTopic} ${currentProblem.type || ''} ${topic || ''}`.toLowerCase();
+    const isChi = /chi|χ²|χ2/.test(modelTopic);
+    const isChiCondition = /expected counts?|e[_\s-]*min|eₘᵢₙ|minimum expected/i
+        .test(`${modelTopic} ${text} ${stepMetadata}`)
+        || (isChi && /condition/.test(`${text} ${stepMetadata.toLowerCase()}`));
     const blueprint = document.createElement('section');
     blueprint.className = 'step-blueprint';
     const heading = document.createElement('strong');
@@ -3738,14 +3889,18 @@ function updateStageBlueprint(idx, topic) {
     formula.className = 'step-blueprint-formula';
     formula.textContent = stepBlueprint(
         /test statistic/i.test(label || '') ? (currentProblem.type || sourceTopic) : sourceTopic,
-        label || ''
+        label || '',
+        stepMetadata
     );
     const badges = document.createElement('div');
     badges.className = 'step-blueprint-badges';
     const details = document.createElement('div');
     details.className = 'step-blueprint-detail';
     details.setAttribute('aria-live', 'polite');
-    const variables = /prop/i.test(sourceTopic)
+    const variables = isChiCondition
+        ? [['Eᵢ', 'Expected count for cell or category i'], ['Oᵢ', 'Observed count for cell or category i'],
+            ['n', 'Total sample size']]
+        : /prop/i.test(sourceTopic)
         ? [['p̂', 'Sample proportion'], ['p₀', 'Null population proportion'], ['n', 'Sample size'], ['SE', 'Standard error']]
         : /mean|_t|matched/i.test(sourceTopic)
             ? [['x̄', 'Sample mean'], ['μ₀', 'Null population mean'], ['s', 'Sample standard deviation'],
@@ -3762,9 +3917,6 @@ function updateStageBlueprint(idx, topic) {
     });
     blueprint.append(heading, formula, badges, details);
 
-    const text = (label || '').toLowerCase();
-    const modelTopic = `${sourceTopic} ${currentProblem.type || ''}`;
-    const isChi = /chi/.test(modelTopic);
     const isTest = isChi || /(?:^|[\s_])ht_|test_stat|conclusion|slope_test/.test(modelTopic);
     const isInterval = /(?:^|[\s_])ci_|interval|slope_ci/.test(modelTopic);
     const overlayStep = isTest ? /test statistic|p.value|decision|conclusion/.test(text)
@@ -3797,11 +3949,18 @@ function updateStageBlueprint(idx, topic) {
     box.insertBefore(blueprint, box.querySelector('.stage-input-row'));
 }
 
-function stepBlueprint(topic, label) {
+function stepBlueprint(topic, label, stepMetadata = '') {
     const text = label.toLowerCase();
+    const topicText = topic.toLowerCase();
+    const isChiTopic = /chi|χ²|χ2/.test(topicText);
+    const mentionsExpectedCounts = /expected counts?|e[_\s-]*min|eₘᵢₙ|minimum expected/i
+        .test(`${topicText} ${text} ${stepMetadata}`);
+    if ((isChiTopic && /conditions?/.test(text)) || mentionsExpectedCounts) {
+        return 'Chi-Square Large Counts: Random sample/assignment + all expected counts Eᵢ ≥ 5, where Eᵢ = n·pᵢ for GOF or (Row Total × Col Total) / Table Total for two-way tables.';
+    }
     if (/hypotheses/.test(text)) return 'H₀: θ = θ₀; Hₐ: θ [<, >, ≠] θ₀. θ is the population parameter; θ₀ is its null value.';
     if (/parameter/.test(text)) return 'θ = the population quantity in context. θ describes the population, not the sample.';
-    if (/conditions/.test(text)) return 'Independence: n ≤ fN when sampling without replacement; also check randomization and the model-specific condition. n is sample size, N is population size, and f is the allowed sampling fraction.';
+    if (/conditions/.test(text)) return '10% Condition (Independence): n ≤ 0.10N when sampling without replacement, plus randomization and the model-specific Large Counts / Normality condition. Here n = sample size and N = population size.';
     if (/degrees of freedom/.test(text)) {
         if (topic === 'chi_gof') return 'df = k − 1. k is the number of categories.';
         if (topic.startsWith('chi_')) return 'df = (r − 1)(c − 1). r and c are the numbers of rows and columns.';

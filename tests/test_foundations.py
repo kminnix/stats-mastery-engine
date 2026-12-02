@@ -235,6 +235,23 @@ class FoundationsTests(unittest.TestCase):
         finally:
             random.setstate(state)
 
+    def test_advanced_venn_prompt_uses_contextual_percentages(self):
+        state = random.getstate()
+        try:
+            random.seed(506)
+            union_phrasing_seen = False
+            for _ in range(80):
+                problem = generate_foundations_problem("prob_venn", "advanced")
+                prompt = problem["prompt"]
+                self.assertRegex(prompt, r"\d+%")
+                self.assertIn("A represents", prompt)
+                self.assertNotRegex(prompt, r"\bP\s*\(")
+                self.assertNotIn("Given P", prompt)
+                union_phrasing_seen = union_phrasing_seen or "either " in prompt
+            self.assertTrue(union_phrasing_seen)
+        finally:
+            random.setstate(state)
+
     def test_unknown_topic_raises(self):
         with self.assertRaises(ValueError):
             generate_foundations_problem("unknown")

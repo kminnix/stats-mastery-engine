@@ -283,12 +283,56 @@ def generate_venn_prob_problem(
     reading_difficulty: str = "standard",
 ) -> Dict[str, Any]:
     scenarios = [
-        ("college students", "works at least 20 hours per week", "takes an online course"),
-        ("local households", "has a pet", "subscribes to a streaming service"),
-        ("clinic patients", "uses a fitness tracker", "meets weekly exercise goals"),
-        ("library members", "borrows fiction books", "attends a library program"),
+        {
+            "population": "college students",
+            "unit": "student",
+            "setting": "At a college",
+            "event_a": "works at least 20 hours per week",
+            "event_b": "takes an online course",
+            "event_a_plural": "work at least 20 hours per week",
+            "event_b_plural": "take an online course",
+            "event_a_label": "working at least 20 hours per week",
+            "event_b_label": "taking an online course",
+        },
+        {
+            "population": "local households",
+            "unit": "household",
+            "setting": "In a community survey",
+            "event_a": "has a pet",
+            "event_b": "subscribes to a streaming service",
+            "event_a_plural": "have a pet",
+            "event_b_plural": "subscribe to a streaming service",
+            "event_a_label": "having a pet",
+            "event_b_label": "subscribing to a streaming service",
+        },
+        {
+            "population": "clinic patients",
+            "unit": "patient",
+            "setting": "At a community health clinic",
+            "event_a": "uses a fitness tracker",
+            "event_b": "meets weekly exercise goals",
+            "event_a_plural": "use a fitness tracker",
+            "event_b_plural": "meet weekly exercise goals",
+            "event_a_label": "using a fitness tracker",
+            "event_b_label": "meeting weekly exercise goals",
+        },
+        {
+            "population": "library members",
+            "unit": "library member",
+            "setting": "At a public library",
+            "event_a": "borrows fiction books",
+            "event_b": "attends a library program",
+            "event_a_plural": "borrow fiction books",
+            "event_b_plural": "attend a library program",
+            "event_a_label": "borrowing fiction books",
+            "event_b_label": "attending a library program",
+        },
     ]
-    population, event_a, event_b = random.choice(scenarios)
+    scenario = random.choice(scenarios)
+    population = scenario["population"]
+    unit = scenario["unit"]
+    event_a = scenario["event_a"]
+    event_b = scenario["event_b"]
     p_a, p_b, p_intersection = random.choice([
         (0.40, 0.35, 0.15),
         (0.50, 0.40, 0.20),
@@ -298,34 +342,66 @@ def generate_venn_prob_problem(
     p_union = p_a + p_b - p_intersection
     p_neither = 1 - p_union
     p_a_only = p_a - p_intersection
+    p_b_only = p_b - p_intersection
     p_conditional = p_intersection / p_b
     given_intersection = random.choice([True, False])
 
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180" '
-        'viewBox="0 0 300 180" role="img" aria-label="Two-circle Venn diagram for events A and B">'
-        '<rect width="300" height="180" rx="10" fill="#f8fafc"/>'
-        '<circle cx="112" cy="88" r="58" fill="#93c5fd" fill-opacity="0.72" stroke="#2563eb" stroke-width="3"/>'
-        '<circle cx="188" cy="88" r="58" fill="#86efac" fill-opacity="0.68" stroke="#15803d" stroke-width="3"/>'
-        '<text x="79" y="91" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="700" fill="#1e3a8a">A</text>'
-        '<text x="221" y="91" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="700" fill="#166534">B</text>'
-        '<text x="150" y="91" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#0f172a">A ∩ B</text>'
-        '<text x="150" y="163" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#475569">Not to scale</text>'
-        '</svg>'
-    )
     given_probability = p_intersection if given_intersection else p_union
     given_label = "P(A ∩ B)" if given_intersection else "P(A ∪ B)"
-    prompt = (
-        f"A person is selected at random from {population}. Let A mean the person "
-        f"{event_a}, and let B mean the person {event_b}. "
-        f"Given P(A) = {p_a:.2f}, P(B) = {p_b:.2f}, and {given_label} = "
-        f"{given_probability:.2f}, use the Venn diagram to answer the questions below."
-        f'<div style="margin: 12px 0;">{svg}</div>'
-    )
     if reading_difficulty == "advanced":
+        if given_intersection:
+            narratives = [
+                (
+                    f"{scenario['setting']}, a survey found that {p_a:.0%} of {population} "
+                    f"{scenario['event_a_plural']}, {p_b:.0%} "
+                    f"{scenario['event_b_plural']}, and {p_intersection:.0%} do both."
+                ),
+                (
+                    f"A recent survey of {population} found that {p_a:.0%} of "
+                    f"respondents {scenario['event_a_plural']} and {p_b:.0%} of "
+                    f"respondents {scenario['event_b_plural']}; the two characteristics "
+                    f"occurred together for {p_intersection:.0%}."
+                ),
+                (
+                    f"Survey results for {population}: {p_a:.0%} "
+                    f"{scenario['event_a_plural']}, {p_b:.0%} "
+                    f"{scenario['event_b_plural']}, and {p_intersection:.0%} "
+                    "have both characteristics."
+                ),
+            ]
+        else:
+            narratives = [
+                (
+                    f"{scenario['setting']}, {p_a:.0%} of {population} "
+                    f"{scenario['event_a_plural']}, {p_b:.0%} "
+                    f"{scenario['event_b_plural']}, and {p_union:.0%} either "
+                    f"{scenario['event_a_plural']} or {scenario['event_b_plural']} "
+                    "(or both)."
+                ),
+                (
+                    f"A survey of {population} found that {p_a:.0%} of respondents "
+                    f"{scenario['event_a_plural']} and {p_b:.0%} of respondents "
+                    f"{scenario['event_b_plural']}. Altogether, {p_union:.0%} have "
+                    "at least one of these characteristics."
+                ),
+                (
+                    f"Among {population}, {p_a:.0%} "
+                    f"{scenario['event_a_plural']} and {p_b:.0%} "
+                    f"{scenario['event_b_plural']}; {p_union:.0%} have one or both."
+                ),
+            ]
         prompt = (
-            f"A probability study considers how often two characteristics overlap among "
-            f"{population}. " + prompt
+            f"{random.choice(narratives)} A {unit} is selected at random. "
+            f"Label the four regions of the Venn diagram below, where A represents "
+            f"{scenario['event_a_label']} and B represents "
+            f"{scenario['event_b_label']}, then answer the questions."
+        )
+    else:
+        prompt = (
+            f"A {unit} is selected at random from {population}. Let A mean the "
+            f"{unit} {event_a}, and let B mean the {unit} {event_b}. "
+            f"Given P(A) = {p_a:.2f}, P(B) = {p_b:.2f}, and {given_label} = "
+            f"{given_probability:.2f}, use the Venn diagram below to answer the questions."
         )
 
     if given_intersection:
@@ -359,13 +435,46 @@ def generate_venn_prob_problem(
         independence_answer = independence_choices[0]
     random.shuffle(independence_choices)
 
+    region_inputs = [
+        ("venn-a-only", "A only: P(A ∩ Bᶜ) = P(A) − P(A ∩ B)", p_a_only, "p_a_only"),
+        ("venn-both", "A ∩ B (overlap): P(A ∩ B)", p_intersection, "p_both"),
+        ("venn-b-only", "B only: P(B ∩ Aᶜ) = P(B) − P(A ∩ B)", p_b_only, "p_b_only"),
+        ("venn-neither", "Neither: P(Aᶜ ∩ Bᶜ) = 1 − P(A ∪ B)", p_neither, "p_neither"),
+    ]
+    region_fields = []
+    for field_id, label, expected, region in region_inputs:
+        field = _field(field_id, label, expected)
+        field["placeholder"] = "Probability"
+        field["venn_region"] = region
+        region_fields.append(field)
+
     return {
         "type": "prob_venn",
         "title": "General Probability, Venn Diagrams & Conditional Rules",
         "prompt": prompt,
+        "venn_diagram": {
+            "p_a_only": p_a_only,
+            "p_both": p_intersection,
+            "p_b_only": p_b_only,
+            "p_neither": p_neither,
+            "label_a": event_a,
+            "label_b": event_b,
+        },
         "steps": [
             {
                 "step_num": 1,
+                "label": "Label the Venn Diagram Regions:",
+                "input_type": "compound",
+                "venn_regions": True,
+                "inputs": region_fields,
+                "hint": (
+                    r"Use \(P(A\cap B^c)=P(A)-P(A\cap B)\), \(P(A\cap B)\), "
+                    r"\(P(B\cap A^c)=P(B)-P(A\cap B)\), and "
+                    r"\(P(A^c\cap B^c)=1-P(A\cup B)\). The four disjoint regions total one."
+                ),
+            },
+            {
+                "step_num": 2,
                 "label": step1_label,
                 "input_type": "number",
                 "placeholder": "Probability",
@@ -373,12 +482,12 @@ def generate_venn_prob_problem(
                 "tolerance": 0.005,
                 "hint": step1_hint,
             },
-            _step(2, "Complement / Neither Probability:", [
+            _step(3, "Complement / Neither Probability:", [
                 _field("venn-neither", "P(Aᶜ ∩ Bᶜ)", p_neither),
                 _field("venn-a-only", "P(A ∩ Bᶜ)", p_a_only),
             ], r"Use \(P(A^c\cap B^c)=1-P(A\cup B)\) and \(P(A\cap B^c)=P(A)-P(A\cap B)\)."),
             {
-                "step_num": 3,
+                "step_num": 4,
                 "label": "Conditional Probability P(A | B):",
                 "input_type": "math",
                 "math_symbols": ["frac"],
@@ -388,7 +497,7 @@ def generate_venn_prob_problem(
                 "hint": r"Restrict the denominator to event B: \(P(A\mid B)=P(A\cap B)/P(B)\).",
             },
             {
-                "step_num": 4,
+                "step_num": 5,
                 "label": "Mutually Exclusive & Independence Check:",
                 "input_type": "select",
                 "options": [
@@ -403,13 +512,16 @@ def generate_venn_prob_problem(
             },
         ],
         "solution": (
-            f"<p><strong>Step 1 — Addition rule:</strong> {step1_solution}</p>"
-            f"<p><strong>Step 2 — Complements:</strong> "
+            f"<p><strong>Step 1 — Regions:</strong> "
+            f"A only = {p_a_only:.2f}, overlap = {p_intersection:.2f}, "
+            f"B only = {p_b_only:.2f}, neither = {p_neither:.2f}.</p>"
+            f"<p><strong>Step 2 — Addition rule:</strong> {step1_solution}</p>"
+            f"<p><strong>Step 3 — Complements:</strong> "
             f"\\(P(A^c\\cap B^c)=1-{p_union:.2f}={p_neither:.2f}\\), and "
             f"\\(P(A\\cap B^c)={p_a:.2f}-{p_intersection:.2f}={p_a_only:.2f}\\).</p>"
-            f"<p><strong>Step 3 — Conditional probability:</strong> "
+            f"<p><strong>Step 4 — Conditional probability:</strong> "
             f"\\(P(A\\mid B)={p_intersection:.2f}/{p_b:.2f}={p_conditional:.4f}\\).</p>"
-            f"<p><strong>Step 4 — Relationship:</strong> {independence_answer}. "
+            f"<p><strong>Step 5 — Relationship:</strong> {independence_answer}. "
             f"Here \\(P(A)P(B)={p_a:.2f}({p_b:.2f})={p_a * p_b:.2f}\\) and "
             f"\\(P(A\\cap B)={p_intersection:.2f}\\).</p>"
         ),

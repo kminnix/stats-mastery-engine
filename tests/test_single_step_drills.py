@@ -22,6 +22,14 @@ from app.engine.probability_sampling import (
 
 
 class SingleStepDrillTests(unittest.TestCase):
+    def test_venn_applied_narrative_survives_step_slicing(self):
+        problem = main.generate_foundations_problem("prob_venn", "advanced")
+        for selector in ("venn_label", "venn_union", "venn_cond"):
+            with self.subTest(selector=selector):
+                sliced = main.slice_problem_to_step(problem, selector)
+                self.assertTrue(sliced["prompt"].startswith(problem["prompt"]))
+                self.assertEqual(sliced["venn_diagram"], problem["venn_diagram"])
+
     def test_numeric_fields_have_explicit_metadata(self):
         problems = [
             generate_condition_check("proportion"),
@@ -115,6 +123,21 @@ class SingleStepDrillTests(unittest.TestCase):
             self.assertEqual(len(problem["steps"]), 1)
             self.assertEqual(len(problem["steps"][0]["inputs"]), expected_fields)
             self.assertTrue(all(field.get("expected") for field in problem["steps"][0]["inputs"]))
+        venn_label = main.generate_single_step("prob_venn_label")
+        label_step = venn_label["steps"][0]
+        self.assertTrue(label_step["venn_regions"])
+        self.assertEqual(
+            {field["venn_region"] for field in label_step["inputs"]},
+            {"p_a_only", "p_both", "p_b_only", "p_neither"},
+        )
+        self.assertEqual(
+            {field["id"] for field in label_step["inputs"]},
+            {"venn-a-only", "venn-both", "venn-b-only", "venn-neither"},
+        )
+        self.assertEqual(
+            set(venn_label["venn_diagram"]),
+            {"p_a_only", "p_both", "p_b_only", "p_neither", "label_a", "label_b"},
+        )
         for topic in ("study_sampling", "study_scope"):
             problem = main.generate_single_step(topic)
             self.assertEqual(len(problem["steps"]), 1)
