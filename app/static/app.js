@@ -487,10 +487,10 @@ function renderTopicCatalog() {
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
                 [
-                    ['btn-secondary btn-sm', 'Guided →', 'Guided practice', topic.id, 'standard', false],
-                    ['btn-primary btn-sm', 'Applied →', 'Applied practice', topic.id, 'advanced', false],
-                    ['btn-secondary btn-sm', 'FRQ Guided →', 'Guided free-response practice', frqTopicId, 'standard', true],
-                    ['btn-primary btn-sm', 'FRQ Applied →', 'Applied free-response practice', frqTopicId, 'advanced', true]
+                    ['btn-secondary catalog-level-btn', 'Guided', 'Guided practice', topic.id, 'standard', false],
+                    ['btn-primary catalog-level-btn', 'Applied', 'Applied practice', topic.id, 'advanced', false],
+                    ['btn-secondary catalog-level-btn', 'FRQ Guided', 'Guided free-response practice', frqTopicId, 'standard', true],
+                    ['btn-primary catalog-level-btn', 'FRQ Applied', 'Applied free-response practice', frqTopicId, 'advanced', true]
                 ].forEach(([className, label, tooltip, selectedTopicId, difficulty, isFrqMode]) => {
                     const button = document.createElement('button');
                     button.type = 'button';
@@ -507,8 +507,8 @@ function renderTopicCatalog() {
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
                 [
-                    ['btn-secondary btn-sm', 'Guided →', 'Explicit setup and direct notation', 'standard'],
-                    ['btn-primary btn-sm', 'Applied →', 'Real-world context, tables, and implied setup', 'advanced']
+                    ['btn-secondary catalog-level-btn', 'Guided', 'Explicit setup and direct notation', 'standard'],
+                    ['btn-primary catalog-level-btn', 'Applied', 'Real-world context, tables, and implied setup', 'advanced']
                 ].forEach(([className, label, tooltip, difficulty]) => {
                     const button = document.createElement('button');
                     button.type = 'button';

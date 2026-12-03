@@ -424,11 +424,27 @@ header {
 }
 .catalog-level-actions {
     display: inline-flex;
-    gap: 6px;
+    gap: 8px;
     align-items: center;
     flex-wrap: wrap;
+    margin-top: auto;
     min-width: 0;
     flex-shrink: 0;
+}
+.catalog-item-row .catalog-level-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    width: 100%;
+    margin-top: 0;
+    overflow-x: auto;
+}
+.catalog-level-btn {
+    flex: 0 0 auto;
+    padding: 5px 9px;
+    font-size: 0.78rem;
+    line-height: 1.2;
+    white-space: nowrap;
 }
 .catalog-item-row.catalog-frq-modes,
 .builder-skill-row.catalog-frq-modes {
@@ -990,11 +1006,12 @@ header {
 }
 .catalog-item-row {
     display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: flex-start;
+    gap: 10px;
     min-width: 0;
-    padding: 12px 16px;
+    padding: 14px 16px;
     border: 1px solid #e2e8f0;
     border-radius: 10px;
     background: #ffffff;
@@ -1005,7 +1022,7 @@ header {
     background: #f8fbff;
     box-shadow: 0 3px 8px rgba(15, 23, 42, 0.06);
 }
-.catalog-item-title { flex: 1 1 auto; min-width: 0; color: #334155; font-weight: 600; }
+.catalog-item-title { width: 100%; min-width: 0; color: #334155; font-weight: 600; line-height: 1.4; }
 .catalog-practice-btn { flex: 0 0 auto; }
 .topic-header .active-skill-pill { margin-left: 0; }
 
@@ -1013,15 +1030,6 @@ header {
     margin-top: 24px;
     padding-top: 20px;
     border-top: 1px solid #e2e8f0;
-}
-
-@media (max-width: 700px) {
-    .catalog-item-row {
-        align-items: stretch;
-        flex-direction: column;
-    }
-    .catalog-practice-btn,
-    .catalog-level-actions { align-self: flex-start; }
 }
 
 /* ========================================================= */
