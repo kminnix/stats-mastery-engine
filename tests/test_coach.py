@@ -138,11 +138,77 @@ class CoachTests(unittest.TestCase):
         self.assertFalse(main._coach_reply_reveals_answer(problem, reply))
         self.assertIn("condition", reply)
 
+    def test_topic_and_step_specific_hints(self):
+        cases = [
+            ("prob_twoway", "Marginal and Joint Probabilities", "", "grand total"),
+            ("prob_conditional", "Conditional Probability", "", "total for B"),
+            ("prob_twoway", "Independence", "", "P(A | B) = P(A)"),
+            ("prob_venn_label", "Label the Venn Diagram Regions", "", "each event"),
+            ("prob_venn", "Complement / Neither Probability", "", "1 − P(A ∪ B)"),
+            ("prob_venn_cond", "Conditional Probability", "", "/ P(B)"),
+            ("prob_discrete_rv", "Missing probability", "", "sum to 1"),
+            ("prob_discrete_rv", "Expected value E(X)", "", "ΣxᵢP(xᵢ)"),
+            ("prob_discrete_rv", "Standard deviation", "", "square each deviation"),
+            ("rv_transform_combine", "Linear Transformation W", "", "|b|σX"),
+            ("rv_transform_combine", "Combination D", "", "variances always add"),
+            ("prob_binom_geom", "Mean and standard deviation", "A fixed number of trials.", "μ = np"),
+            ("prob_binom_geom", "Probability", "Trials continue until finding the first success.", "(k − 1)"),
+            ("between", "Probability", "", "two areas"),
+            ("right_tail", "Probability", "", "left-tail area from 1"),
+            ("inverse", "Value", "", "x = μ + z*σ"),
+            ("empirical_rule", "Empirical Rule Proportion", "", "68–95–99.7"),
+            ("eda_summary", "Five-Number Summary", "", "Sort the data"),
+            ("eda_iqr_fences", "IQR and Outlier Fences", "", "1.5(IQR)"),
+            ("study_scope", "Scope of Inference", "", "random assignment"),
+            ("sampling_dist", "Large Counts Condition", "The population proportion is p.", "np ≥ 10"),
+            ("sampling_dist", "Mean and standard error", r"The sample mean is \(\bar{x}\).", "σ/√n"),
+            ("ht_prop_z", "Hypotheses", "", "population parameter"),
+            ("ht_prop_z", "Check Conditions", "", "null proportion p₀"),
+            ("ht_prop_z", "P-value", "", "direction of Hₐ"),
+            ("ht_mean_t", "Conclusion", "", "fail to reject"),
+            ("ci_mean_t", "Margin of Error", "", "critical value"),
+            ("chi_gof", "Check Conditions", "", "expected count Eᵢ ≥ 5"),
+            ("chi_gof", "Test Statistic & P-value", "", "Σ(O − E)²/E"),
+            ("reg_lsrl", "Regression equation", "", "ŷ = a + bx"),
+            ("reg_pred_res", "Residual", "", "observed y − predicted ŷ"),
+            ("reg_slope_ci", "Interval bounds", "", "estimated slope ± t*"),
+        ]
+        for topic, label, prompt, expected in cases:
+            with self.subTest(topic=topic, label=label):
+                context = main._build_coach_context({
+                    "topic_id": topic, "prompt": prompt, "steps": [{"label": label}],
+                }, 0, {})
+                reply = main._topic_socratic_reply("Hint for this step", context)
+                self.assertIsNotNone(reply)
+                self.assertIn(expected, reply)
+                self.assertEqual(reply.count("?"), 1)
+
+    def test_quick_actions_use_active_step_and_student_entries(self):
+        context = main._build_coach_context({
+            "topic_id": "rv_transform_combine",
+            "steps": [{"label": "Linear Transformation"}, {"label": "Combination"}],
+        }, 1, {"spread": "add the standard deviations"})
+        setup = main._topic_socratic_reply("Check my setup", context)
+        misconception = main._topic_socratic_reply("Check for misconceptions", context)
+        formula = main._topic_socratic_reply("Which formula applies?", context)
+        self.assertIn("your setup", setup)
+        self.assertIn("not add the standard deviations", misconception)
+        self.assertIn("variances always add", formula)
+
+    def test_unknown_topic_uses_neutral_active_step_fallback(self):
+        context = main._build_coach_context({
+            "topic_id": "unknown_skill",
+            "steps": [{"label": "Find the interval"}],
+        }, 0, {})
+        reply = main._local_coach_reply("Hint for this step", context)
+        self.assertIn("Find the interval", reply)
+        self.assertNotIn("confidence", reply.lower())
+
 
 class CoachProviderTests(unittest.IsolatedAsyncioTestCase):
     async def test_gemini_receives_only_serialized_context(self):
         context = main._build_coach_context(
-            {"type": "prop_z", "prompt": "A sample is measured.",
+            {"prompt": "A sample is measured.",
              "answer": "secret-answer", "solution": "secret-solution"},
             0, {},
         )
@@ -166,7 +232,7 @@ class CoachProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_openai_receives_allowlisted_context_and_history(self):
         context = main._build_coach_context(
-            {"type": "ci_mean", "prompt": "A sample is measured.",
+            {"prompt": "A sample is measured.",
              "answer": "secret-answer", "solution": "secret-solution"},
             0, {"entry": "s"},
         )

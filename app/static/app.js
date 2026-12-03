@@ -2093,6 +2093,7 @@ async function sendCoachMessage(prefillText) {
     if (!prefillText) input.value = '';
     updateCoachAvailability();
     try {
+        const activeStep = currentProblem.steps?.[step];
         const response = await fetch('/api/coach/ask', {
             method: 'POST',
             headers: {
@@ -2101,10 +2102,15 @@ async function sendCoachMessage(prefillText) {
             },
             body: JSON.stringify({
                 message,
+                topic: currentProblem.topic ?? null,
+                title: currentProblem.title ?? null,
+                step_index: step,
+                step_label: activeStep?.label ?? currentProblem.input_label ?? null,
+                prompt: currentProblem.prompt ?? null,
                 problem: currentProblem,
                 current_step: step,
                 ...(activeTaskState.active && !activeTaskState.isPreview
-                    ? { assessment_id: activeTaskState.taskId, step_index: step }
+                    ? { assessment_id: activeTaskState.taskId }
                     : {}),
                 student_inputs: getCoachStudentInputs(step),
                 history: coachHistory.slice(-20)

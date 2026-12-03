@@ -53,7 +53,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "199"
+STATIC_VERSION = "200"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -204,6 +204,10 @@ class CoachRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     problem: Dict[str, Any]
     current_step: int = Field(ge=0)
+    topic: Optional[str] = None
+    title: Optional[str] = None
+    step_label: Optional[str] = None
+    prompt: Optional[str] = None
     assessment_id: Optional[str] = None
     step_index: Optional[int] = Field(default=None, ge=0)
     student_inputs: Dict[str, Any] = Field(default_factory=dict)
@@ -389,155 +393,217 @@ def _build_coach_context(
 
 
 def _topic_socratic_reply(message: str, context: Dict[str, Any]) -> Optional[str]:
-    topics = " ".join(
-        str(value) for value in [
-            context.get("topic_id", ""),
-            context.get("topic", ""),
-            *(context.get("topic_ids") or []),
-            *(context.get("topic_metadata") or {}).values(),
-        ]
-    ).lower()
-    focus = " ".join(
-        str(context.get(key) or "")
-        for key in ("goal", "step_hint", "step_blueprint", "step_formula")
-    ).lower()
-    student_text = " ".join(
-        str(value) for value in (context.get("student_entries") or {}).values()
-    ).lower()
-    request_text = f"{message} {student_text}".lower()
+    topics = " ".join(str(value) for value in [
+        context.get("topic_id", ""), context.get("topic", ""),
+        *(context.get("topic_ids") or []),
+        *(context.get("topic_metadata") or {}).values(),
+    ]).lower()
+    goal = str(context.get("goal") or context.get("step_label") or "").lower()
+    scenario = str(context.get("scenario") or context.get("prompt") or "").lower()
+    entries = context.get("student_entries") or context.get("student_inputs") or {}
+    student_text = " ".join(str(value) for value in entries.values()).lower()
+    request = message.lower()
+    if "misconception" in request:
+        prefix = "Check for this common misconception: "
+    elif "setup" in request:
+        prefix = "Compare your setup with this idea: " if student_text else "To check your setup: "
+    elif "formula" in request:
+        prefix = "For this step: "
+    else:
+        prefix = ""
+
+    def reply(hint: str) -> str:
+        return prefix + hint
+
+    if "ht_" in topics and re.search(r"\b(?:prove[sdn]?|accept\s+h[0₀])\b", student_text):
+        return reply("A test provides evidence, not proof that H₀ is true. Which decision and evidence statement match the P-value?")
+    if "ht_" in topics and re.search(r"hypothes|parameter", goal) and re.search(
+        r"p̂|p.hat|phat|x̄|x.bar|xbar", student_text
+    ):
+        return reply("Hypotheses concern a population parameter, while p̂ and x̄ are sample statistics. Which population quantity is your hypothesis about?")
+
+    if re.search(r"prob_(?:twoway|marginal_joint|conditional)", topics):
+        if re.search(r"independen", goal):
+            return reply("Independence requires P(A | B) = P(A). How does the conditional probability compare with the marginal probability?")
+        if re.search(r"conditional|given", goal) or "prob_conditional" in topics:
+            return reply("For P(A | B), divide the joint count by the total for B, not the grand total. Which row or column represents the given condition?")
+        return reply("A marginal probability uses a row or column total, while a joint probability uses an interior cell; divide each by the grand total N. Which counts match the events?")
 
     if "prob_venn" in topics:
-        if re.search(r"conditional|independ|mutually exclusive|given", focus):
-            if re.search(r"divide by a|denominator.*a|p\(a\).*denominator", request_text):
-                return (
-                    "For P(A | B), restrict the denominator to event B: "
-                    "P(A | B) = P(A ∩ B) / P(B). Which event is the condition?"
-                )
-            return (
-                "Use P(A | B) = P(A ∩ B) / P(B), so the denominator is event B; "
-                "mutual exclusivity means zero overlap, while independence means "
-                "P(A | B) = P(A) or P(A ∩ B) = P(A)P(B). Which relationship is this step checking?"
-            )
-        return (
-            "For a union, add P(A) and P(B), then subtract P(A ∩ B) once so the overlap "
-            "is not counted twice. Which part of the diagram is the overlap?"
-        )
+        if re.search(r"independen|exclusive", goal):
+            return reply("Mutually exclusive events have no overlap; independence requires P(A | B) = P(A). Which relationship is this step asking you to check?")
+        if re.search(r"conditional|given", goal) or "prob_venn_cond" in topics:
+            return reply("P(A | B) = P(A ∩ B) / P(B), so the denominator is the given event B. Which region is the overlap?")
+        if re.search(r"complement|neither|outside", goal):
+            return reply("The neither region is 1 − P(A ∪ B), and P(A ∪ B) = P(A) + P(B) − P(A ∩ B). Which regions belong in the union?")
+        if re.search(r"region|label|only", goal) or "prob_venn_label" in topics:
+            return reply("Subtract P(A ∩ B) from each event to find its only region; the outside region is 1 − P(A ∪ B). Where would counting the overlap twice cause trouble?")
+        return reply("P(A ∪ B) = P(A) + P(B) − P(A ∩ B). Why must the overlap be subtracted once?")
 
-    if "study_" in topics:
-        if re.search(r"scope|caus|generaliz|inference", focus):
-            return (
-                "Random sampling supports generalization to a population; random assignment "
-                "supports cause-and-effect. Which of those features does this study use?"
-            )
-        if re.search(r"stratif|cluster", request_text) and re.search(r"stratif|cluster", focus):
-            return (
-                "Stratified sampling selects from every homogeneous subgroup; cluster sampling "
-                "selects intact groups. Were individuals sampled from each group or were whole groups selected?"
-            )
-        return (
-            "Stratified sampling selects from every homogeneous subgroup, while cluster sampling "
-            "selects intact groups; random sampling and random assignment support different conclusions. "
-            "What was randomly selected or assigned here?"
-        )
+    if "prob_discrete_rv" in topics:
+        if re.search(r"standard deviation|variance|σ|\bsd\b", goal) or "prob_discrete_rv_sd" in topics:
+            return reply("For σX, square each deviation (xᵢ − μ)², weight it by P(xᵢ), sum, and take the square root. Which mean belongs in each deviation?")
+        if re.search(r"mean|expected value|e\(x\)", goal) or "prob_discrete_rv_mean" in topics:
+            return reply("E(X) = ΣxᵢP(xᵢ): weight each outcome by its probability before adding. Which probability goes with each outcome?")
+        return reply("All probabilities in a discrete distribution sum to 1. How can the known probabilities determine the missing one?")
+
+    if re.search(r"rv_(?:transform|combine)", topics):
+        if re.search(r"combin|sum|difference", goal) or ("rv_combine" in topics and "transform" not in goal):
+            return reply("For independent X and Y, means add or subtract, but variances always add: σX±Y = √(σX² + σY²). Why should you not add the standard deviations directly?")
+        return reply("For a + bX, the mean is a + bμX and the standard deviation is |b|σX. Which operation shifts the mean without changing the spread?")
+
+    if "prob_binom_geom" in topics:
+        geometric = bool(re.search(
+            r"geom|until (?:finding )?(?:the )?first|first success",
+            f"{context.get('topic', '')} {scenario}".lower().replace("prob_binom_geom", ""),
+        ))
+        if re.search(r"condition|bins|bits|model|distribution", goal):
+            return reply("BINS checks Binary outcomes, Independent trials, fixed Number of trials, and Same success probability; BITS replaces fixed N with Trials until first success. Which description fits this experiment?")
+        if re.search(r"mean|standard deviation|\bsd\b", goal):
+            if geometric:
+                return reply("For a geometric count of trials through the first success, μ = 1/p and σ = √(1 − p)/p. What does p represent in each trial?")
+            return reply("For a binomial count, μ = np and σ = √[np(1 − p)]. What are n and p in this setting?")
+        if geometric:
+            return reply("For the first success on trial k, P(X = k) = (1 − p)^(k − 1)p. How many failures precede that success, and does your event require a cumulative probability?")
+        return reply("For exactly k successes, P(X = k) = C(n,k)p^k(1 − p)^(n − k). Does the requested event require one term or a cumulative probability?")
+
+    if re.search(r"sampling_dist|sampling_mean|sampling_proportion", topics):
+        proportion = bool(re.search(r"proportion|p.hat|p̂|\\hat", f"{topics} {goal} {scenario}"))
+        mean = bool(re.search(r"sampling_mean|x.bar|x̄|\\bar|sample mean|population mean", f"{topics} {goal} {scenario}"))
+        if not proportion and not mean:
+            return reply("For p̂, the center is p and the spread is √[p(1 − p)/n]; for x̄, the center is μ and the spread is σ/√n. Which sample statistic is being modeled?")
+        if re.search(r"condition|clt|count|random|independence|10%", goal):
+            if proportion:
+                return reply("Check random sampling and, without replacement, n ≤ 10% of the population; Large Counts requires np ≥ 10 and n(1 − p) ≥ 10. Which conditions can the scenario verify?")
+            return reply("Check random sampling and, without replacement, n ≤ 10% of the population; a Normal population or n ≥ 30 supports a Normal sampling model. What does the scenario tell you?")
+        if re.search(r"probability|p\(", goal):
+            return reply("Standardize the sample statistic using its sampling mean and standard error, then choose the appropriate Normal tail. Which sampling distribution describes the statistic?")
+        if proportion:
+            return reply("For p̂, μp̂ = p and σp̂ = √[p(1 − p)/n]. Which value is the population proportion rather than the sample proportion?")
+        return reply("For x̄, μx̄ = μ and σx̄ = σ/√n. Which spread describes individual observations and which describes sample means?")
 
     if "empirical_rule" in topics:
-        if re.search(r"z.score|standardiz|z\s*=", focus):
-            return (
-                "Standardize with z = (x − μ) / σ: subtract the mean, then divide by the standard deviation. "
-                "Which value is the observation and which is the mean?"
-            )
-        return (
-            "The Empirical Rule associates about sixty-eight, ninety-five, and ninety-nine-point-seven "
-            "percent with one, two, and three standard deviations from μ. Which standard-deviation band "
-            "does the question describe?"
-        )
+        if re.search(r"z.score|standardiz", goal):
+            return reply("Use z = (x − μ)/σ. How many standard deviations from the mean is the observation?")
+        return reply("The 68–95–99.7 rule describes the areas within one, two, and three standard deviations of μ. Which boundaries enclose the requested region?")
+
+    if re.search(r"(?:^|\s)(?:random|between|left_tail|right_tail|inverse)(?:\s|$)", topics):
+        if "inverse" in topics or re.search(r"inverse|percentile|cutoff", goal):
+            return reply("Find z* from the cumulative left-tail area, then use x = μ + z*σ. Does the given area need to be converted to a left tail?")
+        if "between" in topics:
+            return reply("Standardize each boundary with z = (x − μ)/σ; Table A gives cumulative left-tail areas. Which two areas must be subtracted?")
+        if "right_tail" in topics:
+            return reply("Use z = (x − μ)/σ and subtract Table A's cumulative left-tail area from 1. Which side of the cutoff is requested?")
+        if "left_tail" in topics:
+            return reply("Use z = (x − μ)/σ; Table A gives the cumulative area to the left of z. Which cutoff should you standardize?")
+        return reply("Use z = (x − μ)/σ and identify the area requested on the Normal curve. Is it a left tail, right tail, or area between boundaries?")
+
+    if "eda_" in topics:
+        if re.search(r"outlier", goal) and re.search(r"sample statistic|mean|standard deviation", goal):
+            return reply("Count observations strictly outside the IQR fences, and use all observations for the mean and sample standard deviation. Which values lie outside the fences?")
+        if re.search(r"mean|standard deviation|sample statistic", goal):
+            return reply("Find the mean from all observations; sample standard deviation uses squared deviations from that mean and divides by n − 1. Which observations belong in your calculation?")
+        if re.search(r"fence|iqr|outlier", goal):
+            return reply("IQR = Q3 − Q1; the fences are Q1 − 1.5(IQR) and Q3 + 1.5(IQR). Which observations fall strictly outside those fences?")
+        return reply("Sort the data, find the median, then find Q1 and Q3 from the lower and upper halves, excluding the overall median when n is odd. Where do the halves split?")
+
+    if "study_" in topics:
+        if re.search(r"scope|caus|generaliz|inference", goal) or "study_scope" in topics:
+            return reply("Random selection supports generalization to the population; random assignment supports cause-and-effect conclusions. Which of these did the study use?")
+        if re.search(r"bias|safeguard", goal):
+            return reply("Consider how selection, nonresponse, or treatment assignment might distort the results, and what design feature addresses it. Who could be systematically missed or treated differently?")
+        return reply("Stratified sampling selects from each subgroup; cluster sampling selects whole groups. How were the individuals selected or assigned here?")
 
     if "type_errors" in topics:
-        if re.search(r"power|sample size|alpha|β|beta", focus):
-            return (
-                "Type I is a false alarm (rejecting a true H₀); Type II is a missed effect "
-                "(failing to reject a false H₀); power is one minus β and tends to rise with larger n "
-                "or α. Which change or error is this step asking about?"
-            )
-        if re.search(r"type i|false alarm", focus):
-            return (
-                "A Type I error is rejecting H₀ when H₀ is true, a false alarm with probability α. "
-                "What claim would be true in the scenario if that error occurred?"
-            )
-        if re.search(r"type ii|missed|fail to reject", focus):
-            return (
-                "A Type II error is failing to reject H₀ when the alternative is true, a missed effect "
-                "with probability β. What real effect would the test fail to detect?"
-            )
-        return (
-            "Type I is rejecting a true H₀; Type II is failing to reject a false H₀; power is one minus β. "
-            "Which state of reality is paired with the decision in this scenario?"
-        )
+        if re.search(r"power|sample size|alpha|β|beta", goal):
+            return reply("Power is 1 − β and tends to increase with larger sample size or α. Which change is being considered?")
+        if re.search(r"type ii|missed|fail to reject", goal):
+            return reply("A Type II error is failing to reject a false H₀. What real effect would the test miss?")
+        if re.search(r"type i|false alarm", goal):
+            return reply("A Type I error is rejecting a true H₀. What claim would actually be true in this scenario?")
+        return reply("Type I rejects a true H₀; Type II fails to reject a false H₀. Which state of reality and decision does this step describe?")
 
-    if "sampling_dist" in topics:
-        if re.search(r"proportion|p.hat|p̂", focus):
-            return (
-                "For p̂, the sampling mean is p and the standard deviation is √[p(1 − p)/n]; "
-                "check that expected successes and failures are each at least ten. "
-                "Are you describing the center or the spread of p̂?"
-            )
-        if re.search(r"mean|x.bar|x̄", focus):
-            return (
-                "For x̄, the sampling mean is μ and its standard deviation is σ/√n; this model is "
-                "appropriate when the population is Normal or the sample size is at least thirty. "
-                "Which condition does the problem provide?"
-            )
-        return (
-            "For p̂, use center p and spread √[p(1 − p)/n]; for x̄, use center μ and spread σ/√n. "
-            "Which sample statistic is the step modeling?"
-        )
+    is_chi = "chi_" in topics or "chi-square" in topics
+    is_reg = "reg_" in topics or "regression" in topics
+    is_ci = "ci_" in topics
+    is_ht = "ht_" in topics
+    if is_chi or is_reg or is_ci or is_ht:
+        if re.search(r"conclu|decision", goal) or (
+            re.search(r"interpret", goal) and not re.search(r"residual|r.squared|slope", goal)
+        ):
+            if is_ci:
+                return reply("Interpret the interval as plausible values for the population parameter at the stated confidence level, not as the probability that the fixed parameter is in this particular interval. What parameter and context should your conclusion name?")
+            return reply("Compare the P-value with α and state the evidence in context; fail to reject H₀ rather than accept or prove it. What does the comparison imply about the alternative?")
+        if re.search(r"hypothes|parameter", goal):
+            if is_chi:
+                return reply("The null states the specified distribution, independence, or equal distributions; the alternative describes a departure. Which claim matches this study design?")
+            if is_ci and not is_ht:
+                return reply("A confidence interval estimates a population parameter, not a sample statistic. Which population quantity and confidence level does this problem specify?")
+            return reply("Hypotheses describe a population parameter; H₀ uses equality and Hₐ follows the research direction. Which parameter and direction does the question specify?")
+        if re.search(r"condition|random|independence|10%", goal):
+            if is_chi:
+                return reply("Check randomization and independence, then verify every expected count Eᵢ ≥ 5, not every observed count. How will you calculate the expected counts?")
+            if is_reg:
+                return reply("For slope inference, consider linearity, independence, Normal residuals, equal spread, and random sampling or assignment. What evidence is available for each condition?")
+            if re.search(r"random", goal):
+                return reply("Check whether the sampling or assignment method was random. What does the study say about how units were chosen or assigned?")
+            if re.search(r"independence|10%", goal):
+                return reply("When sampling without replacement, check that n is at most 10% of the population. What population size would support this condition?")
+            if "prop" in topics:
+                if is_ht:
+                    if re.search(r"2samp|two.sample", topics):
+                        return reply("For a two-proportion test, use the pooled proportion for expected success and failure counts in each sample. Which counts must you check?")
+                    return reply("For a one-proportion test, Large Counts uses the null proportion p₀, not p̂. What are the expected successes and failures?")
+                return reply("For a proportion interval, check the observed successes and failures, along with randomization and independence. Are both counts large enough?")
+            return reply("Check randomization, independence, and whether the population or sample size supports the chosen inference model. What evidence does the scenario provide?")
+        if re.search(r"p.value|pval", goal) and not re.search(r"statistic|test stat", goal):
+            if is_chi:
+                return reply("The chi-square P-value is the right-tail probability at or beyond the observed statistic under H₀. Which degrees of freedom describe this test?")
+            return reply("The P-value is the probability, assuming H₀, of a statistic at least as extreme in the direction of Hₐ. Which tail or tails match the alternative?")
+        if re.search(r"degrees of freedom|\bdf\b", goal):
+            if is_chi:
+                return reply("For goodness-of-fit, df is categories minus one; for a two-way table, df = (rows − 1)(columns − 1). Which design is this?")
+            if is_reg:
+                return reply("For slope inference, df = n − 2, where n is the number of paired observations. What does n count here?")
+            return reply("Choose degrees of freedom for the selected t procedure and sample design. What does each observation or pair represent?")
+        if is_reg and "ci" in topics and re.search(r"margin|interval|bound", goal):
+            return reply("A slope interval is the estimated slope ± t* times its standard error, using df = n − 2. Which part does this step ask you to calculate?")
+        if is_reg and "ci" in topics and re.search(r"critical", goal):
+            return reply("Choose t* from the confidence level with df = n − 2 for the paired observations. What is the appropriate degrees of freedom?")
+        if is_reg and re.search(r"residual", goal):
+            return reply("A residual is observed y − predicted ŷ, not the reverse. Which value is the actual response?")
+        if is_reg and re.search(r"r.squared|variation|correlation", goal):
+            return reply("R² describes the proportion of variation in y explained by its linear relationship with x, not the proportion of correct predictions. What is the response variable?")
+        if is_reg and re.search(r"statistic|test stat", goal):
+            return reply("For slope inference, t = (estimated slope − null slope)/SE of slope, with df = n − 2. Which slope is the null value?")
+        if is_reg and re.search(r"predict", goal):
+            return reply("Use the LSRL ŷ = a + bx and substitute the explanatory-variable value for x. Which variable is the response?")
+        if is_reg and re.search(r"slope|intercept|equation|lsrl", goal):
+            return reply("The LSRL is ŷ = a + bx: a is the predicted response at x = 0, and b is the predicted change in y per unit of x. Which coefficient belongs to each role?")
+        if is_chi and re.search(r"statistic|test stat|p.value", goal):
+            return reply("Calculate χ² = Σ(O − E)²/E using expected counts, then use the right tail of the chi-square distribution for the P-value. Which observed and expected counts form each term?")
+        if is_ht and re.search(r"statistic|test stat|standard error|\bse\b", goal):
+            if "prop" in topics and re.search(r"2samp|two.sample", topics):
+                return reply("Standardize the difference in sample proportions relative to the null difference, using the pooled proportion in the test standard error. Which samples contribute to the pooled estimate?")
+            if "prop" in topics:
+                return reply("Standardize p̂ relative to p₀ using the null-based standard error √[p₀(1 − p₀)/n]. Which value is the null proportion?")
+            return reply("Standardize the sample mean or difference relative to its null value using the appropriate standard error; use s when σ is unknown. Which quantities belong in the numerator?")
+        if is_ci:
+            if re.search(r"point estimate", goal):
+                return reply("The point estimate is the relevant sample statistic or difference of sample statistics. Which sample quantity estimates the population parameter?")
+            if re.search(r"critical|degrees of freedom", goal):
+                return reply("Choose the critical value from the confidence level and the appropriate z or t distribution. What determines which distribution applies?")
+            if re.search(r"margin", goal):
+                return reply("The margin of error is the critical value times the standard error. Which critical value and standard error match this procedure?")
+            if re.search(r"lower|upper|bound", goal):
+                return reply("An interval is estimate ± margin of error: subtract for the lower bound and add for the upper bound. Which operation does this step require?")
+            return reply("A confidence interval is estimate ± critical value × standard error. Which part of that expression is the active step asking for?")
+        if is_chi:
+            return reply("Chi-square compares observed counts with counts expected under H₀. Which part of the comparison does this step require?")
+        if is_reg:
+            return reply("Separate the regression equation, predicted response, residual, and inference about the population slope. Which quantity does this step request?")
+        return reply("Identify the population parameter and the null and alternative claims before choosing the test procedure. What does this step ask you to establish?")
 
-    is_chi = bool(re.search(r"chi_(?:gof|independence|homogeneity)|chi.square|χ²", topics))
-    if is_chi:
-        if re.search(r"condition|expected count|e_min|large count", focus):
-            return (
-                "For Chi-Square Large Counts, verify every expected count is at least five; "
-                "use Eᵢ = n·pᵢ for GOF or (row total × column total) / table total for a two-way table. "
-                "Which expected-count rule matches this design?"
-            )
-        if re.search(r"degrees of freedom|\bdf\b", focus):
-            return (
-                "For GOF, degrees of freedom are categories minus one; for a two-way table, use "
-                "(rows minus one)(columns minus one). Which structure does this test use?"
-            )
-        if re.search(r"statistic|chi.square|χ²", focus):
-            return (
-                "Build χ² by summing (O − E)²/E across cells, using observed counts O and expected "
-                "counts E. How will you distinguish the observed from expected count in each cell?"
-            )
-        return (
-            "Chi-Square compares observed and expected counts with χ² = Σ(O − E)²/E; "
-            "also check that every expected count is at least five. Which part is your active step asking for?"
-        )
-
-    is_regression = bool(re.search(
-        r"reg_(?:lsrl|pred_res|comp_output|raw_data|slope_ci|slope_test)|regression", topics
-    ))
-    if is_regression:
-        if re.search(r"residual|prediction", focus):
-            return (
-                "A residual is e = y − ŷ: actual response minus predicted response, not the reverse. "
-                "Which value is the observed response?"
-            )
-        if re.search(r"r.squared|variation|explained", focus):
-            return (
-                "R² is the percent of variation in y explained by its linear relationship with x, "
-                "not the percent of predictions that are exactly correct. What response variable is being explained?"
-            )
-        if re.search(r"slope|degrees of freedom|\bdf\b|test|interval", focus):
-            return (
-                "Slope inference uses the estimated slope and its standard error, with degrees of freedom "
-                "equal to the number of paired observations minus two. What does n count in this study?"
-            )
-        return (
-            "For regression, residual e = y − ŷ, R² describes variation in y explained by x, "
-            "and slope inference uses paired observations. Which of these ideas is the active step about?"
-        )
     return None
 
 
@@ -545,40 +611,9 @@ def _local_coach_reply(message: str, context: Dict[str, Any]) -> str:
     topic_reply = _topic_socratic_reply(message, context)
     if topic_reply:
         return topic_reply
-    entries = " ".join(f"{key} {value}" for key, value in context["student_entries"].items()).lower()
-    text = f"{message} {entries}".lower()
-    topic = f"{context['topic_id']} {context['topic']} {' '.join(context.get('topic_ids', []))}".lower()
-    goal = context["goal"].lower()
-    if re.search(r"\b(?:prove|proves|proved|proven|accept h[0₀])\b", text):
-        return "A hypothesis test provides evidence, not proof that H₀ is true. What decision and evidence statement match your P-value?"
-    if re.search(r"(?:parameter-symbol|h0-symbol|ha-symbol).{0,30}(?:p̂|phat|x̄|xbar)", entries):
-        return "A hypothesis describes a population parameter; p̂ and x̄ describe a sample. Which population quantity is your hypothesis about?"
-    if re.search(r"p̂|p.hat|phat", text) and re.search(r"\bparameter\b|\bpopulation\b", text):
-        return "p describes a population proportion, while p̂ is calculated from a sample. Which of those is the hypothesis meant to describe?"
-    scenario = context["scenario"].lower()
-    is_proportion_test = (
-        ("prop" in topic or "proportion" in scenario)
-        and ("ht_" in topic or "test" in topic or "proportion test" in scenario)
-    )
-    is_sampling_check = "random" in goal or "independence" in goal or "10%" in goal
-    if "condition" in f"{goal} {message.lower()}" and is_proportion_test and not is_sampling_check:
-        if re.search(r"2samp|two[- ]sample|2[- ]sample", f"{topic} {scenario}"):
-            return "A two-proportion test uses the pooled sample proportion for its expected counts. How would you use it for each sample's success and failure checks?"
-        return "For a one-proportion test, the success and failure checks use the null proportion p₀, not p̂. Which value represents the null claim here?"
-    if re.search(r"\b(?:sigma|σ)\b", text) and ("mean" in topic or "mean" in scenario or "t-" in topic):
-        return "Distinguish the population standard deviation σ from the sample standard deviation s. Which one does this problem provide?"
-    if "misconception" in text or "setup" in text:
-        if not entries:
-            return "Start by identifying the parameter and the procedure from the scenario. What have you tried entering for this step?"
-        return "Check that your symbols describe the correct population or sample, and that your procedure matches the question. What does each symbol in your setup represent here?"
-    formula = context.get("formula_reminder") or _coach_formula(
-        context["topic_id"],
-        f"{context['goal']} {context.get('step_hint', '')} "
-        f"{context.get('step_blueprint', '')} {context.get('step_formula', '')} {message}",
-        context["scenario"],
-    )
-    goal = context["goal"].replace("?", "").strip().rstrip(":.").lower()
-    return f"{formula} How would you apply that idea to {goal}?"
+    goal = context.get("goal") or context.get("step_label") or "this step"
+    goal = str(goal).replace("?", "").strip().rstrip(":.")
+    return f"For {goal}, what information from the problem can you use to make progress?"
 
 
 _COACH_SYSTEM_PROMPT = (
@@ -599,6 +634,8 @@ async def _generate_socratic_reply(
     topic_reply = _topic_socratic_reply(user_message, context_summary)
     if topic_reply:
         return topic_reply
+    if context_summary.get("topic_id"):
+        return _local_coach_reply(user_message, context_summary)
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not gemini_key and not openai_key:
@@ -756,12 +793,11 @@ def _coach_reply_reveals_answer(problem: Dict[str, Any], reply: str) -> bool:
 def _safe_coach_fallback(message: str, context: Dict[str, Any], problem: Dict[str, Any]) -> str:
     reply = _local_coach_reply(message, context)
     if _coach_reply_reveals_answer(problem, reply):
-        goal = context["goal"].lower()
-        if "condition" in goal:
-            return "Think about the sampling design and the relevant condition. What information from the scenario would you check?"
-        if "interval" in goal or "bound" in goal:
-            return "Think about the estimate, critical value, and standard error. How do they fit together for this interval?"
-        return "Think about the procedure and the information in the scenario. Which formula or condition applies to this step?"
+        goal = str(context.get("goal") or "this step").replace("?", "").strip().rstrip(":.")
+        fallback = f"For {goal}, what information from the scenario would you check?"
+        if _coach_reply_reveals_answer(problem, fallback):
+            return "Think about the condition or goal of the active step. What information from the scenario would you check?"
+        return fallback
     return reply
 
 
