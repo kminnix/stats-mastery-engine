@@ -27,6 +27,55 @@ class CoachTests(unittest.TestCase):
             }],
         }
 
+    def test_eda_hints_follow_the_active_step(self):
+        labels = {
+            "eda_graphs": [
+                "Identify Shape and Choose Summary Measures:",
+                "Compare the Two Distributions:",
+                "Summarize the Comparison in Context:",
+            ],
+            "eda_graph_single": [
+                "Shape, Outliers and Summary Choice:",
+                "Read Center and Spread from the Plot:",
+                "Interpret Shape and Resistance in Context:",
+            ],
+            "eda_graph_compare": [
+                "Shape, Outliers and Summary Choice:",
+                "Read and Compare Center and Spread:",
+                "Context and Outlier Effect:",
+            ],
+            "drill_graph_shape": ["Shape, Outliers and Summary Choice:"],
+            "drill_graph_stats": ["Read Center and Spread from the Plot:"],
+            "drill_graph_compare": ["Context and Outlier Effect:"],
+            "eda_variables": [
+                "Identify the Individuals and Classify the Variables:",
+                "Distinguish a Parameter from a Statistic and Choose Its Symbol:",
+                "Interpret the Summary in Context:",
+            ],
+        }
+        expected = {
+            "eda_graphs": ("tail", "Q1", "outlier"),
+            "eda_graph_single": ("tail", "Q1", "outlier"),
+            "eda_graph_compare": ("tail", "Q1", "outlier"),
+            "drill_graph_shape": ("tail",),
+            "drill_graph_stats": ("Q1",),
+            "drill_graph_compare": ("outlier",),
+            "eda_variables": ("Each row", "every individual", "exact group"),
+        }
+        with TestClient(main.app) as client:
+            for topic, steps in labels.items():
+                problem = {"type": topic, "prompt": "Study the data.", "steps": [
+                    {"label": label} for label in steps
+                ]}
+                for index, phrase in enumerate(expected[topic]):
+                    with self.subTest(topic=topic, step=index):
+                        response = client.post("/api/coach/ask", json={
+                            "message": "Hint for this step", "problem": problem,
+                            "current_step": index, "student_inputs": {}, "history": [],
+                        })
+                        self.assertEqual(response.status_code, 200)
+                        self.assertIn(phrase, response.json()["reply"])
+
     def test_context_allowlists_fields_and_keeps_student_work(self):
         context = main._build_coach_context(self.problem, 0, {"condition": "I used p-hat"})
         self.assertIn("patients", context["scenario"])

@@ -770,7 +770,8 @@
             topic: skillId,
             title: title,
             count: 1,
-            mode: 'no_hints'
+            mode: 'all_hints',
+            guidance_mode: 'fading'
         });
         renderBlocksList();
     }
@@ -798,7 +799,7 @@
             return `Preview: Guided then unassisted check; repeats until mastered`;
         }
         if (block.mode === 'all_hints') {
-            return `Preview: ${questionRange(startQuestion)} (Hints ON)`;
+            return `Preview: ${questionRange(startQuestion)} (Blueprint Guidance applies)`;
         }
         if (block.mode === 'no_hints') {
             return `Preview: ${questionRange(startQuestion)} (No Hints)`;
@@ -886,7 +887,7 @@
             const modeSelect = document.createElement('select');
             [
                 { value: 'no_hints', label: '📝 Test Mode (No Hints)' },
-                { value: 'all_hints', label: '📘 Guided Practice (All Hints ON)' },
+                { value: 'all_hints', label: '📘 Practice (Guidance permitted)' },
                 { value: 'scaffold', label: '🎓 Scaffold (Hint ON -> Hint OFF; Retry on mistake)' },
                 { value: 'mastery', label: '🎯 Mastery Loop (Must solve clean without hints)' }
             ].forEach(optionData => {
@@ -898,7 +899,19 @@
             });
             modeSelect.addEventListener('change', () => updateBlockMode(block.id, modeSelect.value));
             modeLabel.appendChild(modeSelect);
-            controls.append(countLabel, modeLabel);
+            const guidanceLabel = document.createElement('label');
+            guidanceLabel.textContent = 'Blueprint Guidance: ';
+            const guidance = document.createElement('select');
+            [
+                ['walkthrough', 'Guided Walkthrough'],
+                ['fading', 'Scaffolded Fading'],
+                ['independent', 'Independent / Mastery']
+            ].forEach(([value, label]) => guidance.add(new Option(label, value)));
+            guidance.value = block.guidance_mode || 'fading';
+            guidance.addEventListener('change', () => { block.guidance_mode = guidance.value; });
+            guidanceLabel.appendChild(guidance);
+            guidanceLabel.title = 'Test mode and existing unassisted phases always suppress guidance.';
+            controls.append(countLabel, modeLabel, guidanceLabel);
 
             const loopIndicator = document.createElement('div');
             loopIndicator.className = 'problem-block-preview';
@@ -908,9 +921,10 @@
                 loopIndicator.textContent = 'Adaptive: Repeats until answered correctly with Hint OFF';
             } else {
                 loopIndicator.textContent = block.mode === 'all_hints'
-                    ? 'Guided: Hints ON for every question'
+                    ? 'Practice: Blueprint Guidance controls hints'
                     : 'Independent: Hints OFF for every question';
             }
+            loopIndicator.textContent += ' Existing no-hints and unassisted phases override Blueprint Guidance.';
 
             const preview = document.createElement('div');
             preview.className = 'problem-block-preview';

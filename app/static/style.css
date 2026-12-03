@@ -458,7 +458,11 @@ header {
 .catalog-frq-modes .catalog-level-actions {
     width: 100%;
     justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
 }
+.catalog-frq-modes .catalog-level-actions button { padding: 5px 6px !important; font-size: 0.75rem !important; }
 .level-pill {
     display: inline-flex;
     align-items: center;

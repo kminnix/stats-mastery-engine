@@ -478,10 +478,12 @@ def test_coach_unknown_assessment_does_not_bypass_lockout(classroom):
 def test_blueprint_and_coach_ui_integration(classroom):
     script = classroom.client.get("/static/app.js").text
     grapher = classroom.client.get("/static/stats_grapher.js").text
-    assert "queued?.phase === 'remediation'" in script
-    assert "misses >= 2" in script
-    assert "activeTaskState.allowHints !== false" in script
+    assert "guidanceMode === 'independent'" in script
+    assert "stepState.attemptsUsed > 0 && !stepState.earnedCredit" in script
+    assert "activeTaskState.allowHints === false" in script
     assert "box.insertBefore(blueprint, box.querySelector('.stage-input-row'))" in script
+    assert "frq-guidance-checklist" in script
+    assert "mode === 'error_blueprint' && currentFrqAttemptCount > 0" in script
     assert "window.renderSamplingCurveOverlay(overlay" in script
     assert "statisticResolved ? Number(" in script
     assert "assessment_id: activeTaskState.taskId, step_index: step" in script
@@ -557,15 +559,22 @@ const problem = {
 const attempts = [{ attemptsUsed: 0, resolved: false, earnedCredit: false }];
 const task = {
     active: true, taskType: 'assignment', allowHints: true, currentIndex: 1,
-    questionQueue: [{ topic: 'ci_prop_z', phase: 'remediation', blockIndex: 0 }],
+    questionQueue: [{ topic: 'ci_prop_z', guidance_mode: 'walkthrough', qInBlock: 0, blockIndex: 0 }],
     blockStates: [{ consecutiveStepMisses: {} }]
 };
+const modeBegin = sources.app.indexOf('function getActiveGuidanceMode()');
+const modeEnd = sources.app.indexOf('function updateGuidanceControls()', modeBegin);
+const storage = { value: null, getItem() { return this.value; } };
+const getMode = new Function('activeTaskState', 'localStorage', 'GUIDED_BLUEPRINTS_KEY',
+    sources.app.slice(modeBegin, modeEnd) + '; return getActiveGuidanceMode;')(
+    task, storage, 'guidance'
+);
 const begin = sources.app.indexOf('function updateStageBlueprint(');
 const end = sources.app.indexOf('function bindOptionalStepButtons()', begin);
 assert(begin >= 0 && end > begin);
 const update = new Function('currentProblem', 'currentStepAttemptStates', 'activeTaskState',
-    'targetedStepTopic', sources.app.slice(begin, end) + '; return updateStageBlueprint;')(
-    problem, attempts, task, () => null
+    'targetedStepTopic', 'getActiveGuidanceMode', sources.app.slice(begin, end) + '; return updateStageBlueprint;')(
+    problem, attempts, task, () => null, getMode
 );
 update(0, 'ci_prop_z');
 assert.equal(box.children[0].className, 'step-blueprint');
@@ -575,15 +584,32 @@ const badges = box.children[0].querySelector('.step-blueprint-badges');
 assert(badges.children.some(badge => badge.textContent === 'p̂'));
 badges.children[0].listeners.click();
 assert(box.children[0].querySelector('.step-blueprint-detail').textContent.includes('Sample proportion'));
-task.questionQueue[0].phase = 'guided';
-attempts[0].attemptsUsed = 2;
+task.questionQueue[0].guidance_mode = 'error_blueprint';
+update(0, 'ci_prop_z');
+assert.equal(box.children.length, 1);
+attempts[0].attemptsUsed = 1;
 update(0, 'ci_prop_z');
 assert.equal(box.children[0].className, 'step-blueprint');
 task.allowHints = false;
 update(0, 'ci_prop_z');
 assert.equal(box.children.length, 1);
 task.allowHints = true;
-task.questionQueue[0].phase = 'remediation';
+attempts[0].attemptsUsed = 1;
+attempts[0].resolved = true;
+update(0, 'ci_prop_z');
+assert.equal(box.children[0].className, 'step-blueprint');
+task.taskType = 'test';
+update(0, 'ci_prop_z');
+assert.equal(box.children.length, 1);
+task.taskType = 'assignment';
+task.allowHints = true;
+task.questionQueue[0].guidance_mode = 'fading';
+assert.equal(getMode(), 'walkthrough');
+task.questionQueue[0].qInBlock = 1;
+assert.equal(getMode(), 'independent');
+update(0, 'ci_prop_z');
+assert.equal(box.children.length, 1);
+task.questionQueue[0].guidance_mode = 'walkthrough';
 task.questionQueue[0].topic = 'ht_prop_z';
 problem.type = 'ht_prop_z';
 problem.metadata = { alpha: 0.05, alternative: '>', stat: 1.8 };
@@ -594,6 +620,10 @@ assert.equal(overlayCalls[overlayCalls.length - 1].statistic, null);
 attempts[0].resolved = true;
 update(0, 'ht_prop_z');
 assert.equal(overlayCalls[overlayCalls.length - 1].statistic, 1.8);
+task.active = false;
+assert.equal(getMode(), 'error_blueprint');
+storage.value = 'off';
+assert.equal(getMode(), 'independent');
 """
     result = subprocess.run(
         [node, "-e", script], input=json.dumps({
@@ -746,8 +776,10 @@ def test_coach_guard_and_ui_restriction(classroom, monkeypatch):
     # TestClient cannot execute JavaScript; these are UI-only, not API authorization checks.
     script = classroom.client.get("/static/app.js").text
     guard = script.split("function coachAllowed() {", 1)[1].split("\n}", 1)[0]
-    assert "activeTaskState.taskType === 'test'" in guard
-    assert "activeTaskState.allowHints === false" in guard
+    assert "getActiveGuidanceMode() !== 'independent'" in guard
+    mode = script.split("function getActiveGuidanceMode() {", 1)[1].split("\n}", 1)[0]
+    assert "activeTaskState.taskType === 'test'" in mode
+    assert "activeTaskState.allowHints === false" in mode
     send = script.split("async function sendCoachMessage(", 1)[1].split("\n}", 1)[0]
     assert "if (!coachAllowed()" in send
 
@@ -768,10 +800,18 @@ def test_frq_runner_records_score_for_corrections(classroom):
     breakdown[3]["points_earned"] = 0.75
     classroom.submit(classroom.parent["id"], 90, breakdown)
     correction = classroom.create_correction("partial_recovery", "Recovery")
+    config = deepcopy(correction["config"])
+    config["blocks"][0]["guidance_mode"] = "walkthrough"
+    config["blocks"][3]["guidance_mode"] = "independent"
+    classroom.request("PUT", f"/api/teacher/assessments/{correction['id']}", headers=classroom.teacher, json={
+        "class_id": classroom.class_id, "title": "Recovery", "type": "test_correction",
+        "parent_assessment_id": classroom.parent["id"], "config": config,
+    })
     task = next(item for item in classroom.tasks() if item["assessment_id"] == correction["id"])
     assert [(item["topic"], item["source_q"]) for item in task["missed_questions"]] == [
         ("step__ci_prop_z__1", 1), ("frq_ht_prop_1samp", 4),
     ]
+    assert [item["guidance_mode"] for item in task["missed_questions"]] == ["walkthrough", "independent"]
 
 
 def test_corrections_and_recovery_scores(classroom):

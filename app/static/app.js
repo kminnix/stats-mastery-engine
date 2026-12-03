@@ -3,6 +3,7 @@
 const STORAGE_KEY = 'qederam_state_v1';
 const ACTIVE_SESSION_KEY = 'qederam_active_session_v1';
 const ACTIVE_SESSION_VERSION = 1;
+const GUIDED_BLUEPRINTS_KEY = 'qederam_guided_blueprints';
 const urlParams = new URLSearchParams(window.location.search);
 const taskId = urlParams.get('task_id');
 
@@ -131,35 +132,42 @@ const FRQ_TOPIC_MAP = {
 };
 
 const TOPIC_REGISTRY = [
+    { id: 'eda_graph_single', title: 'Describing a Single Distribution (Graphs)', topic: 'Exploring One-Variable Data', notation: 'Median, IQR' },
+    { id: 'eda_graph_compare', title: 'Comparing Two Distributions (Graphs)', topic: 'Exploring One-Variable Data', notation: 'Median, IQR' },
+    { id: 'drill_graph_shape', title: 'Distribution Shape, Outliers & Summary Choice', topic: 'Exploring One-Variable Data', notation: 'Shape, Median, IQR' },
+    { id: 'drill_graph_stats', title: 'Reading Median, IQR & Range from Graphs', topic: 'Exploring One-Variable Data', notation: 'Median, IQR, Range' },
+    { id: 'drill_graph_compare', title: 'Comparing Graphs & Outlier Impact in Context', topic: 'Exploring One-Variable Data', notation: 'Quartiles, Mean, SD' },
+    { id: 'eda_variables', title: 'Variable Types & Parameter vs. Statistic', topic: 'Exploring One-Variable Data', notation: 'μ, x̄, p, p̂' },
+    { id: 'eda_summary', title: '1-Variable Summary Stats, IQR & Outliers (Full)', topic: 'Exploring One-Variable Data', notation: 'Q₁, Q₃, IQR' },
+    { id: 'eda_five_num', title: 'Five-Number Summary (Min, Q1, Med, Q3, Max)', topic: 'Exploring One-Variable Data', notation: 'Q₁, Q₃' },
+    { id: 'eda_iqr_fences', title: 'IQR & 1.5×IQR Outlier Boundaries', topic: 'Exploring One-Variable Data', notation: 'IQR' },
+    { id: 'eda_mean_sd', title: 'Sample Mean & Standard Deviation', topic: 'Exploring One-Variable Data', notation: 'x̄, s' },
+    { id: 'frq_eda_graphs', title: 'FRQ: Describing & Comparing Distributions (SOCS)', topic: 'Exploring One-Variable Data', notation: 'Shape, Center, Spread, Outliers' },
+    { id: 'prob_venn', title: 'Labeling Venn Diagram Regions', topic: 'Probability & Random Variables', notation: 'A only, A ∩ B, B only, Neither' },
+    { id: 'prob_addition_complement', title: 'General Addition & Complement Rules', topic: 'Probability & Random Variables', notation: 'P(A ∪ B), P(Aᶜ)' },
+    { id: 'prob_twoway', title: 'Two-Way Tables & Conditional Probability (Full)', topic: 'Probability & Random Variables', notation: 'P(A | B)' },
+    { id: 'prob_marginal_joint', title: 'Marginal & Joint Probabilities', topic: 'Probability & Random Variables', notation: 'P(A), P(A ∩ B)' },
+    { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Probability & Random Variables', notation: 'P(A | B)' },
+    { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Probability & Random Variables', notation: 'E(X), σ_X' },
+    { id: 'rv_transform_combine', title: 'Transforming & Combining Random Variables (Full)', topic: 'Probability & Random Variables', notation: 'μ, σ' },
+    { id: 'rv_transform', title: 'Linear Transformation (a + bX)', topic: 'Probability & Random Variables', notation: 'a + bX' },
+    { id: 'rv_combine', title: 'Combining Independent Random Variables (X ± Y)', topic: 'Probability & Random Variables', notation: 'X ± Y' },
+    { id: 'prob_binom_geom', title: 'Binomial & Geometric Distributions', topic: 'Probability & Random Variables', notation: 'Binom(n, p), Geom(p)' },
+    { id: 'prob_venn_full', title: 'General Probability, Venn Diagrams & Conditional Rules (Full)', topic: 'Probability & Random Variables', notation: 'P(A ∪ B), P(A | B)' },
+    { id: 'prob_venn_cond', title: 'Conditional Probability & Independence (Venn)', topic: 'Probability & Random Variables', notation: 'P(A | B)' },
+    { id: 'prob_discrete_rv_missing', title: 'Discrete-RV Missing Probability', topic: 'Probability & Random Variables', notation: 'P(X = x)' },
+    { id: 'prob_discrete_rv_mean', title: 'Discrete-RV Expected Value', topic: 'Probability & Random Variables', notation: 'E(X)' },
+    { id: 'prob_discrete_rv_sd', title: 'Discrete-RV Standard Deviation', topic: 'Probability & Random Variables', notation: 'σ_X' },
     { id: 'random', title: 'All Normal Types (Mixed)', topic: 'Normal Distributions', notation: 'Normal(μ, σ)' },
     { id: 'between', title: 'Between Bounds P(a < X < b)', topic: 'Normal Distributions', notation: 'P(a < X < b)' },
     { id: 'left_tail', title: 'Left Tail Cumulative Area', topic: 'Normal Distributions', notation: 'P(X < b)' },
     { id: 'right_tail', title: 'Right Tail Cumulative Area', topic: 'Normal Distributions', notation: 'P(X > a)' },
     { id: 'inverse', title: 'Inverse Cutoffs & Percentiles', topic: 'Normal Distributions', notation: 'x = μ + zσ' },
-    { id: 'eda_summary', title: '1-Variable Summary Stats, IQR & Outliers (Full)', topic: 'Exploring Data & Probability Rules', notation: 'Q₁, Q₃, IQR' },
-    { id: 'eda_five_num', title: 'Five-Number Summary (Min, Q1, Med, Q3, Max)', topic: 'Exploring Data & Probability Rules', notation: 'Q₁, Q₃' },
-    { id: 'eda_iqr_fences', title: 'IQR & 1.5×IQR Outlier Fences', topic: 'Exploring Data & Probability Rules', notation: 'IQR' },
-    { id: 'eda_mean_sd', title: 'Sample Mean & Standard Deviation', topic: 'Exploring Data & Probability Rules', notation: 'x̄, s' },
-    { id: 'rv_transform_combine', title: 'Transforming & Combining Random Variables (Full)', topic: 'Exploring Data & Probability Rules', notation: 'μ, σ' },
-    { id: 'rv_transform', title: 'Linear Transformation (a + bX)', topic: 'Exploring Data & Probability Rules', notation: 'a + bX' },
-    { id: 'rv_combine', title: 'Combining Independent Random Variables (X ± Y)', topic: 'Exploring Data & Probability Rules', notation: 'X ± Y' },
-    { id: 'prob_twoway', title: 'Two-Way Tables & Conditional Probability (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
-    { id: 'prob_marginal_joint', title: 'Marginal & Joint Probabilities', topic: 'Exploring Data & Probability Rules', notation: 'P(A), P(A ∩ B)' },
-    { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
-    { id: 'empirical_rule', title: 'Empirical Rule (68-95-99.7) & z-Score Standing', topic: 'Exploring Data & Probability Rules', notation: '68-95-99.7' },
-    { id: 'prob_venn', title: 'General Probability, Venn Diagrams & Conditional Rules (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A ∪ B), P(A | B)' },
-    { id: 'prob_venn_label', title: 'Labeling Venn Diagram Regions', topic: 'Exploring Data & Probability Rules', notation: 'A only, A ∩ B, B only, Neither' },
-    { id: 'prob_venn_union', title: 'General Addition & Complement Rules', topic: 'Exploring Data & Probability Rules', notation: 'P(A ∪ B), P(Aᶜ)' },
-    { id: 'prob_venn_cond', title: 'Conditional Probability & Independence (Venn)', topic: 'Exploring Data & Probability Rules', notation: 'P(A | B)' },
-    { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Random Variables & Probability Distributions', notation: 'E(X), σ_X' },
-    { id: 'prob_discrete_rv_missing', title: 'Discrete-RV Missing Probability', topic: 'Random Variables & Probability Distributions', notation: 'P(X = x)' },
-    { id: 'prob_discrete_rv_mean', title: 'Discrete-RV Expected Value', topic: 'Random Variables & Probability Distributions', notation: 'E(X)' },
-    { id: 'prob_discrete_rv_sd', title: 'Discrete-RV Standard Deviation', topic: 'Random Variables & Probability Distributions', notation: 'σ_X' },
-    { id: 'prob_binom_geom', title: 'Binomial & Geometric Distributions', topic: 'Random Variables & Probability Distributions', notation: 'Binom(n, p), Geom(p)' },
-    { id: 'sampling_dist', title: 'Sampling Distributions for x̄ and p̂', topic: 'Sampling Distributions (CLT)', notation: 'x̄, p̂' },
-    { id: 'study_design', title: 'Sampling Methods, Bias & Experimental Design (Full)', topic: 'Sampling & Experimental Design', notation: 'Sampling, Random Assignment' },
-    { id: 'study_sampling', title: 'Identifying Sampling & Experimental Designs', topic: 'Sampling & Experimental Design', notation: 'Sampling, Design' },
-    { id: 'study_scope', title: 'Scope of Inference (Generalization vs. Causation)', topic: 'Sampling & Experimental Design', notation: 'Inference' },
+    { id: 'empirical_rule', title: 'Empirical Rule (68-95-99.7) & z-Score Standing', topic: 'Normal Distributions', notation: '68-95-99.7' },
+    { id: 'study_design_full', title: 'Sampling Methods, Bias & Experimental Design (Full)', topic: 'Sampling, Experiments & Sampling Distributions', notation: 'Sampling, Random Assignment' },
+    { id: 'study_design_type', title: 'Identifying Sampling & Experimental Designs', topic: 'Sampling, Experiments & Sampling Distributions', notation: 'Sampling, Design' },
+    { id: 'study_scope_inference', title: 'Scope of Inference (Generalization vs. Causation)', topic: 'Sampling, Experiments & Sampling Distributions', notation: 'Inference' },
+    { id: 'sampling_dist', title: 'Sampling Distributions for x̄ and p̂', topic: 'Sampling, Experiments & Sampling Distributions', notation: 'x̄, p̂' },
     { id: 'drill_proc_ci_prop', title: 'Naming the Procedure (Intervals for p)', topic: 'Confidence Intervals for Proportions (p)', notation: 'z-Interval' },
     { id: 'cond_check_prop', title: 'Checking Conditions for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'Random, 10%, Large Counts' },
     { id: 'drill_se_prop', title: 'Standard Error for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'SE = √(p̂(1 − p̂)/n)' },
@@ -226,11 +234,12 @@ const TOPIC_REGISTRY = [
 ];
 
 const ADVANCED_SUPPORTED_TOPICS = new Set([
-    'eda_summary', 'eda_mean_sd', 'prob_twoway', 'prob_conditional',
+    'eda_graphs', 'eda_graph_single', 'eda_graph_compare', 'drill_graph_shape', 'drill_graph_stats',
+    'drill_graph_compare', 'eda_variables', 'eda_summary', 'eda_mean_sd', 'prob_twoway', 'prob_conditional',
     'prob_marginal_joint', 'prob_discrete_rv', 'prob_discrete_rv_missing',
     'prob_discrete_rv_mean', 'prob_discrete_rv_sd', 'empirical_rule',
-    'prob_venn', 'prob_venn_cond', 'type_errors',
-    'study_design', 'study_sampling', 'study_scope',
+    'prob_venn', 'prob_venn_full', 'prob_venn_cond', 'type_errors',
+    'study_design', 'study_sampling', 'study_scope', 'study_design_full', 'study_design_type', 'study_scope_inference',
     'rv_transform_combine', 'rv_transform', 'rv_combine',
     'prob_binom_geom', 'sampling_dist',
     'random', 'between', 'left_tail', 'right_tail', 'inverse',
@@ -315,6 +324,47 @@ function getActiveReadingDifficulty() {
     return question?.reading_difficulty || activeTaskState.currentBlock?.reading_difficulty || 'standard';
 }
 
+function getActiveGuidanceMode() {
+    if (!activeTaskState.active) {
+        return localStorage.getItem(GUIDED_BLUEPRINTS_KEY) === 'off' ? 'independent' : 'error_blueprint';
+    }
+    if (activeTaskState.taskType === 'test' || activeTaskState.assessmentHintsDisabled ||
+        activeTaskState.allowHints === false) return 'independent';
+    const question = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
+    const mode = question?.guidance_mode || activeTaskState.currentBlock?.guidance_mode || 'error_blueprint';
+    if (mode === 'fading') return (question?.qInBlock ?? 0) === 0 ? 'walkthrough' : 'independent';
+    return mode === 'walkthrough' || mode === 'independent' ? mode : 'error_blueprint';
+}
+
+function updateGuidanceControls() {
+    const toggle = document.getElementById('guidance-toggle');
+    if (toggle) {
+        const enabled = localStorage.getItem(GUIDED_BLUEPRINTS_KEY) !== 'off';
+        toggle.hidden = activeTaskState.active;
+        toggle.textContent = enabled ? 'Guided Blueprints: ON' : 'Independent (No Blueprints)';
+        toggle.setAttribute('aria-pressed', String(enabled));
+    }
+    const mode = getActiveGuidanceMode();
+    document.querySelectorAll('#multi-stage-panel .stage-box').forEach((box, idx) => {
+        const hint = box.querySelector('.stage-hint');
+        if (hint) hint.hidden = mode === 'independent';
+        const conclusion = box.querySelector('#frq-conclusion-input');
+        if (conclusion) conclusion.placeholder = mode === 'independent'
+            ? 'Write your conclusion in context...'
+            : 'Write your conclusion in context (compare P-value to α, state decision on H₀, and state evidence in context)...';
+        if (currentProblem?.steps && currentStepAttemptStates[idx]) updateStageBlueprint(idx, state.selectedTopic);
+    });
+    updateFrqGuidance();
+    updateCoachAvailability();
+}
+
+function toggleGuidedBlueprints() {
+    if (activeTaskState.active) return;
+    const enabled = localStorage.getItem(GUIDED_BLUEPRINTS_KEY) !== 'off';
+    localStorage.setItem(GUIDED_BLUEPRINTS_KEY, enabled ? 'off' : 'on');
+    updateGuidanceControls();
+}
+
 function updateActiveLevelBadge() {
     const badge = document.getElementById('active-level-badge');
     if (!badge) return;
@@ -323,7 +373,8 @@ function updateActiveLevelBadge() {
         return;
     }
     const difficulty = getActiveReadingDifficulty();
-    badge.textContent = difficulty === 'advanced' ? 'Applied' : 'Guided';
+    const frq = state.selectedTopic.startsWith('frq_');
+    badge.textContent = `${frq ? 'FRQ ' : ''}${difficulty === 'advanced' ? 'Apply' : 'Compute'}`;
     badge.classList.toggle('level-2', difficulty === 'advanced');
     badge.hidden = false;
 }
@@ -366,6 +417,12 @@ function applyStudentToolPermissions(policy = {}) {
 window.applyStudentToolPermissions = applyStudentToolPermissions;
 
 const LEGACY_TOPIC_TITLES = {
+    eda_graphs: 'Comparing Two Distributions (Graphs)',
+    prob_venn_label: 'Labeling Venn Diagram Regions',
+    prob_venn_union: 'General Addition & Complement Rules',
+    study_design: 'Sampling Methods, Bias & Experimental Design (Full)',
+    study_sampling: 'Identifying Sampling & Experimental Designs',
+    study_scope: 'Scope of Inference (Generalization vs. Causation)',
     chi_two_way: 'Chi-Square Test of Independence / Homogeneity',
     ht_prop_hypo: 'Stating Hypotheses for Proportions',
     ht_mean_hypo: 'Stating Hypotheses for Means'
@@ -482,15 +539,29 @@ function renderTopicCatalog() {
             title.textContent = topic.title;
 
             const frqTopicId = FRQ_TOPIC_MAP[topic.id];
-            if (frqTopicId) {
+            if (topic.id === 'frq_eda_graphs') {
+                const actions = document.createElement('div');
+                actions.className = 'catalog-level-actions';
+                [['FRQ Compute', 'standard'], ['FRQ Apply', 'advanced']].forEach(([label, difficulty]) => {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = difficulty === 'advanced' ? 'btn-primary catalog-level-btn' : 'btn-secondary catalog-level-btn';
+                    button.textContent = label;
+                    button.addEventListener('click', () =>
+                        startPracticingTopic(topic.id, topic.title, difficulty, true)
+                    );
+                    actions.appendChild(button);
+                });
+                row.append(title, actions);
+            } else if (frqTopicId) {
                 row.classList.add('catalog-frq-modes');
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
                 [
-                    ['btn-secondary catalog-level-btn', 'Guided', 'Guided practice', topic.id, 'standard', false],
-                    ['btn-primary catalog-level-btn', 'Applied', 'Applied practice', topic.id, 'advanced', false],
-                    ['btn-secondary catalog-level-btn', 'FRQ Guided', 'Guided free-response practice', frqTopicId, 'standard', true],
-                    ['btn-primary catalog-level-btn', 'FRQ Applied', 'Applied free-response practice', frqTopicId, 'advanced', true]
+                    ['btn-secondary catalog-level-btn', 'Compute', 'Compute practice', topic.id, 'standard', false],
+                    ['btn-primary catalog-level-btn', 'Apply', 'Apply practice', topic.id, 'advanced', false],
+                    ['btn-secondary catalog-level-btn', 'FRQ Compute', 'Compute free-response practice', frqTopicId, 'standard', true],
+                    ['btn-primary catalog-level-btn', 'FRQ Apply', 'Apply free-response practice', frqTopicId, 'advanced', true]
                 ].forEach(([className, label, tooltip, selectedTopicId, difficulty, isFrqMode]) => {
                     const button = document.createElement('button');
                     button.type = 'button';
@@ -507,8 +578,8 @@ function renderTopicCatalog() {
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
                 [
-                    ['btn-secondary catalog-level-btn', 'Guided', 'Explicit setup and direct notation', 'standard'],
-                    ['btn-primary catalog-level-btn', 'Applied', 'Real-world context, tables, and implied setup', 'advanced']
+                    ['btn-secondary catalog-level-btn', 'Compute', 'Explicit setup and direct notation', 'standard'],
+                    ['btn-primary catalog-level-btn', 'Apply', 'Real-world context, tables, and implied setup', 'advanced']
                 ].forEach(([className, label, tooltip, difficulty]) => {
                     const button = document.createElement('button');
                     button.type = 'button';
@@ -525,7 +596,7 @@ function renderTopicCatalog() {
                 const practiceButton = document.createElement('button');
                 practiceButton.type = 'button';
                 practiceButton.className = 'btn-primary btn-sm catalog-practice-btn';
-                practiceButton.textContent = 'Practice →';
+                practiceButton.textContent = 'Compute';
                 practiceButton.addEventListener('click', () =>
                     startPracticingTopic(topic.id, topic.title, 'standard', false)
                 );
@@ -608,6 +679,7 @@ function switchPracticeView(targetView, skipHistoryPush = false, shouldPersist =
     });
     updateCoachAvailability();
     updateActiveLevelBadge();
+    updateGuidanceControls();
     if (targetView === 'tasks' && !skipHistoryPush && typeof fetchStudentTasks === 'function') {
         fetchStudentTasks();
     } else if (targetView === 'catalog') {
@@ -677,6 +749,7 @@ function startPracticingTopic(topicId, title, difficulty = 'standard', frqMode =
 
 function updateTaskRunnerUI() {
     updateActiveLevelBadge();
+    updateGuidanceControls();
     const banner = document.getElementById('task-runner-banner');
     const topicsButton = document.getElementById('nav-topics-btn');
     const tasksButton = document.getElementById('nav-tasks-btn');
@@ -721,12 +794,12 @@ function updateTaskRunnerUI() {
             badges.push(`<span class="badge">🩹 Test Corrections (${scopeLabel})</span>`);
         }
         if (activeTaskState.blockMode === 'scaffold') {
-            badges.push(`<span class="badge" style="background: #e0f2fe; color: #0369a1;">🎓 Scaffolded (${activeTaskState.allowHints ? 'Guided: Hints ON' : 'Independent: Hints OFF'})</span>`);
+            badges.push(`<span class="badge" style="background: #e0f2fe; color: #0369a1;">🎓 Scaffolded (${getActiveGuidanceMode() === 'independent' ? 'Hints OFF' : 'Hints ON'})</span>`);
         } else if (activeTaskState.blockMode === 'mastery') {
             const attempt = Math.max(1, activeTaskState.masteryAttempts);
-            badges.push(`<span class="badge" style="background: #f3e8ff; color: #6b21a8;">🎯 Mastery Mode (Attempt ${attempt} of ${activeTaskState.maxMasteryAttempts} max) • [${activeTaskState.allowHints ? 'Step 1: Guided' : 'Step 2: Unassisted Test'}]</span>`);
+            badges.push(`<span class="badge" style="background: #f3e8ff; color: #6b21a8;">🎯 Mastery Mode (Attempt ${attempt} of ${activeTaskState.maxMasteryAttempts} max) • [${getActiveGuidanceMode() === 'independent' ? 'Hints OFF' : 'Hints ON'}]</span>`);
         } else if (activeTaskState.blockMode === 'all_hints') {
-            badges.push('<span class="badge" style="background: #dbeafe; color: #1e40af;">📘 Practice (Hints ON)</span>');
+            badges.push(`<span class="badge" style="background: #dbeafe; color: #1e40af;">📘 Practice (Hints ${getActiveGuidanceMode() === 'independent' ? 'OFF' : 'ON'})</span>`);
         }
         modeBadges.innerHTML = badges.join('');
         const item = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
@@ -1216,6 +1289,10 @@ async function startStudentTask(task) {
             if (!['scaffold', 'mastery', 'all_hints', 'no_hints'].includes(block.mode)) {
                 throw new Error('This task contains a block with an unsupported practice mode.');
             }
+            if (block.guidance_mode !== undefined &&
+                !['walkthrough', 'fading', 'independent', 'error_blueprint'].includes(block.guidance_mode)) {
+                throw new Error('This task contains a block with an unsupported blueprint guidance mode.');
+            }
             const parsedCount = parseInt(block.count, 10);
             if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 50) {
                 throw new Error('This task contains an invalid question count.');
@@ -1246,6 +1323,7 @@ async function startStudentTask(task) {
                     step_label: block.step_label,
                     fallback_guided: block.fallback_guided,
                     reading_difficulty: block.reading_difficulty || 'standard',
+                    guidance_mode: block.guidance_mode,
                     allow_frq_conclusion: Boolean(block.allow_frq_conclusion),
                     frq_retry_mode: block.frq_retry_mode || 'revision'
                 });
@@ -1260,9 +1338,15 @@ async function startStudentTask(task) {
             if (!question || !supportedTopics.has(question.topic)) {
                 throw new Error('This task contains a question for an unsupported topic.');
             }
+            if (question.guidance_mode !== undefined &&
+                !['walkthrough', 'fading', 'independent', 'error_blueprint'].includes(question.guidance_mode)) {
+                throw new Error('This task contains a question with an unsupported blueprint guidance mode.');
+            }
             questionQueue.push({
                 topic: question.topic,
                 reading_difficulty: question.reading_difficulty || 'standard',
+                guidance_mode: question.guidance_mode,
+                qInBlock: question.qInBlock,
                 allow_hints: typeof question.allow_hints === 'boolean'
                     ? question.allow_hints
                     : task.config?.allow_hints !== false && task.allow_hints !== false,
@@ -1928,6 +2012,7 @@ function triggerKaTeX(element) {
 function coachAllowed() {
     return getActivePracticeView() === 'practice' &&
         activeStudentToolPolicy.allow_tutor !== false &&
+        getActiveGuidanceMode() !== 'independent' &&
         !(activeTaskState.active && activeTaskState.disableCoach);
 }
 
@@ -2416,10 +2501,11 @@ async function loadProblem(problemToRender = null) {
             const isChiSquare = topic.startsWith('chi_');
             const isRegression = topic.startsWith('reg_');
             const isStudyDesign = topic.startsWith('study_');
-            const isInferenceDrill = topic.startsWith('cond_') || topic.startsWith('drill_');
-            const isFoundations = topic.startsWith('eda_') || topic.startsWith('rv_') ||
-                ['prob_twoway', 'prob_marginal_joint', 'prob_conditional', 'prob_venn',
-                    'prob_venn_label', 'prob_venn_union', 'prob_venn_cond',
+            const isGraphDrill = topic.startsWith('drill_graph_');
+            const isInferenceDrill = topic.startsWith('cond_') || (topic.startsWith('drill_') && !isGraphDrill);
+            const isFoundations = topic.startsWith('eda_') || topic.startsWith('rv_') || isGraphDrill ||
+                ['prob_twoway', 'prob_marginal_joint', 'prob_conditional', 'prob_venn', 'prob_venn_full',
+                    'prob_venn_label', 'prob_venn_union', 'prob_addition_complement', 'prob_venn_cond',
                     'empirical_rule', 'type_errors'].includes(topic);
             const isProbSampling = topic.startsWith('prob_') || topic.startsWith('sampling_');
             const problemTopic = isHypothesisTest || isChiSquare || isRegression
@@ -2890,6 +2976,14 @@ function insertFrqInlineCalculation(input) {
     return true;
 }
 
+function updateFrqGuidance() {
+    const checklist = document.getElementById('frq-guidance-checklist');
+    if (!checklist) return;
+    const mode = getActiveGuidanceMode();
+    checklist.hidden = mode !== 'walkthrough' &&
+        !(mode === 'error_blueprint' && currentFrqAttemptCount > 0 && !currentFrqEvaluation?.passed);
+}
+
 function renderFullFrqUI(container) {
     if (!pendingActiveSessionRestore) {
         currentFrqAttemptCount = 0;
@@ -2897,6 +2991,15 @@ function renderFullFrqUI(container) {
     }
     container.classList.add('full-frq-workspace');
     container.style.display = 'grid';
+    const checklist = document.createElement('section');
+    checklist.id = 'frq-guidance-checklist';
+    checklist.className = 'step-blueprint';
+    checklist.style.gridColumn = '1 / -1';
+    checklist.textContent = currentProblem.type === 'frq_eda_graphs'
+        ? 'Step Blueprint: Describe shape and unusual features, center, spread, and context.'
+        : 'Step Blueprint: State the parameter and question; plan the procedure and conditions; show calculations; conclude in context.';
+    container.appendChild(checklist);
+    updateFrqGuidance();
     const toolbarRow = document.createElement('div');
     toolbarRow.className = 'frq-notation-toolbar';
     const symbolBar = document.createElement('div');
@@ -3035,10 +3138,16 @@ async function submitFullFrqResponse() {
         if (!response.ok) throw new Error(result.detail || `FRQ evaluation failed (${response.status}).`);
         currentFrqAttemptCount += 1;
         currentFrqEvaluation = result;
+        updateFrqGuidance();
         feedback.replaceChildren();
         const rubric = document.createElement('div');
         rubric.className = 'frq-rubric-results';
-        const sectionTitles = {
+        const sectionTitles = currentProblem.type === 'frq_eda_graphs' ? {
+            shape: 'Shape & Outliers',
+            center: 'Center Comparison / Value',
+            spread: 'Spread Comparison / Value',
+            context: 'Contextual Integration'
+        } : {
             state: currentProblem.data?.is_test ? 'Parameter & Hypotheses' : 'Parameter & Confidence Level',
             plan: 'Procedure & Conditions',
             do: 'Calculations & Results',
@@ -3067,9 +3176,13 @@ async function submitFullFrqResponse() {
         exemplar.hidden = false;
         exemplar.replaceChildren();
         const exemplarHeading = document.createElement('h3');
-        exemplarHeading.textContent = 'Exemplar: State, Plan, Do, Conclude';
+        exemplarHeading.textContent = currentProblem.type === 'frq_eda_graphs'
+            ? 'Exemplar: Describing Distributions' : 'Exemplar: State, Plan, Do, Conclude';
         exemplar.appendChild(exemplarHeading);
-        [['state', 'State'], ['plan', 'Plan'], ['do', 'Do'], ['conclude', 'Conclude']].forEach(([key, title]) => {
+        const exemplarSections = currentProblem.type === 'frq_eda_graphs'
+            ? [['response', 'SOCS in Context']]
+            : [['state', 'State'], ['plan', 'Plan'], ['do', 'Do'], ['conclude', 'Conclude']];
+        exemplarSections.forEach(([key, title]) => {
             if (!result.exemplar?.[key]) return;
             const heading = document.createElement('h4');
             heading.textContent = title;
@@ -3160,11 +3273,7 @@ function renderMultiStageUI(topic) {
         };
     });
     updateCurrentTopicName();
-    const showHints = !isTest && (
-        topic.startsWith('chi_') ||
-        !activeTaskState.active ||
-        activeTaskState.allowHints !== false
-    );
+    const showHints = getActiveGuidanceMode() !== 'independent';
 
     currentProblem.steps.forEach((step, idx) => {
         const vennDefinitions = step.inputs || step.fields || [];
@@ -3467,7 +3576,9 @@ function renderMultiStageUI(topic) {
             const textarea = document.createElement('textarea');
             textarea.id = 'frq-conclusion-input';
             textarea.rows = 3;
-            textarea.placeholder = 'Write your conclusion in context (compare P-value to α, state decision on H₀, and state evidence in context)...';
+            textarea.placeholder = showHints
+                ? 'Write your conclusion in context (compare P-value to α, state decision on H₀, and state evidence in context)...'
+                : 'Write your conclusion in context...';
             textarea.style.cssText = 'display:block;width:100%;max-width:700px;margin:8px 0;';
             textarea.disabled = (idx > 0 && !isTest) || stepState.resolved;
             const check = document.createElement('button');
@@ -3876,13 +3987,10 @@ function updateStageBlueprint(idx, topic) {
     if (!box || !stepState) return;
     box.querySelector('.step-blueprint')?.remove();
     const queued = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
-    const blockState = queued?.blockIndex === undefined ? null : activeTaskState.blockStates[queued.blockIndex];
     const key = queued?.blueprintStepKey || targetedStepTopic(queued?.topic || '', idx) || `${queued?.topic}#${idx + 1}`;
-    const misses = stepState.attemptsUsed - (stepState.resolved && stepState.earnedCredit ? 1 : 0);
-    const hintsAllowed = !activeTaskState.active ||
-        (activeTaskState.taskType !== 'test' && activeTaskState.allowHints !== false && !activeTaskState.assessmentHintsDisabled);
-    if (!hintsAllowed || !(queued?.phase === 'remediation' ||
-        (blockState?.consecutiveStepMisses?.[key] || 0) >= 2 || misses >= 2)) return;
+    const guidanceMode = getActiveGuidanceMode();
+    if (guidanceMode === 'independent' ||
+        (guidanceMode !== 'walkthrough' && !(stepState.attemptsUsed > 0 && !stepState.earnedCredit))) return;
 
     const match = /^step__(.+)__(\d+)$/.exec(key);
     const sourceTopic = match ? match[1] : (queued?.topic || topic || '');
@@ -3902,9 +4010,14 @@ function updateStageBlueprint(idx, topic) {
         currentProblem.type, topic
     ].filter(Boolean).join(' ').toLowerCase();
     const isChi = /chi|χ²|χ2/.test(modelTopic);
-    const existingGuidance = [step.blueprint, step.hint, step.formula]
+    const existingGuidance = [step.blueprint, step.formula]
         .find(value => typeof value === 'string' && value.trim());
-    const formulaText = existingGuidance || stepBlueprint(modelTopic, label || '', stepMetadata);
+    const topicBlueprint = stepBlueprint(modelTopic, label || '', stepMetadata);
+    const formulaText = (/eda_graph(?:s|_single|_compare)|drill_graph_|eda_variables/.test(modelTopic)
+        ? topicBlueprint : existingGuidance || topicBlueprint || step.hint) ||
+        (getStageInputDefinitions(step).some(isSelectDefinition)
+            ? 'Identify the choice that fits the step and the scenario.'
+            : 'Identify the quantities and procedure needed for this step.');
     const variables = stepBlueprintVariables(modelTopic, label || '', stepMetadata);
     if (!formulaText && !variables.length) return;
 
@@ -3968,8 +4081,22 @@ function stepBlueprint(topic, label, stepMetadata = '') {
     const topicText = topic.toLowerCase();
     const details = `${text} ${stepMetadata.toLowerCase()}`;
     const isTwoWay = /prob_twoway|prob_marginal_joint|prob_conditional/.test(topicText);
-    const isVenn = /prob_venn/.test(topicText);
+    const isVenn = /prob_venn|prob_addition_complement/.test(topicText);
 
+    if (/drill_graph_stats/.test(topicText) ||
+        (/eda_graph(?:s|_single|_compare)/.test(topicText) && /read.*(?:center|spread)/.test(details))) {
+        return 'IQR = Q3 − Q1; Range = Max − Min. Count frequencies to locate the median bin.';
+    }
+    if (/drill_graph_compare/.test(topicText) ||
+        (/eda_graph(?:s|_single|_compare)/.test(topicText) && /context|resistance|outlier effect/.test(details))) {
+        return 'Compare quartiles in context; outliers pull the mean toward the tail and can increase SD.';
+    }
+    if (/eda_graph(?:s|_single|_compare)|drill_graph_shape/.test(topicText)) {
+        return 'Skewed → Median & IQR; Symmetric → Mean & SD.';
+    }
+    if (/eda_variables/.test(topicText)) {
+        return 'Population → Parameter (μ, p); Sample → Statistic (x̄, p̂).';
+    }
     if (isTwoWay) {
         return /conditional|independence|given|cond_prob/.test(`${topicText} ${details}`)
             ? 'Conditional: P(A | B) = P(A and B) / P(B) = (Joint Cell) / (Condition Total); Independent iff P(A | B) = P(A).'
@@ -4067,12 +4194,24 @@ function stepBlueprintVariables(topic, label, stepMetadata = '') {
     const topicText = topic.toLowerCase();
     const details = `${label} ${stepMetadata}`.toLowerCase();
     const conditional = /conditional|independence|given|venn_cond/.test(`${topicText} ${details}`);
+    if (/drill_graph_stats/.test(topicText)) {
+        return [['Median', 'Middle observation'], ['IQR', 'Q3 minus Q1'], ['Range', 'Maximum minus minimum']];
+    }
+    if (/drill_graph_compare/.test(topicText)) {
+        return [['Quartiles', 'Compare corresponding positions'], ['Mean', 'Pulled toward an outlier'], ['SD', 'Non-resistant measure of spread']];
+    }
+    if (/eda_graph(?:s|_single|_compare)|drill_graph_shape/.test(topicText)) {
+        return [['Median', 'Resistant measure of center'], ['IQR', 'Resistant measure of spread'], ['Shape', 'Skewed or roughly symmetric']];
+    }
+    if (/eda_variables/.test(topicText)) {
+        return [['μ / x̄', 'Population mean / sample mean'], ['p / p̂', 'Population proportion / sample proportion'], ['Variable', 'Categorical or quantitative']];
+    }
     if (/prob_twoway|prob_marginal_joint|prob_conditional/.test(topicText)) {
         return conditional
             ? [['P(A|B)', 'Conditional probability'], ['P(A)', 'Marginal probability'], ['N', 'Grand total']]
             : [['N', 'Grand total'], ['P(A)', 'Marginal probability'], ['P(A ∩ B)', 'Joint probability']];
     }
-    if (/prob_venn/.test(topicText)) {
+    if (/prob_venn|prob_addition_complement/.test(topicText)) {
         return conditional
             ? [['P(A|B)', 'Conditional probability'], ['P(A ∩ B)', 'Intersection probability'], ['P(B)', 'Probability of event B']]
             : [['P(A)', 'Probability of event A'], ['P(B)', 'Probability of event B'], ['P(A ∩ B)', 'Intersection probability']];
@@ -4185,7 +4324,7 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
 
     const nextBtn = document.getElementById('next-btn');
     const showSolution = !isTest;
-    if (!isSuccess && showSolution) {
+    if (showSolution && (!isSuccess || getActiveGuidanceMode() === 'independent')) {
         if (!activeTaskState.active) feedback.innerHTML += ' Full derivation:';
         const solCard = document.getElementById('solution-card');
         const solContent = document.getElementById('solution-content');
@@ -4259,7 +4398,9 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
             blueprintStepKey: drill?.key,
             fallback_guided: Boolean(drill?.fallback),
             reading_difficulty: completedQuestion.reading_difficulty || 'standard',
-            allow_frq_conclusion: completedQuestion.allow_frq_conclusion
+            guidance_mode: completedQuestion.guidance_mode,
+            allow_frq_conclusion: completedQuestion.allow_frq_conclusion,
+            frq_retry_mode: completedQuestion.frq_retry_mode
         });
         const discardRemainingBlockQuestions = () => {
             const retained = activeTaskState.questionQueue

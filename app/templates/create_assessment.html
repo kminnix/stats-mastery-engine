@@ -351,34 +351,42 @@
     };
 
     const ASSESSABLE_SKILLS = [
+        { id: 'eda_graph_single', title: 'Describing a Single Distribution (Graphs)', topic: 'Exploring One-Variable Data', notation: 'Median, IQR' },
+        { id: 'eda_graph_compare', title: 'Comparing Two Distributions (Graphs)', topic: 'Exploring One-Variable Data', notation: 'Median, IQR' },
+        { id: 'drill_graph_shape', title: 'Distribution Shape, Outliers & Summary Choice', topic: 'Exploring One-Variable Data', notation: 'Shape, Median, IQR' },
+        { id: 'drill_graph_stats', title: 'Reading Median, IQR & Range from Graphs', topic: 'Exploring One-Variable Data', notation: 'Median, IQR, Range' },
+        { id: 'drill_graph_compare', title: 'Comparing Graphs & Outlier Impact in Context', topic: 'Exploring One-Variable Data', notation: 'Quartiles, Mean, SD' },
+        { id: 'eda_variables', title: 'Variable Types & Parameter vs. Statistic', topic: 'Exploring One-Variable Data', notation: '\\mu, \\bar{x}, p, \\hat{p}' },
+        { id: 'eda_summary', title: '1-Variable Summary Stats, IQR & Outliers (Full)', topic: 'Exploring One-Variable Data', notation: 'Q_1, Q_3, IQR' },
+        { id: 'eda_five_num', title: 'Five-Number Summary (Min, Q1, Med, Q3, Max)', topic: 'Exploring One-Variable Data', notation: 'Q_1, Q_3' },
+        { id: 'eda_iqr_fences', title: 'IQR & 1.5×IQR Outlier Boundaries', topic: 'Exploring One-Variable Data', notation: 'IQR' },
+        { id: 'eda_mean_sd', title: 'Sample Mean & Standard Deviation', topic: 'Exploring One-Variable Data', notation: '\\bar{x}, s' },
+        { id: 'frq_eda_graphs', title: 'FRQ: Describing & Comparing Distributions (SOCS)', topic: 'Exploring One-Variable Data', notation: 'Shape, Center, Spread, Outliers' },
+        { id: 'prob_venn', title: 'Labeling Venn Diagram Regions', topic: 'Probability & Random Variables', notation: 'A only, A ∩ B, B only, Neither' },
+        { id: 'prob_addition_complement', title: 'General Addition & Complement Rules', topic: 'Probability & Random Variables', notation: 'P(A \\cup B), P(A^c)' },
+        { id: 'prob_twoway', title: 'Two-Way Tables & Conditional Probability (Full)', topic: 'Probability & Random Variables', notation: 'P(A \\mid B)' },
+        { id: 'prob_marginal_joint', title: 'Marginal & Joint Probabilities', topic: 'Probability & Random Variables', notation: 'P(A), P(A \\cap B)' },
+        { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Probability & Random Variables', notation: 'P(A \\mid B)' },
+        { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Probability & Random Variables', notation: 'E(X), σ_X' },
+        { id: 'rv_transform_combine', title: 'Transforming & Combining Random Variables (Full)', topic: 'Probability & Random Variables', notation: '\\mu, \\sigma' },
+        { id: 'rv_transform', title: 'Linear Transformation (a + bX)', topic: 'Probability & Random Variables', notation: 'a + bX' },
+        { id: 'rv_combine', title: 'Combining Independent Random Variables (X ± Y)', topic: 'Probability & Random Variables', notation: 'X \\pm Y' },
+        { id: 'prob_binom_geom', title: 'Binomial & Geometric Distributions', topic: 'Probability & Random Variables', notation: 'Binom(n, p), Geom(p)' },
+        { id: 'prob_venn_full', title: 'General Probability, Venn Diagrams & Conditional Rules (Full)', topic: 'Probability & Random Variables', notation: 'P(A \\cup B), P(A \\mid B)' },
+        { id: 'prob_venn_cond', title: 'Conditional Probability & Independence (Venn)', topic: 'Probability & Random Variables', notation: 'P(A \\mid B)' },
+        { id: 'prob_discrete_rv_missing', title: 'Discrete-RV Missing Probability', topic: 'Probability & Random Variables', notation: 'P(X = x)' },
+        { id: 'prob_discrete_rv_mean', title: 'Discrete-RV Expected Value', topic: 'Probability & Random Variables', notation: 'E(X)' },
+        { id: 'prob_discrete_rv_sd', title: 'Discrete-RV Standard Deviation', topic: 'Probability & Random Variables', notation: 'σ_X' },
         { id: 'random', title: 'All Normal Types (Mixed)', topic: 'Normal Distributions', notation: '\\mathcal{N}(\\mu, \\sigma)' },
         { id: 'between', title: 'Between Bounds P(a < X < b)', topic: 'Normal Distributions', notation: 'P(a < X < b)' },
         { id: 'left_tail', title: 'Left Tail Cumulative Area', topic: 'Normal Distributions', notation: 'P(X < b)' },
         { id: 'right_tail', title: 'Right Tail Cumulative Area', topic: 'Normal Distributions', notation: 'P(X > a)' },
         { id: 'inverse', title: 'Inverse Cutoffs & Percentiles', topic: 'Normal Distributions', notation: 'x = \\mu + z\\sigma' },
-        { id: 'eda_summary', title: '1-Variable Summary Stats, IQR & Outliers (Full)', topic: 'Exploring Data & Probability Rules', notation: 'Q_1, Q_3, IQR' },
-        { id: 'eda_five_num', title: 'Five-Number Summary (Min, Q1, Med, Q3, Max)', topic: 'Exploring Data & Probability Rules', notation: 'Q_1, Q_3' },
-        { id: 'eda_iqr_fences', title: 'IQR & 1.5×IQR Outlier Fences', topic: 'Exploring Data & Probability Rules', notation: 'IQR' },
-        { id: 'eda_mean_sd', title: 'Sample Mean & Standard Deviation', topic: 'Exploring Data & Probability Rules', notation: '\\bar{x}, s' },
-        { id: 'rv_transform_combine', title: 'Transforming & Combining Random Variables (Full)', topic: 'Exploring Data & Probability Rules', notation: '\\mu, \\sigma' },
-        { id: 'rv_transform', title: 'Linear Transformation (a + bX)', topic: 'Exploring Data & Probability Rules', notation: 'a + bX' },
-        { id: 'rv_combine', title: 'Combining Independent Random Variables (X ± Y)', topic: 'Exploring Data & Probability Rules', notation: 'X \\pm Y' },
-        { id: 'prob_twoway', title: 'Two-Way Tables & Conditional Probability (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\mid B)' },
-        { id: 'prob_marginal_joint', title: 'Marginal & Joint Probabilities', topic: 'Exploring Data & Probability Rules', notation: 'P(A), P(A \\cap B)' },
-        { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\mid B)' },
-        { id: 'empirical_rule', title: 'Empirical Rule (68-95-99.7) & z-Score Standing', topic: 'Exploring Data & Probability Rules', notation: '68-95-99.7' },
-        { id: 'prob_venn', title: 'General Probability, Venn Diagrams & Conditional Rules (Full)', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\cup B), P(A \\mid B)' },
-        { id: 'prob_venn_union', title: 'General Addition & Complement Rules', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\cup B), P(A^c)' },
-        { id: 'prob_venn_cond', title: 'Conditional Probability & Independence (Venn)', topic: 'Exploring Data & Probability Rules', notation: 'P(A \\mid B)' },
-        { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Random Variables & Probability Distributions', notation: 'E(X), σ_X' },
-        { id: 'prob_discrete_rv_missing', title: 'Discrete-RV Missing Probability', topic: 'Random Variables & Probability Distributions', notation: 'P(X = x)' },
-        { id: 'prob_discrete_rv_mean', title: 'Discrete-RV Expected Value', topic: 'Random Variables & Probability Distributions', notation: 'E(X)' },
-        { id: 'prob_discrete_rv_sd', title: 'Discrete-RV Standard Deviation', topic: 'Random Variables & Probability Distributions', notation: 'σ_X' },
-        { id: 'prob_binom_geom', title: 'Binomial & Geometric Distributions', topic: 'Random Variables & Probability Distributions', notation: 'Binom(n, p), Geom(p)' },
-        { id: 'sampling_dist', title: 'Sampling Distributions for x̄ and p̂', topic: 'Sampling Distributions (CLT)', notation: 'x̄, p̂' },
-        { id: 'study_design', title: 'Sampling Methods, Bias & Experimental Design (Full)', topic: 'Sampling & Experimental Design', notation: 'Sampling, Random Assignment' },
-        { id: 'study_sampling', title: 'Identifying Sampling & Experimental Designs', topic: 'Sampling & Experimental Design', notation: 'Sampling, Design' },
-        { id: 'study_scope', title: 'Scope of Inference (Generalization vs. Causation)', topic: 'Sampling & Experimental Design', notation: 'Inference' },
+        { id: 'empirical_rule', title: 'Empirical Rule (68-95-99.7) & z-Score Standing', topic: 'Normal Distributions', notation: '68-95-99.7' },
+        { id: 'study_design_full', title: 'Sampling Methods, Bias & Experimental Design (Full)', topic: 'Sampling, Experiments & Sampling Distributions', notation: 'Sampling, Random Assignment' },
+        { id: 'study_design_type', title: 'Identifying Sampling & Experimental Designs', topic: 'Sampling, Experiments & Sampling Distributions', notation: 'Sampling, Design' },
+        { id: 'study_scope_inference', title: 'Scope of Inference (Generalization vs. Causation)', topic: 'Sampling, Experiments & Sampling Distributions', notation: 'Inference' },
+        { id: 'sampling_dist', title: 'Sampling Distributions for x̄ and p̂', topic: 'Sampling, Experiments & Sampling Distributions', notation: 'x̄, p̂' },
         { id: 'drill_proc_ci_prop', title: 'Naming the Procedure (Intervals for p)', topic: 'Confidence Intervals for Proportions (p)', notation: 'z-Interval' },
         { id: 'cond_check_prop', title: 'Checking Conditions for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'Random, 10%, Large Counts' },
         { id: 'drill_se_prop', title: 'Standard Error for Proportions', topic: 'Confidence Intervals for Proportions (p)', notation: 'SE = √(p̂(1 − p̂)/n)' },
@@ -445,11 +453,12 @@
     ];
 
     const ADVANCED_SUPPORTED_TOPICS = new Set([
-        'eda_summary', 'eda_mean_sd', 'prob_twoway', 'prob_conditional',
+        'eda_graphs', 'eda_graph_single', 'eda_graph_compare', 'drill_graph_shape', 'drill_graph_stats',
+        'drill_graph_compare', 'eda_variables', 'eda_summary', 'eda_mean_sd', 'prob_twoway', 'prob_conditional',
         'prob_marginal_joint', 'prob_discrete_rv', 'prob_discrete_rv_missing',
         'prob_discrete_rv_mean', 'prob_discrete_rv_sd', 'empirical_rule',
-        'prob_venn', 'prob_venn_cond', 'type_errors',
-        'study_design', 'study_sampling', 'study_scope',
+        'prob_venn', 'prob_venn_full', 'prob_venn_cond', 'type_errors',
+        'study_design', 'study_sampling', 'study_scope', 'study_design_full', 'study_design_type', 'study_scope_inference',
         'rv_transform_combine', 'rv_transform', 'rv_combine',
         'prob_binom_geom', 'sampling_dist',
         'random', 'between', 'left_tail', 'right_tail', 'inverse',
@@ -542,17 +551,20 @@
                     actions.appendChild(button);
                 };
                 const frqTopicId = FRQ_TOPIC_MAP[skill.id];
-                if (frqTopicId) {
+                if (skill.id === 'frq_eda_graphs') {
+                    addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', skill.id, true);
+                    addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', skill.id, true);
+                } else if (frqTopicId) {
                     row.classList.add('catalog-frq-modes');
-                    addButton('+ Guided', 'btn-secondary btn-sm', 'standard');
-                    addButton('+ Applied', 'btn-primary btn-sm', 'advanced');
-                    addButton('+ FRQ Guided', 'btn-secondary btn-sm', 'standard', frqTopicId, true);
-                    addButton('+ FRQ Applied', 'btn-primary btn-sm', 'advanced', frqTopicId, true);
+                    addButton('+ Compute', 'btn-secondary btn-sm', 'standard');
+                    addButton('+ Apply', 'btn-primary btn-sm', 'advanced');
+                    addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', frqTopicId, true);
+                    addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', frqTopicId, true);
                 } else if (supportsAdvancedReading(skill.id)) {
-                    addButton('+ Guided', 'btn-secondary btn-sm', 'standard');
-                    addButton('+ Applied', 'btn-primary btn-sm', 'advanced');
+                    addButton('+ Compute', 'btn-secondary btn-sm', 'standard');
+                    addButton('+ Apply', 'btn-primary btn-sm', 'advanced');
                 } else {
-                    addButton('+ Add', 'btn-primary btn-sm', 'standard');
+                    addButton('+ Compute', 'btn-primary btn-sm', 'standard');
                 }
                 row.append(info, actions);
                 rows.appendChild(row);
@@ -585,7 +597,8 @@
             topic: skillId,
             title,
             count: 1,
-            mode: 'no_hints',
+            mode: 'all_hints',
+            guidance_mode: 'fading',
             reading_difficulty: supportsAdvancedReading(skillId) && difficulty === 'advanced'
                 ? 'advanced'
                 : 'standard',
@@ -611,7 +624,7 @@
         if (!assessmentBlocks.length) {
             const empty = document.createElement('div');
             empty.className = 'blocks-empty';
-            empty.textContent = "👈 Click '+ Add Block' on any skill on the left to start building your assignment.";
+            empty.textContent = '👈 Choose a problem style on the left to start building your assignment.';
             container.appendChild(empty);
             return;
         }
@@ -624,11 +637,13 @@
             const title = document.createElement('span');
             title.className = 'problem-block-title';
             title.textContent = block.title;
-            const skill = ASSESSABLE_SKILLS.find(item => item.id === block.topic);
+            const skill = ASSESSABLE_SKILLS.find(item =>
+                item.id === (block.topic === 'eda_graphs' ? 'eda_graph_compare' : block.topic));
             const levelBadge = document.createElement('span');
             if (supportsAdvancedReading(block.topic)) {
                 levelBadge.className = `level-pill${block.reading_difficulty === 'advanced' ? ' level-2' : ''}`;
-                levelBadge.textContent = block.reading_difficulty === 'advanced' ? '(Applied)' : '(Guided)';
+                const frq = block.topic.startsWith('frq_') ? 'FRQ ' : '';
+                levelBadge.textContent = `(${frq}${block.reading_difficulty === 'advanced' ? 'Apply' : 'Compute'})`;
             }
             const notation = document.createElement('span');
             notation.className = 'math-pill';
@@ -695,7 +710,7 @@
             mode.id = `mode-block-${block.id}`;
             [
                 ['no_hints', '📝 Test Mode (No Hints)'],
-                ['all_hints', '📘 Guided Practice (All Hints ON)'],
+                ['all_hints', '📘 Practice (Guidance permitted)'],
                 ['scaffold', '🎓 Scaffold (1st Hint ON, 2nd Hint OFF; Retry on mistake)'],
                 ['mastery', '🎯 Mastery Loop (Must solve clean with Hint OFF)']
             ].forEach(([value, label]) => {
@@ -707,6 +722,18 @@
             });
             mode.addEventListener('change', () => updateBlockMode(block.id, mode.value));
             modeLabel.appendChild(mode);
+            const guidanceLabel = document.createElement('label');
+            guidanceLabel.textContent = 'Blueprint Guidance: ';
+            const guidance = document.createElement('select');
+            [
+                ['walkthrough', 'Guided Walkthrough'],
+                ['fading', 'Scaffolded Fading'],
+                ['independent', 'Independent / Mastery']
+            ].forEach(([value, label]) => guidance.add(new Option(label, value)));
+            guidance.value = block.guidance_mode || 'fading';
+            guidance.addEventListener('change', () => { block.guidance_mode = guidance.value; });
+            guidanceLabel.appendChild(guidance);
+            guidanceLabel.title = 'Test mode and existing unassisted phases always suppress guidance.';
             const stepAttemptsLabel = document.createElement('label');
             stepAttemptsLabel.textContent = 'Max Tries/Step: ';
             const stepAttemptsInput = document.createElement('input');
@@ -721,7 +748,7 @@
                 updateBlockStepAttempts(block.id, stepAttemptsInput.value)
             );
             stepAttemptsLabel.appendChild(stepAttemptsInput);
-            controls.append(countLabel, modeLabel, stepAttemptsLabel);
+            controls.append(countLabel, modeLabel, guidanceLabel, stepAttemptsLabel);
             if (block.topic.startsWith('frq_')) {
                 const retryLabel = document.createElement('label');
                 retryLabel.textContent = 'FRQ Grading Policy: ';
@@ -767,8 +794,9 @@
                 : block.mode === 'mastery'
                     ? 'Adaptive: Repeats until answered correctly with Hint OFF'
                     : block.mode === 'all_hints'
-                        ? 'Guided: Hints ON for every question'
+                        ? 'Practice: Blueprint Guidance controls hints'
                         : 'Independent: Hints OFF for every question';
+            adaptive.textContent += ' Existing no-hints and unassisted phases override Blueprint Guidance.';
             const masteryLimit = document.createElement('div');
             masteryLimit.id = `mastery-limit-wrap-${block.id}`;
             masteryLimit.style.cssText = `display: ${block.mode === 'mastery' ? 'flex' : 'none'}; align-items: center; gap: 6px; font-size: 0.85rem; color: #475569; margin-top: 6px;`;
@@ -1003,6 +1031,7 @@
                 count: parseInt(block.count, 10) || 1,
                 mode: block.mode,
                 reading_difficulty: block.reading_difficulty || 'standard',
+                guidance_mode: block.guidance_mode || 'fading',
                 ...(block.topic.startsWith('reg_') && block.notation_style ? { notation_style: block.notation_style } : {}),
                 max_attempts: parseInt(block.max_attempts, 10) || 4,
                 required_passes: parseInt(block.required_passes || block.required_clean_passes, 10) || defaultMasteryPasses(),
@@ -1018,6 +1047,8 @@
             Array.from({ length: block.count }, (_unused, index) => ({
                 topic: block.topic,
                 reading_difficulty: block.reading_difficulty,
+                guidance_mode: block.guidance_mode,
+                qInBlock: index,
                 allow_hints: type === 'test_correction' || (type !== 'test' &&
                     (block.mode === 'all_hints' || (['scaffold', 'mastery'].includes(block.mode) && index === 0))),
                 allow_frq_conclusion: Boolean(block.allow_frq_conclusion),
@@ -1169,7 +1200,8 @@
             }
         } else if (urlParams.has('topic')) {
             const topicId = urlParams.get('topic');
-            const skill = ASSESSABLE_SKILLS.find(item => item.id === topicId);
+            const skill = ASSESSABLE_SKILLS.find(item =>
+                item.id === (topicId === 'eda_graphs' ? 'eda_graph_compare' : topicId));
             if (!skill) {
                 showBuilderError('The requested targeted practice topic is unavailable.');
             } else {

@@ -22,6 +22,21 @@ from app.engine.probability_sampling import (
 
 
 class SingleStepDrillTests(unittest.TestCase):
+    def test_graph_drills_route_through_foundations(self):
+        client = TestClient(main.app)
+        for topic in ("drill_graph_shape", "drill_graph_stats", "drill_graph_compare"):
+            for endpoint in ("foundations", "drill"):
+                with self.subTest(topic=topic, endpoint=endpoint):
+                    response = client.get(
+                        f"/api/problem/{endpoint}",
+                        params={"topic": topic, "reading_difficulty": "advanced"},
+                    )
+                    self.assertEqual(response.status_code, 200, response.text)
+                    problem = response.json()
+                    self.assertEqual(problem["type"], topic)
+                    self.assertEqual(len(problem["steps"]), 1)
+                    self.assertNotIn("Distribution summaries", problem["prompt"])
+
     def test_venn_applied_narrative_survives_step_slicing(self):
         problem = main.generate_foundations_problem("prob_venn", "advanced")
         for selector in ("venn_label", "venn_union", "venn_cond"):

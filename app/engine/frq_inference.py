@@ -1,5 +1,6 @@
 import ast
 import math
+import random
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -8,11 +9,13 @@ from .hypothesis_testing import generate_ht_problem
 from .inference_drills import PROCEDURE_NAMES, procedure_name_for_topic
 from .chi_square import generate_chi_problem
 from .linear_regression import generate_regression_problem
+from .foundations import generate_eda_graph_compare_problem, generate_eda_graph_single_problem
 from .reading_difficulty import ADVANCED_OPENERS, apply_reading_difficulty
 from .semantic_rubric import get_semantic_rubric_scorer
 
 
 FRQ_TOPICS = {
+    "frq_eda_graphs": ("eda_graphs", "FRQ: Describing & Comparing Distributions (SOCS)"),
     "frq_ci_prop_1samp": ("prop_z", "Full FRQ: 1-Sample z-Interval for Proportion (p)"),
     "frq_ci_prop_2samp": ("prop_z_2samp", "Full FRQ: 2-Sample z-Interval for Proportions (p₁ - p₂)"),
     "frq_ci_mean_1samp": ("mean_t", "Full FRQ: 1-Sample t-Interval for Mean (μ)"),
@@ -391,6 +394,22 @@ def generate_frq_problem(topic: str, reading_difficulty: str = "standard") -> Di
     if topic not in FRQ_TOPICS:
         raise ValueError(f"Unknown full FRQ topic: {topic}")
     source_topic, title = FRQ_TOPICS[topic]
+    if source_topic == "eda_graphs":
+        generator = generate_eda_graph_single_problem if random.random() < 0.4 else generate_eda_graph_compare_problem
+        problem = generator(reading_difficulty)
+        data = dict(problem["metadata"])
+        data["topic"] = source_topic
+        data["frq_kind"] = "eda_graphs"
+        return {
+            "type": topic, "title": title, "problem_mode": "full_frq",
+            "prompt": problem["prompt"] + (
+                "<p>Write a paragraph describing each distribution's shape and unusual features. "
+                "Mention outliers and any visible gaps. Use the median and IQR or range with units, "
+                "and compare groups when applicable.</p>"
+            ),
+            "data": data,
+            "exemplar": {"response": _eda_graphs_exemplar(data)},
+        }
     if source_topic.startswith("chi_"):
         problem = generate_chi_problem(source_topic)
         analysis_topic = source_topic
@@ -891,6 +910,180 @@ def _feedback(code: str, good: str, needs_work: str, incorrect: str) -> str:
 
 def _score_label(code: str) -> str:
     return {"E": "Full Credit", "P": "Partial Credit", "I": "Needs Revision"}[code]
+
+
+def _eda_graphs_exemplar(data: Dict[str, Any]) -> str:
+    descriptions = []
+    for group in data["groups"]:
+        unusual = (
+            f"an isolated outlier at {group['outliers'][0]:g} {data['unit']}"
+            if group["outliers"] else "no outliers"
+        )
+        descriptions.append(
+            f"{group['name']} {data['variable']} is {group['shape'].lower()} with {unusual}. "
+            f"{group['name']} has a median of {group['median']:g} {data['unit']} "
+            f"and an IQR of {group['iqr']:g} {data['unit']}."
+        )
+    if len(data["groups"]) == 2:
+        first, second = data["groups"]
+        for key, label in (("median", "median"), ("iqr", "IQR")):
+            if first[key] == second[key]:
+                descriptions.append(f"The groups have the same {label}.")
+            else:
+                higher = first if first[key] > second[key] else second
+                descriptions.append(f"{higher['name']} has the higher {label}.")
+    return " ".join(descriptions)
+
+
+def _evaluate_eda_graphs_frq(payload: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
+    groups = data["groups"]
+    if not isinstance(groups, list) or len(groups) not in (1, 2):
+        raise ValueError("EDA graph data must describe one or two groups.")
+    text = _clean(payload.get("response_text", ""))
+    names = [str(group["name"]).lower() for group in groups]
+    sentences = re.split(r"(?<!\d)[.!?]|\.(?!\d)|\n", text)
+
+    def segments(group_name: str) -> List[str]:
+        result = []
+        for sentence in sentences:
+            occurrences = sorted(
+                (match.start(), match.end(), name)
+                for name in names
+                for match in re.finditer(rf"\b{re.escape(name)}\b", sentence)
+            )
+            for index, (start, end, name) in enumerate(occurrences):
+                if name == group_name:
+                    stop = occurrences[index + 1][0] if index + 1 < len(occurrences) else len(sentence)
+                    previous_end = occurrences[index - 1][1] if index else 0
+                    prefix = sentence[max(previous_end, start - 40):start]
+                    if not re.search(
+                        r"\b(?:median|mean|average|iqr|interquartile range|range|sd|standard deviation)"
+                        r"\s+(?:of|for)\s+(?:the\s+)?$", prefix,
+                    ):
+                        prefix = ""
+                    result.append(prefix + sentence[start:stop])
+        return result
+
+    all_measure_markers = re.compile(
+        r"\b(?:median|mean|average|iqr|interquartile range|range|sd|standard deviation)\b"
+    )
+
+    def mentions_measure(group: Dict[str, Any], measures: Tuple[Tuple[str, str], ...]) -> bool:
+        for segment in segments(str(group["name"]).lower()):
+            markers = list(all_measure_markers.finditer(segment))
+            for key, marker in measures:
+                for number in re.finditer(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", segment):
+                    if abs(float(number.group()) - float(group[key])) > 0.02 or not markers:
+                        continue
+                    nearest = min(markers, key=lambda match: abs(match.start() - number.start()))
+                    if re.fullmatch(marker, nearest.group()) and abs(nearest.start() - number.start()) <= 45:
+                        return True
+        return False
+
+    def comparison_is_consistent(measures: Tuple[Tuple[str, str], ...]) -> bool:
+        if len(groups) == 1:
+            return True
+        if not re.search(
+            r"\b(?:higher|lower|larger|smaller|greater|more|less|than|compared|versus|vs|whereas|while|respectively|same)\b",
+            text,
+        ):
+            return False
+        for index, group in enumerate(groups):
+            other = groups[1 - index]
+            for segment in segments(str(group["name"]).lower()):
+                markers = list(all_measure_markers.finditer(segment))
+                for comparison in re.finditer(r"\b(?:higher|larger|greater|more|lower|smaller|less|same)\b", segment):
+                    if not markers:
+                        continue
+                    nearest = min(markers, key=lambda match: abs(match.start() - comparison.start()))
+                    if abs(nearest.start() - comparison.start()) > 45:
+                        continue
+                    for key, marker in measures:
+                        if not re.fullmatch(marker, nearest.group()):
+                            continue
+                        word = comparison.group()
+                        if word in ("higher", "larger", "greater", "more") and group[key] <= other[key]:
+                            return False
+                        if word in ("lower", "smaller", "less") and group[key] >= other[key]:
+                            return False
+                        if word == "same" and group[key] != other[key]:
+                            return False
+        return True
+
+    shape_checks = []
+    unusual_checks = []
+    for group in groups:
+        group_segments = segments(str(group["name"]).lower())
+        shape_pattern = {
+            "Skewed right": r"\b(?:right[- ]skew(?:ed)?|skew(?:ed)? (?:to the )?right)\b",
+            "Skewed left": r"\b(?:left[- ]skew(?:ed)?|skew(?:ed)? (?:to the )?left)\b",
+            "Roughly symmetric": r"\b(?:roughly |approximately |fairly )?symmetric(?:al)?\b",
+        }[group["shape"]]
+        shape_checks.append(any(
+            re.search(shape_pattern, segment)
+            and not re.search(r"\b(?:not|isn't|is not)\s+(?:roughly |approximately )?" + shape_pattern, segment)
+            for segment in group_segments
+        ))
+        if group["outliers"]:
+            unusual_checks.append(any(
+                re.search(r"\b(?:outlier|unusual|isolated|extreme)\b", segment)
+                and not re.search(r"\b(?:no|without|no apparent)\s+(?:\w+\s+)?outliers?\b", segment)
+                and any(_contains_number(segment, float(value)) for value in group["outliers"])
+                for segment in group_segments
+            ))
+            unusual_checks.append(any(
+                re.search(r"\b(?:gap|isolated|separated)\b", segment)
+                for segment in group_segments
+            ))
+        else:
+            unusual_checks.append(any(
+                re.search(r"\b(?:no|without|no apparent)\s+(?:\w+\s+)?outliers?\b", segment)
+                for segment in group_segments
+            ))
+
+    center_measures = (("median", r"median"), ("mean", r"(?:mean|average)"))
+    spread_measures = (("iqr", r"(?:iqr|interquartile range)"),
+                       ("range", r"range"), ("sd", r"(?:sd|standard deviation)"))
+    center_checks = [mentions_measure(group, center_measures) for group in groups]
+    spread_checks = [mentions_measure(group, spread_measures) for group in groups]
+    units = bool(re.search(rf"\b{re.escape(str(data['unit']).lower())}\b", text))
+    variable = _normalize_context_text(data["variable"]).split()
+    context_checks = [
+        all(re.search(rf"\b{re.escape(name)}\b", text) for name in names),
+        all(re.search(rf"\b{re.escape(word)}s?\b", _normalize_context_text(text)) for word in variable),
+        units,
+    ]
+    checks = {
+        "shape": shape_checks + unusual_checks,
+        "center": center_checks + [units, comparison_is_consistent(center_measures)],
+        "spread": spread_checks + [comparison_is_consistent(spread_measures)],
+        "context": context_checks,
+    }
+    feedback = {
+        "shape": "Identify each group's shape and outliers, give any outlier value, and describe a visible gap or isolation.",
+        "center": "Give the correct median or mean for each group with units and compare the groups when applicable.",
+        "spread": "Give the correct IQR, range, or standard deviation for each group and compare them when applicable.",
+        "context": "Name the variable, units, and each group in your interpretation.",
+    }
+    results = {}
+    for key, parts in checks.items():
+        if (key == "center" and not any(center_checks)) or (key == "spread" and not any(spread_checks)):
+            code = "I"
+        else:
+            code = _grade(parts)
+        results[key] = {
+            "score_code": code, "score_label": _score_label(code),
+            "feedback": "Complete." if code == "E" else feedback[key],
+        }
+    passed = all(item["score_code"] == "E" for item in results.values())
+    attempt = max(1, int(payload.get("attempt", 1)))
+    reveal = payload.get("retry_mode") == "one_shot" or passed or attempt >= 2
+    return {
+        "score_code": _grade([item["score_code"] == "E" for item in results.values()]),
+        "passed": passed, "sections": results,
+        "exemplar": {"response": _eda_graphs_exemplar(data)} if reveal else {},
+        "model_conclusion": _eda_graphs_exemplar(data) if reveal else "",
+    }
 
 
 def _extended_do_results(
@@ -1443,6 +1636,8 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
     if not isinstance(data, dict):
         data = {}
     topic = data.get("topic") or payload.get("topic")
+    if topic == "eda_graphs" and data.get("frq_kind") == "eda_graphs":
+        return _evaluate_eda_graphs_frq(payload, data)
     if topic not in PARAMETER_SYMBOLS:
         raise ValueError("A supported FRQ problem payload is required.")
     sections = payload.get("sections") if isinstance(payload.get("sections"), dict) else payload

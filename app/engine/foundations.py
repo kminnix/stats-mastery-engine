@@ -1,7 +1,7 @@
 import math
 import random
 from statistics import mean, median, stdev
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 
 def _field(field_id: str, label: str, value: float,
@@ -14,6 +14,502 @@ def _field(field_id: str, label: str, value: float,
 
 def _step(number: int, label: str, fields: list[Dict[str, Any]], hint: str) -> Dict[str, Any]:
     return {"step_num": number, "label": label, "input_type": "compound", "inputs": fields, "hint": hint}
+
+
+def _select_component(
+    field_id: str, label: str, choices: list[str], expected: str,
+) -> Dict[str, Any]:
+    return {
+        "id": field_id,
+        "type": "select",
+        "label": label,
+        "options": [{"value": choice, "label": choice} for choice in choices],
+        "expected": [expected],
+    }
+
+
+def _eda_graph_visual(groups: list[Dict[str, Any]], graph_type: str, unit: str) -> str:
+    if graph_type == "stemplot":
+        rows = []
+        stems = [value // 10 for group in groups for value in group["values"]]
+        for stem in range(min(stems), max(stems) + 1):
+            leaves = [
+                [str(value % 10) for value in group["values"] if value // 10 == stem]
+                for group in groups
+            ]
+            left = " ".join(reversed(leaves[0])) if len(groups) == 2 else ""
+            right = " ".join(leaves[-1])
+            rows.append(f"<tr><td>{left}</td><th scope=\"row\">{stem}</th><td>{right}</td></tr>")
+        left_header = groups[0]["name"] if len(groups) == 2 else ""
+        key_value = groups[-1]["values"][0]
+        return (
+            '<figure><figcaption>Stem-and-leaf plot</figcaption>'
+            '<table style="border-spacing: 12px 2px; font-family: monospace; text-align: right;">'
+            f'<thead><tr><th>{left_header}</th><th>Stem</th><th>{groups[-1]["name"]}</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table>'
+            f'<p>Key: {key_value // 10} | {key_value % 10} = {key_value} {unit}; '
+            'each leaf is one observation. Left leaves are read outward from the stem.</p></figure>'
+        )
+
+    minimum = min(group["values"][0] for group in groups)
+    maximum = max(group["values"][-1] for group in groups)
+    axis_min = minimum - 1
+    axis_max = maximum + 2
+    scale = 600 / (axis_max - axis_min)
+
+    def x_position(value: float) -> float:
+        return 120 + scale * (value - axis_min)
+
+    height = 70 + 140 * len(groups)
+    parts = [
+        f'<figure style="max-width: 760px;"><svg viewBox="0 0 760 {height}" role="img" '
+        f'aria-label="{graph_type} of {unit} by group" '
+        'style="display:block;width:100%;height:auto;font-family:system-ui,sans-serif;">',
+    ]
+    for index, group in enumerate(groups):
+        baseline = 125 + 140 * index
+        parts.append(f'<text x="5" y="{baseline - 90}" font-size="14">{group["name"]}</text>')
+        parts.append(f'<line x1="120" y1="{baseline}" x2="720" y2="{baseline}" stroke="#334155"/>')
+        if graph_type == "boxplot":
+            y = baseline - 35
+            low, q1, med, q3, high = (x_position(group[key]) for key in ("low", "q1", "median", "q3", "high"))
+            parts.extend([
+                f'<line x1="{low}" y1="{y}" x2="{high}" y2="{y}" stroke="#334155" stroke-width="2"/>',
+                f'<line x1="{low}" y1="{y-9}" x2="{low}" y2="{y+9}" stroke="#334155" stroke-width="2"/>',
+                f'<line x1="{high}" y1="{y-9}" x2="{high}" y2="{y+9}" stroke="#334155" stroke-width="2"/>',
+                f'<rect x="{q1}" y="{y-12}" width="{q3-q1}" height="24" fill="#bfdbfe" stroke="#2563eb"/>',
+                f'<line x1="{med}" y1="{y-12}" x2="{med}" y2="{y+12}" stroke="#b91c1c" stroke-width="3"/>',
+            ])
+            for value in group["outliers"]:
+                parts.append(f'<circle cx="{x_position(value)}" cy="{y}" r="5" fill="white" stroke="#b91c1c" stroke-width="2"/>')
+        elif graph_type == "dotplot":
+            for value in sorted(set(group["values"])):
+                for level in range(group["values"].count(value)):
+                    parts.append(f'<circle cx="{x_position(value)}" cy="{baseline - 7 - level * 10}" r="4" fill="#2563eb"/>')
+        else:
+            for bin_start in range(minimum, maximum + 1):
+                frequency = group["values"].count(bin_start)
+                x = x_position(bin_start)
+                bar_height = frequency * 18
+                parts.append(
+                    f'<rect x="{x}" y="{baseline - bar_height}" width="{scale}" height="{bar_height}" '
+                    'fill="#93c5fd" stroke="#2563eb"/>'
+                )
+                parts.append(f'<text x="{x + scale / 2}" y="{baseline + 15}" text-anchor="middle" font-size="9">{bin_start}–&lt;{bin_start + 1}</text>')
+                parts.append(f'<text x="{x + scale / 2}" y="{baseline - bar_height - 4}" text-anchor="middle" font-size="10">{frequency}</text>')
+        if graph_type != "histogram":
+            for tick in range(minimum, maximum + 1):
+                x = x_position(tick)
+                parts.append(f'<line x1="{x}" y1="{baseline}" x2="{x}" y2="{baseline + 4}" stroke="#334155"/>')
+                parts.append(f'<text x="{x}" y="{baseline + 17}" text-anchor="middle" font-size="11">{tick}</text>')
+    description = {
+        "boxplot": "Boxes span Q1 to Q3; lines mark medians, whiskers reach non-outliers, and circles mark outliers.",
+        "dotplot": "Each dot represents one observation; repeated values are stacked.",
+        "histogram": "Values are whole numbers. Each bin includes its lower bound and excludes its upper bound; bar labels give frequency.",
+    }[graph_type]
+    parts.append(f'</svg><figcaption>{unit}. {description}</figcaption></figure>')
+    return "".join(parts)
+
+
+def _generate_eda_graph_problem(
+    reading_difficulty: str, compare: bool, graph_types: Optional[list[str]] = None,
+) -> Dict[str, Any]:
+    scenarios = [
+        ("commute time", "minutes", "Morning", "Afternoon",
+         "A regional employer is reviewing arrival schedules to reduce traffic congestion.", False),
+        ("delivery time", "hours", "Express", "Standard",
+         "A regional carrier is reviewing its shipping services before the holiday season.", False),
+        ("customer satisfaction score", "points", "New customers", "Repeat customers",
+         "A company is reviewing feedback following a customer-service update.", True),
+    ]
+    variable, unit, first_name, second_name, applied_context, reverse = random.choice(scenarios)
+    skewed = [10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 18, 25]
+    symmetric = list(range(13, 28))
+    if reverse:
+        skewed = sorted(90 - value for value in skewed)
+        symmetric = sorted(90 - value for value in symmetric)
+    groups = [
+        {"name": first_name, "values": skewed, "shape": "Skewed left" if reverse else "Skewed right"},
+        {"name": second_name, "values": symmetric, "shape": "Roughly symmetric"},
+    ]
+    if not compare:
+        groups = [random.choice(groups)]
+    for group in groups:
+        values = group["values"]
+        middle = len(values) // 2
+        group["q1"] = median(values[:middle])
+        group["q3"] = median(values[middle + 1:])
+        group["median"] = median(values)
+        group["iqr"] = group["q3"] - group["q1"]
+        group["range"] = values[-1] - values[0]
+        group["mean"] = round(mean(values), 2)
+        group["sd"] = round(stdev(values), 2)
+        lower = group["q1"] - 1.5 * group["iqr"]
+        upper = group["q3"] + 1.5 * group["iqr"]
+        group["outliers"] = [value for value in values if value < lower or value > upper]
+        non_outliers = [value for value in values if lower <= value <= upper]
+        group["low"], group["high"] = non_outliers[0], non_outliers[-1]
+    graph_type = random.choice(
+        graph_types if graph_types is not None else ["boxplot", "histogram", "dotplot", "stemplot"]
+    )
+    visual = _eda_graph_visual(groups, graph_type, unit)
+    first = groups[0]
+    shape_choices = ["Skewed right", "Skewed left", "Roughly symmetric"]
+    shape_components = [
+        _select_component(f"eda-graph-shape-{index}", f"{group['name']} shape", shape_choices, group["shape"])
+        for index, group in enumerate(groups)
+    ]
+    shape_parts = []
+    for index, group in enumerate(groups):
+        shape_parts.extend([f"{group['name']} is ", {"component": f"eda-graph-shape-{index}"}, ". "])
+    if compare:
+        shape_components.append(_select_component(
+            "eda-graph-unusual", "Group with an isolated outlier",
+            [first["name"], groups[1]["name"], "Neither group"], first["name"],
+        ))
+        shape_parts.extend(["An isolated outlier appears in ", {"component": "eda-graph-unusual"}, ". "])
+    else:
+        shape_components.append(_select_component(
+            "eda-graph-unusual", "Visible unusual feature",
+            ["An isolated outlier and gap", "No visible outlier or gap"],
+            "An isolated outlier and gap" if first["outliers"] else "No visible outlier or gap",
+        ))
+        shape_parts.extend(["The plot shows ", {"component": "eda-graph-unusual"}, ". "])
+    shape_components.append(_select_component(
+        "eda-graph-summary-measures", "Best common center and spread",
+        ["Median & IQR", "Mean & Standard Deviation"],
+        "Median & IQR" if any(group["outliers"] or group["shape"] != "Roughly symmetric" for group in groups)
+        else "Mean & Standard Deviation",
+    ))
+    shape_parts.extend(["An appropriate center-and-spread pair is ", {"component": "eda-graph-summary-measures"}, "."])
+    steps = [{
+        "step_num": 1, "label": "Shape, Outliers and Summary Choice:", "input_type": "cloze",
+        "components": shape_components, "parts": shape_parts,
+        "hint": "Look for a longer tail or isolated observations. Median and IQR resist the effects of outliers.",
+    }]
+    if compare:
+        second = groups[1]
+        choices = [first["name"], second["name"], "About the same"]
+        def larger(key: str) -> str:
+            return first["name"] if first[key] > second[key] else second["name"] if second[key] > first[key] else "About the same"
+
+        steps.append(_step(2, "Read and Compare Center and Spread:", [
+            _field("eda-graph-median-0", f"{first['name']} median ({unit})", first["median"]),
+            _field("eda-graph-median-1", f"{second['name']} median ({unit})", second["median"]),
+            _select_component("eda-graph-iqr-comparison", "Larger IQR", choices, larger("iqr")),
+        ], "Read the medians and quartiles from the plot; compare Q3 minus Q1 for the two groups."))
+        higher_quartiles = (
+            first["name"] if all(first[key] > second[key] for key in ("q1", "median", "q3"))
+            else second["name"]
+        )
+        mean_effect = "pulled lower than the median" if first["shape"] == "Skewed left" else "pulled higher than the median"
+        steps.append({
+            "step_num": 3, "label": "Context and Outlier Effect:", "input_type": "cloze",
+            "components": [
+                _select_component("eda-graph-higher-quartiles", "Higher quartiles and median", choices, higher_quartiles),
+                _select_component("eda-graph-mean-effect", "Effect on mean",
+                                  ["pulled lower than the median", "pulled higher than the median", "roughly equal to the median"], mean_effect),
+                _select_component("eda-graph-sd-effect", "SD after removing the outlier",
+                                  ["decreases", "increases", "stays the same"], "decreases"),
+            ],
+            "parts": [f"For {variable} in {unit}, Q1, the median, and Q3 are all higher for ",
+                      {"component": "eda-graph-higher-quartiles"}, f". In {first['name']}, the mean is ",
+                      {"component": "eda-graph-mean-effect"}, "; removing that outlier makes the standard deviation ",
+                      {"component": "eda-graph-sd-effect"}, "."],
+            "hint": "Compare the quartiles in context and consider how the outlier affects non-resistant measures.",
+        })
+    else:
+        if graph_type == "histogram":
+            fields = [
+                _field("eda-graph-n", "Total sample size n", len(first["values"])),
+                _field("eda-graph-median-bin", f"Median bin lower bound ({unit})", first["median"]),
+                _field("eda-graph-range", f"Overall range ({unit})", first["range"]),
+            ]
+            stats_hint = "Add the bin frequencies, locate the middle observation, and use the smallest and largest occupied bins."
+        else:
+            fields = [
+                _field("eda-graph-median", f"Median ({unit})", first["median"]),
+                _field("eda-graph-iqr", f"IQR ({unit})", first["iqr"]),
+                _field("eda-graph-range", f"Range ({unit})", first["range"]),
+            ]
+            stats_hint = "Read the median and quartiles from the plot; include any outlier when finding the range."
+        steps.append(_step(2, "Read Center and Spread from the Plot:", fields, stats_hint))
+        mean_effect = {
+            "Skewed right": "pulled higher than the median",
+            "Skewed left": "pulled lower than the median",
+            "Roughly symmetric": "roughly equal to the median",
+        }[first["shape"]]
+        steps.append({
+            "step_num": 3, "label": "Interpret Shape and Resistance in Context:", "input_type": "cloze",
+            "components": [
+                _select_component("eda-graph-mean-effect", "Mean relative to median",
+                                  ["pulled lower than the median", "pulled higher than the median", "roughly equal to the median"], mean_effect),
+                _select_component("eda-graph-sd-effect", "SD if the outlier is removed",
+                                  ["a decrease", "an increase", "no change", "not applicable: no outlier"],
+                                  "a decrease" if first["outliers"] else "not applicable: no outlier"),
+            ],
+            "parts": [f"For {first['name']} {variable} in {unit}, the mean is ",
+                      {"component": "eda-graph-mean-effect"},
+                      "; considering removal of an isolated outlier, the change in standard deviation is ",
+                      {"component": "eda-graph-sd-effect"}, "."],
+            "hint": "Consider the direction of the tail and how an isolated value affects the mean and standard deviation.",
+        })
+    context = f"{applied_context} " if reading_difficulty == "advanced" else ""
+    names = " and ".join(group["name"] for group in groups)
+    prompt = (
+        f"{context}The {graph_type} shows {variable} in {unit} for {names}. "
+        "All observations are whole numbers. For quartiles, exclude the overall median before finding the median of each half. "
+        "Use the plot to describe shape, center, spread, and unusual features."
+        f"{visual}"
+    )
+    solution = "".join(
+        f"<p>{group['name']} {variable}: {group['shape'].lower()}, median {group['median']:g} {unit}, "
+        f"IQR {group['iqr']:g} {unit}, range {group['range']:g} {unit}; "
+        + (f"outlier at {group['outliers'][0]} {unit}." if group["outliers"] else "no outliers.")
+        + "</p>" for group in groups
+    )
+    for group in groups:
+        if group["outliers"]:
+            direction = "higher" if group["shape"] == "Skewed right" else "lower"
+            solution += (
+                f"<p>For {group['name']}, the outlier pulls the mean {direction} than the median; "
+                "removing it decreases the standard deviation.</p>"
+            )
+        else:
+            solution += (
+                f"<p>For {group['name']}, the mean is roughly equal to the median; "
+                "there is no outlier to remove.</p>"
+            )
+    if compare:
+        solution += f"<p>{higher_quartiles} has higher Q1, median, and Q3.</p>"
+    elif graph_type == "histogram":
+        solution += f"<p>The sample size is {len(first['values'])}, and the median bin starts at {first['median']:g} {unit}.</p>"
+    return {
+        "type": "eda_graph_compare" if compare else "eda_graph_single",
+        "title": "Comparing Two Distributions (Graphs)" if compare else "Describing a Single Distribution (Graphs)",
+        "prompt": prompt, "steps": steps, "solution": solution,
+        "metadata": {"variable": variable, "unit": unit, "groups": groups, "graph_type": graph_type},
+    }
+
+
+def generate_eda_graph_single_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
+    return _generate_eda_graph_problem(reading_difficulty, compare=False)
+
+
+def generate_eda_graph_compare_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
+    return _generate_eda_graph_problem(reading_difficulty, compare=True)
+
+
+def generate_eda_graphs_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
+    return generate_eda_graph_compare_problem(reading_difficulty)
+
+
+def _generate_graph_drill(topic: str, reading_difficulty: str) -> Dict[str, Any]:
+    if topic == "drill_graph_shape":
+        problem = _generate_eda_graph_problem(reading_difficulty, compare=random.random() >= 0.5)
+        index, title = 0, "Drill: Distribution Shape, Outliers & Summary Choice"
+    elif topic == "drill_graph_stats":
+        problem = _generate_eda_graph_problem(
+            reading_difficulty, compare=False, graph_types=["boxplot", "dotplot", "stemplot"]
+        )
+        index, title = 1, "Drill: Reading Median, IQR & Range from Graphs"
+    elif topic == "drill_graph_compare":
+        problem = generate_eda_graph_compare_problem(reading_difficulty)
+        index, title = 2, "Drill: Comparing Graphs & Outlier Impact in Context"
+    else:
+        raise ValueError(f"Unknown graph drill: {topic}")
+    step = problem["steps"][index]
+    problem.update(type=topic, title=title, steps=[{**step, "step_num": 1}])
+    return problem
+
+
+def generate_eda_variables_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
+    studies = [
+        {
+            "individual": "undergraduate student",
+            "individual_plural": "undergraduate students",
+            "population": "all 12,000 undergraduates at Pine Valley University",
+            "sample": "a random sample of 240 undergraduates",
+            "sample_scope_label": "the 240 sampled undergraduates",
+            "scope_distractor": "all 12,000 undergraduates at Pine Valley University",
+            "categorical": "uses the campus shuttle at least once a week",
+            "quantitative": "weekly hours of paid work",
+            "quantitative_type": "Quantitative – Continuous",
+            "reports": [
+                {"variable": "categorical", "label": "proportion using the campus shuttle", "value": "42%", "symbol": "p̂", "kind": "Statistic", "scope": "the 240 sampled undergraduates"},
+                {"variable": "quantitative", "label": "mean weekly paid-work time", "value": "12.6 hours", "symbol": "x̄", "kind": "Statistic", "scope": "the 240 sampled undergraduates"},
+                {"variable": "quantitative", "label": "standard deviation of weekly paid-work time", "value": "8.4 hours", "symbol": "s", "kind": "Statistic", "scope": "the 240 sampled undergraduates"},
+            ],
+        },
+        {
+            "individual": "city bus",
+            "individual_plural": "city buses",
+            "population": "all 500 buses in the city's fleet",
+            "sample": "all 500 buses in the city's fleet",
+            "sample_scope_label": "a sample of buses from the city's fleet",
+            "scope_distractor": "a sample of buses from the city's fleet",
+            "categorical": "has an electric drivetrain",
+            "quantitative": "number of unscheduled maintenance calls in the past year",
+            "quantitative_type": "Quantitative – Discrete",
+            "reports": [
+                {"variable": "categorical", "label": "proportion of buses with electric drivetrains", "value": "31%", "symbol": "p", "kind": "Parameter", "scope": "all 500 buses in the fleet"},
+                {"variable": "quantitative", "label": "mean annual unscheduled maintenance calls per bus", "value": "2.3 calls", "symbol": "μ", "kind": "Parameter", "scope": "all 500 buses in the fleet"},
+                {"variable": "quantitative", "label": "standard deviation of annual unscheduled maintenance calls", "value": "1.6 calls", "symbol": "σ", "kind": "Parameter", "scope": "all 500 buses in the fleet"},
+            ],
+        },
+    ]
+    study = random.choice(studies)
+    report = random.choice(study["reports"])
+    sample_scope = study["sample"] != study["population"]
+    population_scope = study["population"]
+    sample_scope_label = study["sample_scope_label"]
+    expected_scope = sample_scope_label if sample_scope else population_scope
+    scope_choices = [expected_scope, study["scope_distractor"]]
+    if reading_difficulty == "advanced":
+        if sample_scope:
+            prompt = (
+                f"To guide student-services planning, researchers randomly select 240 undergraduates "
+                f"from {study['population']}. Each selected {study['individual']} reports whether the "
+                f"student {study['categorical']} and their {study['quantitative']}. "
+            )
+        else:
+            prompt = (
+                f"For a fleet-renewal and maintenance-planning report, the city reviews the complete "
+                f"operational records for {study['population']}. Each {study['individual']} is classified "
+                f"by whether it {study['categorical']}, and the records include the "
+                f"{study['quantitative']}. "
+            )
+    elif sample_scope:
+        prompt = (
+            f"The target population is {study['population']}; the data cover "
+            f"{study['sample']}, not the entire population. For each {study['individual']}, "
+            f"the first variable records whether the student {study['categorical']}, and "
+            f"the second records the student's {study['quantitative']}. "
+        )
+    else:
+        prompt = (
+            f"The target population is {study['population']}; the data cover the entire population. "
+            f"For each {study['individual']}, the first variable records whether the bus "
+            f"{study['categorical']}, and the second records the {study['quantitative']}. "
+        )
+    prompt += (
+        f"The reported {report['label']} is {report['value']} "
+        f"for {report['scope']}."
+    )
+    variable_type_choices = [
+        "Categorical",
+        "Quantitative – Discrete",
+        "Quantitative – Continuous",
+    ]
+    symbol_choices = ["μ", "x̄", "p", "p̂", "σ", "s"]
+    return {
+        "type": "eda_variables",
+        "title": "Variable Types & Parameter vs. Statistic",
+        "prompt": prompt,
+        "steps": [
+            {
+                "step_num": 1,
+                "label": "Identify the Individuals and Classify the Variables:",
+                "input_type": "cloze",
+                "components": [
+                    _select_component(
+                        "eda-variable-individuals",
+                        "Individuals",
+                        [study["individual"], study["population"], study["categorical"]],
+                        study["individual"],
+                    ),
+                    _select_component(
+                        "eda-variable-categorical-type",
+                        "Categorical variable type",
+                        variable_type_choices,
+                        "Categorical",
+                    ),
+                    _select_component(
+                        "eda-variable-quantitative-type",
+                        "Quantitative variable type",
+                        variable_type_choices,
+                        study["quantitative_type"],
+                    ),
+                ],
+                "parts": [
+                    "The individuals are each ",
+                    {"component": "eda-variable-individuals"},
+                    f". The variable indicating whether each individual {study['categorical']} is ",
+                    {"component": "eda-variable-categorical-type"},
+                    ", and the other variable is ",
+                    {"component": "eda-variable-quantitative-type"},
+                    ".",
+                ],
+                "hint": "Individuals are the objects described by each row of data. Categories name groups; counts are discrete and measurements are continuous.",
+            },
+            {
+                "step_num": 2,
+                "label": "Distinguish a Parameter from a Statistic and Choose Its Symbol:",
+                "input_type": "cloze",
+                "components": [
+                    _select_component(
+                        "eda-variable-parameter-statistic",
+                        "Parameter or Statistic",
+                        ["Parameter", "Statistic"],
+                        report["kind"],
+                    ),
+                    _select_component(
+                        "eda-variable-summary-symbol",
+                        "Symbol for the reported summary",
+                        symbol_choices,
+                        report["symbol"],
+                    ),
+                ],
+                "parts": [
+                    f"The reported value {report['value']} is a ",
+                    {"component": "eda-variable-parameter-statistic"},
+                    " and is represented by ",
+                    {"component": "eda-variable-summary-symbol"},
+                    ".",
+                ],
+                "hint": "A parameter summarizes the entire population; a statistic is calculated from a sample. Match the symbol to a proportion, mean, or standard deviation.",
+            },
+            {
+                "step_num": 3,
+                "label": "Interpret the Summary in Context:",
+                "input_type": "cloze",
+                "components": [
+                    _select_component(
+                        "eda-variable-context-scope",
+                        "Group described by the value",
+                        scope_choices,
+                        expected_scope,
+                    ),
+                    _select_component(
+                        "eda-variable-context-measure",
+                        "Measured variable summarized",
+                        [
+                            report["label"],
+                            study["categorical"],
+                            study["quantitative"],
+                        ],
+                        report["label"],
+                    ),
+                ],
+                "parts": [
+                    f"In context, {report['value']} summarizes ",
+                    {"component": "eda-variable-context-scope"},
+                    " with respect to ",
+                    {"component": "eda-variable-context-measure"},
+                    ".",
+                ],
+                "hint": "Name the exact study group the reported value describes and the variable whose summary was reported.",
+            },
+        ],
+        "solution": (
+            f"<p>The individuals are {study['individual_plural']}. "
+            f"The categorical variable is whether the individual {study['categorical']}; "
+            f"the quantitative variable is {study['quantitative']} "
+            f"({study['quantitative_type'].lower()}).</p>"
+            f"<p>The reported {report['label']} of {report['value']} is a {report['kind'].lower()}, "
+            f"so its symbol is \\({report['symbol']}\\), and it describes {report['scope']}.</p>"
+        ),
+    }
 
 
 def generate_eda_summary_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
@@ -773,6 +1269,13 @@ def generate_foundations_problem(
     topic: str, reading_difficulty: str = "standard"
 ) -> Dict[str, Any]:
     generators = {
+        "eda_graphs": lambda: generate_eda_graph_compare_problem(reading_difficulty),
+        "eda_graph_single": lambda: generate_eda_graph_single_problem(reading_difficulty),
+        "eda_graph_compare": lambda: generate_eda_graph_compare_problem(reading_difficulty),
+        "drill_graph_shape": lambda: _generate_graph_drill("drill_graph_shape", reading_difficulty),
+        "drill_graph_stats": lambda: _generate_graph_drill("drill_graph_stats", reading_difficulty),
+        "drill_graph_compare": lambda: _generate_graph_drill("drill_graph_compare", reading_difficulty),
+        "eda_variables": lambda: generate_eda_variables_problem(reading_difficulty),
         "eda_summary": lambda: generate_eda_summary_problem(reading_difficulty),
         "rv_transform_combine": lambda: generate_rv_transform_combine_problem(reading_difficulty),
         "prob_twoway": lambda: generate_twoway_prob_problem(reading_difficulty),

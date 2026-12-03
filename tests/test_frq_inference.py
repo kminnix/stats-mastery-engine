@@ -1,5 +1,6 @@
 import copy
 import unittest
+from unittest.mock import patch
 
 from app.engine.frq_inference import (
     _ALTERNATIVE_LABEL,
@@ -20,6 +21,48 @@ from app.engine.frq_inference import (
 class FullFrqInferenceTests(unittest.TestCase):
     def setUp(self):
         self.problem = generate_frq_problem("frq_ci_prop_1samp")
+
+    def test_eda_frq_scores_soc_in_context_and_reveals_exemplar(self):
+        for single in (True, False):
+            with self.subTest(single=single), patch(
+                "app.engine.frq_inference.random.random", return_value=0.39 if single else 0.4
+            ), patch("app.engine.foundations.random.choice", side_effect=lambda values: values[0]):
+                problem = generate_frq_problem("frq_eda_graphs", "advanced")
+                response = problem["exemplar"]["response"]
+                data = problem["data"]
+                self.assertEqual(len(data["groups"]), 1 if single else 2)
+                self.assertNotIn("Distribution summaries", problem["prompt"])
+                result = evaluate_full_frq({"problem": problem, "response_text": response})
+                self.assertTrue(result["passed"])
+                self.assertEqual(set(result["sections"]), {"shape", "center", "spread", "context"})
+                self.assertEqual(result["exemplar"]["response"], response)
+                blank = evaluate_full_frq({"problem": problem, "response_text": "asdf"})
+                self.assertEqual({item["score_code"] for item in blank["sections"].values()}, {"I"})
+
+                group = data["groups"][0]
+                wrong = response.replace(
+                    f"median of {group['median']:g}", "median of 999", 1
+                )
+                result = evaluate_full_frq({"problem": problem, "response_text": wrong})
+                self.assertNotEqual(result["sections"]["center"]["score_code"], "E")
+                self.assertEqual(result["exemplar"], {})
+                self.assertIn("response", evaluate_full_frq({
+                    "problem": problem, "response_text": wrong, "attempt": 2,
+                })["exemplar"])
+
+                if not single:
+                    wrong = response.replace("higher median", "lower median", 1)
+                    result = evaluate_full_frq({"problem": problem, "response_text": wrong})
+                    self.assertNotEqual(result["sections"]["center"]["score_code"], "E")
+
+    def test_eda_frq_rejects_missing_shape_and_context(self):
+        with patch("app.engine.frq_inference.random.random", return_value=1), patch(
+            "app.engine.foundations.random.choice", side_effect=lambda values: values[0]
+        ):
+            problem = generate_frq_problem("frq_eda_graphs")
+        result = evaluate_full_frq({"problem": problem, "response_text": "The data look good."})
+        self.assertEqual(result["sections"]["shape"]["score_code"], "I")
+        self.assertNotEqual(result["sections"]["context"]["score_code"], "E")
 
     def evaluate(self, data, exemplar, **changes):
         sections = {

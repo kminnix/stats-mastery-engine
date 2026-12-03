@@ -53,7 +53,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "202"
+STATIC_VERSION = "207"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -224,7 +224,7 @@ def _coach_formula(topic: str, goal: str, scenario: str = "") -> str:
         or bool(re.search(r"\b(?:proportion|mean|hypothesis|significance)[ -]test\b", scenario))
     )
     two_sample = bool(re.search(r"2samp|two[- ]sample|2[- ]sample", f"{topic} {scenario}", re.IGNORECASE))
-    if "prob_venn" in text:
+    if "prob_venn" in text or "prob_addition_complement" in text:
         if re.search(r"conditional|independ|given|mutually exclusive", text):
             return (
                 "P(A | B) = P(A ∩ B) / P(B). Mutually exclusive events have zero overlap; "
@@ -381,6 +381,8 @@ def _build_coach_context(
         "topic_metadata": topic_metadata,
         "scenario": re.sub(r"\s+", " ", prompt).strip()[:4000],
         "step": current_step + 1,
+        "step_index": current_step,
+        "step_label": goal,
         "goal": goal,
         "step_hint": step_hint,
         "step_blueprint": step_blueprint,
@@ -429,7 +431,7 @@ def _topic_socratic_reply(message: str, context: Dict[str, Any]) -> Optional[str
             return reply("For P(A | B), divide the joint count by the total for B, not the grand total. Which row or column represents the given condition?")
         return reply("A marginal probability uses a row or column total, while a joint probability uses an interior cell; divide each by the grand total N. Which counts match the events?")
 
-    if "prob_venn" in topics:
+    if "prob_venn" in topics or "prob_addition_complement" in topics:
         if re.search(r"independen|exclusive", goal):
             return reply("Mutually exclusive events have no overlap; independence requires P(A | B) = P(A). Which relationship is this step asking you to check?")
         if re.search(r"conditional|given", goal) or "prob_venn_cond" in topics:
@@ -498,6 +500,40 @@ def _topic_socratic_reply(message: str, context: Dict[str, Any]) -> Optional[str
             return reply("Use z = (x − μ)/σ; Table A gives the cumulative area to the left of z. Which cutoff should you standardize?")
         return reply("Use z = (x − μ)/σ and identify the area requested on the Normal curve. Is it a left tail, right tail, or area between boundaries?")
 
+    if re.search(r"eda_graphs|eda_graph_single|eda_graph_compare|drill_graph_(?:shape|stats|compare)", topics):
+        step_index = context.get("step_index")
+        step_number = step_index + 1 if isinstance(step_index, int) else context.get("step", 1)
+        if "drill_graph_compare" in topics or re.search(r"resistance|context|outlier effect", goal) or step_number == 3:
+            return reply(
+                "Compare quartiles in context. In which direction does the tail or outlier pull the mean, "
+                "and how would removing the outlier affect the non-resistant standard deviation?"
+            )
+        if "drill_graph_stats" in topics or re.search(r"read.*(?:center|spread)|find center", goal) or step_number == 2:
+            return reply(
+                "Read Q1, the median, Q3, and the minimum and maximum from the axis, dots, or leaves. "
+                "How can you find IQR and range? For a histogram, add frequencies and locate the median bin."
+            )
+        return reply(
+            "Look for a longer tail or symmetry; the mean and standard deviation are affected by outliers, "
+            "but the median and IQR are resistant. What does the shape suggest about the summaries to use?"
+        )
+    if "eda_variables" in topics:
+        step_index = context.get("step_index")
+        step_number = step_index + 1 if isinstance(step_index, int) else context.get("step", 1)
+        if re.search(r"interpret|context|summariz", goal) or step_number == 3:
+            return reply(
+                "Tie the reported value to the exact group it describes and the variable being summarized. "
+                "Does its scope include the whole population or only the sampled individuals?"
+            )
+        if re.search(r"parameter|statistic|symbol", goal) or step_number == 2:
+            return reply(
+                "A parameter describes every individual in the population (μ, p, σ); "
+                "a statistic describes a sample (x̄, p̂, s). Which scope and kind of summary are reported?"
+            )
+        return reply(
+            "Each row describes an individual; variables may record categories, countable whole numbers, "
+            "or values on a continuum. What does each row represent and what kind of value does each variable record?"
+        )
     if "eda_" in topics:
         if re.search(r"outlier", goal) and re.search(r"sample statistic|mean|standard deviation", goal):
             return reply("Count observations strictly outside the IQR fences, and use all observations for the mean and sample standard deviation. Which values lie outside the fences?")
@@ -969,11 +1005,15 @@ SINGLE_STEP_TOPICS = {
     "prob_discrete_rv_missing": ("prob_sampling", "prob_discrete_rv", 1),
     "prob_discrete_rv_mean": ("prob_sampling", "prob_discrete_rv", 2),
     "prob_discrete_rv_sd": ("prob_sampling", "prob_discrete_rv", 3),
+    "prob_venn": ("foundations", "prob_venn", "venn_label"),
     "prob_venn_label": ("foundations", "prob_venn", "venn_label"),
     "prob_venn_union": ("foundations", "prob_venn", "venn_union"),
+    "prob_addition_complement": ("foundations", "prob_venn", "venn_union"),
     "prob_venn_cond": ("foundations", "prob_venn", "venn_cond"),
     "study_sampling": ("study_design", "study_design", "study_sampling"),
     "study_scope": ("study_design", "study_design", "study_scope"),
+    "study_design_type": ("study_design", "study_design", "study_sampling"),
+    "study_scope_inference": ("study_design", "study_design", "study_scope"),
     "ci_prop_cond": ("ci", "prop_z", "cond"),
     "ci_prop_crit_se": ("ci", "prop_z", "crit_se"),
     "ci_prop_bounds": ("ci", "prop_z", "bounds"),
@@ -1703,7 +1743,10 @@ async def get_foundations_problem(
         problem = (
             generate_study_design_problem(topic, reading_difficulty)
             if topic == "study_design"
-            else generate_foundations_problem(topic, reading_difficulty)
+            else generate_foundations_problem(
+                "prob_venn" if topic == "prob_venn_full" else topic,
+                reading_difficulty,
+            )
         )
         return tag_problem_input_types(apply_reading_difficulty(problem, reading_difficulty))
     except ValueError as error:
@@ -1716,7 +1759,10 @@ async def get_study_design_problem(
     try:
         if topic in SINGLE_STEP_TOPICS:
             return generate_single_step(topic, reading_difficulty=reading_difficulty)
-        problem = generate_study_design_problem(topic, reading_difficulty)
+        problem = generate_study_design_problem(
+            "study_design" if topic == "study_design_full" else topic,
+            reading_difficulty,
+        )
         return tag_problem_input_types(apply_reading_difficulty(problem, reading_difficulty))
     except Exception as error:
         traceback.print_exc()
@@ -1729,6 +1775,10 @@ async def get_study_design_problem(
 async def get_inference_drill(
     topic: str, reading_difficulty: Literal["standard", "advanced"] = "standard"
 ):
+    if topic in {"drill_graph_shape", "drill_graph_stats", "drill_graph_compare"}:
+        return tag_problem_input_types(apply_reading_difficulty(
+            generate_foundations_problem(topic, reading_difficulty), reading_difficulty
+        ))
     generators = {
         "drill_proc_ci_prop": lambda: generate_procedure_name_drill("ci_prop"),
         "drill_proc_ci_mean": lambda: generate_procedure_name_drill("ci_mean"),
@@ -3148,7 +3198,7 @@ async def get_student_tasks(student_id: str, authorization: Optional[str] = Head
                                 "source_q": question.get("q_num", response.get("questionIndex")),
                                 "allow_frq_conclusion": bool(block.get("allow_frq_conclusion")),
                             }
-                            for setting in ("notation_style", "max_step_attempts", "reading_difficulty"):
+                            for setting in ("notation_style", "max_step_attempts", "reading_difficulty", "guidance_mode"):
                                 if setting in block:
                                     base[setting] = block[setting]
                             if scope == "missed_steps" and missed_steps:

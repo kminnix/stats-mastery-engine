@@ -3,12 +3,118 @@ import random
 import re
 import statistics
 import unittest
+from unittest.mock import patch
 
 from app.engine.foundations import generate_foundations_problem
 from app.engine.input_types import tag_problem_input_types
 
 
 class FoundationsTests(unittest.TestCase):
+    def test_graph_modes_and_answers_are_readable_from_the_plot(self):
+        for graph_type in ("boxplot", "histogram", "dotplot", "stemplot"):
+            for single in (True, False):
+                for reverse in (False, True):
+                    for symmetric in ((False, True) if single else (False,)):
+                        def choose(options):
+                            if graph_type in options:
+                                return graph_type
+                            if isinstance(options[0], tuple):
+                                return options[2 if reverse else 0]
+                            if isinstance(options[0], dict):
+                                return options[1 if symmetric else 0]
+                            return options[0]
+
+                        with self.subTest(graph_type=graph_type, single=single, reverse=reverse, symmetric=symmetric), \
+                                patch("app.engine.foundations.random.choice", side_effect=choose):
+                            topic = "eda_graph_single" if single else "eda_graph_compare"
+                            problem = generate_foundations_problem(topic, "advanced")
+                            data = problem["metadata"]
+                            self.assertEqual(len(data["groups"]), 1 if single else 2)
+                            self.assertEqual(data["graph_type"], graph_type)
+                            self.assertNotIn("Distribution summaries", problem["prompt"])
+                            self.assertNotIn("skewed", problem["prompt"].lower())
+                            self.assertIn("Key:" if graph_type == "stemplot" else "<svg", problem["prompt"])
+                            for group in data["groups"]:
+                                values = group["values"]
+                                self.assertEqual(group["median"], statistics.median(values))
+                                self.assertEqual(group["iqr"], statistics.median(values[8:]) - statistics.median(values[:7]))
+                                self.assertEqual(group["range"], values[-1] - values[0])
+                                if group["outliers"]:
+                                    self.assertLess(statistics.stdev(values[:-1] if not reverse else values[1:]),
+                                                    statistics.stdev(values))
+                            self.assertEqual(len(problem["steps"]), 3)
+                            first = data["groups"][0]
+                            fields = problem["steps"][1]["inputs"]
+                            if single and graph_type == "histogram":
+                                self.assertEqual([field["expected"][0] for field in fields],
+                                                 [len(first["values"]), first["median"], first["range"]])
+                                self.assertIn(f"{first['median']}–&lt;{first['median'] + 1}", problem["prompt"])
+                            elif single:
+                                self.assertEqual([field["expected"][0] for field in fields],
+                                                 [first["median"], first["iqr"], first["range"]])
+                            else:
+                                second = data["groups"][1]
+                                self.assertEqual([fields[0]["expected"][0], fields[1]["expected"][0]],
+                                                 [first["median"], second["median"]])
+                                self.assertEqual(fields[2]["expected"], [
+                                    first["name"] if first["iqr"] > second["iqr"] else second["name"]
+                                ])
+                            self.assertTrue(
+                                {field["id"] for field in fields}.isdisjoint(
+                                    component["id"] for component in problem["steps"][2]["components"]
+                                )
+                            )
+                            effects = {component["id"]: component["expected"][0]
+                                       for component in problem["steps"][2]["components"]}
+                            expected_mean = ("roughly equal to the median" if symmetric
+                                             else "pulled lower than the median" if reverse
+                                             else "pulled higher than the median")
+                            self.assertEqual(effects["eda-graph-mean-effect"], expected_mean)
+                            if single:
+                                self.assertEqual(effects["eda-graph-sd-effect"],
+                                                 "not applicable: no outlier" if symmetric else "a decrease")
+
+    def test_graph_drills_and_legacy_alias(self):
+        for topic in ("drill_graph_shape", "drill_graph_stats", "drill_graph_compare"):
+            for difficulty in ("standard", "advanced"):
+                with self.subTest(topic=topic, difficulty=difficulty):
+                    problem = generate_foundations_problem(topic, difficulty)
+                    self.assertEqual(problem["type"], topic)
+                    self.assertEqual(len(problem["steps"]), 1)
+                    self.assertEqual(problem["steps"][0]["step_num"], 1)
+                    self.assertNotIn("Distribution summaries", problem["prompt"])
+                    if topic == "drill_graph_stats":
+                        self.assertNotEqual(problem["metadata"]["graph_type"], "histogram")
+                        self.assertEqual(len(problem["metadata"]["groups"]), 1)
+                    if topic == "drill_graph_compare":
+                        self.assertEqual(len(problem["metadata"]["groups"]), 2)
+        for random_value, group_count in ((0.49, 1), (0.5, 2)):
+            with patch("app.engine.foundations.random.random", return_value=random_value):
+                shape = generate_foundations_problem("drill_graph_shape")
+                self.assertEqual(len(shape["metadata"]["groups"]), group_count)
+        legacy = generate_foundations_problem("eda_graphs")
+        self.assertEqual(legacy["type"], "eda_graph_compare")
+        self.assertEqual(len(legacy["metadata"]["groups"]), 2)
+
+    def test_variable_difficulty_states_or_implies_scope(self):
+        for index in (0, 1):
+            def choose(options):
+                return options[index] if len(options) == 2 else options[0]
+
+            with self.subTest(study=index), patch(
+                "app.engine.foundations.random.choice", side_effect=choose
+            ):
+                guided = generate_foundations_problem("eda_variables", "standard")
+                applied = generate_foundations_problem("eda_variables", "advanced")
+                self.assertIn("target population", guided["prompt"])
+                self.assertIn("entire population", guided["prompt"])
+                self.assertNotIn("target population", applied["prompt"].lower())
+                self.assertNotRegex(applied["prompt"].lower(), r"\b(?:count|measured)\b")
+                self.assertEqual(
+                    guided["steps"][1]["components"][0]["expected"],
+                    ["Statistic" if index == 0 else "Parameter"],
+                )
+
     def test_summary_statistics_and_outliers(self):
         state = random.getstate()
         try:
