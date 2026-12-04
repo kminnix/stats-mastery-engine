@@ -148,6 +148,9 @@ const TOPIC_REGISTRY = [
     { id: 'prob_twoway', title: 'Two-Way Tables & Conditional Probability (Full)', topic: 'Probability & Random Variables', notation: 'P(A | B)' },
     { id: 'prob_marginal_joint', title: 'Marginal & Joint Probabilities', topic: 'Probability & Random Variables', notation: 'P(A), P(A ∩ B)' },
     { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Probability & Random Variables', notation: 'P(A | B)' },
+    { id: 'prob_tree', title: 'Tree Diagrams & Conditional Probability', topic: 'Probability & Random Variables', notation: 'P(A ∩ B), P(A | B)', has_levels: true },
+    { id: 'prob_tree_joint', title: 'Tree Diagram: Joint Paths & Total Probability', topic: 'Probability & Random Variables', notation: 'P(A ∩ B), P(B)', has_levels: true },
+    { id: 'prob_tree_bayes', title: 'Tree Diagram: Bayes’ Rule', topic: 'Probability & Random Variables', notation: 'P(A | B)', has_levels: true },
     { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Probability & Random Variables', notation: 'E(X), σ_X' },
     { id: 'rv_transform_combine', title: 'Transforming & Combining Random Variables (Full)', topic: 'Probability & Random Variables', notation: 'μ, σ' },
     { id: 'rv_transform', title: 'Linear Transformation (a + bX)', topic: 'Probability & Random Variables', notation: 'a + bX' },
@@ -226,6 +229,10 @@ const TOPIC_REGISTRY = [
     { id: 'reg_slope_ci', title: 'Confidence Interval for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'b₁ ± t*SE_b₁' },
     { id: 'drill_proc_slope', title: 'Naming the Procedure (Regression Slope)', topic: 'Linear Regression Analysis', notation: 'Regression t' },
     { id: 'reg_slope_test', title: 'Significance Test for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'H₀: β₁ = 0' },
+    { id: 'reg_correlation_influence', title: 'Correlation r, Leverage & Influential Points', topic: 'Linear Regression Analysis', notation: 'r, b, s', has_levels: true },
+    { id: 'reg_corr_estimate', title: 'Correlation r: Estimation & Properties', topic: 'Linear Regression Analysis', notation: 'r', has_levels: true },
+    { id: 'reg_influence_line', title: 'Outlier Impact on Slope (b) & y-Intercept (a)', topic: 'Linear Regression Analysis', notation: 'b, a', has_levels: true },
+    { id: 'reg_influence_fit', title: 'Outlier Impact on Correlation (r) & Residual SD (s)', topic: 'Linear Regression Analysis', notation: '|r|, s', has_levels: true },
     { id: 'reg_step_slope_int', title: 'Calculating Slope & y-Intercept', topic: 'Linear Regression Analysis', notation: 'b₀, b₁' },
     { id: 'reg_step_equation', title: 'Writing the LSRL Equation', topic: 'Linear Regression Analysis', notation: 'ŷ = b₀ + b₁x' },
     { id: 'reg_step_pred_res', title: 'Calculating Predicted Value (ŷ) & Residual', topic: 'Linear Regression Analysis', notation: 'ŷ, e' },
@@ -241,7 +248,8 @@ const ADVANCED_SUPPORTED_TOPICS = new Set([
     'prob_venn', 'prob_venn_full', 'prob_venn_cond', 'type_errors',
     'study_design', 'study_sampling', 'study_scope', 'study_design_full', 'study_design_type', 'study_scope_inference',
     'rv_transform_combine', 'rv_transform', 'rv_combine',
-    'prob_binom_geom', 'sampling_dist',
+    'prob_binom_geom', 'sampling_dist', 'prob_tree', 'prob_tree_joint', 'prob_tree_bayes',
+    'reg_correlation_influence', 'reg_corr_estimate', 'reg_influence_line', 'reg_influence_fit',
     'random', 'between', 'left_tail', 'right_tail', 'inverse',
     ...TOPIC_REGISTRY.filter(topic => /^(ci|ht|chi|reg|frq)_/.test(topic.id))
         .map(topic => topic.id)
@@ -250,7 +258,9 @@ const ADVANCED_SUPPORTED_TOPICS = new Set([
 function supportsAdvancedReading(topic) {
     const targetedStep = /^step__(.+)__\d+$/.exec(topic);
     const parentTopic = targetedStep ? targetedStep[1] : topic;
-    return ADVANCED_SUPPORTED_TOPICS.has(parentTopic) || /^(ci|ht|chi|reg|frq)_/.test(parentTopic);
+    const skill = TOPIC_REGISTRY.find(item => item.id === parentTopic);
+    return skill?.has_levels === true ||
+        ADVANCED_SUPPORTED_TOPICS.has(parentTopic) || /^(ci|ht|chi|reg|frq)_/.test(parentTopic);
 }
 
 // Helper to merge tool permissions: students always have full access unless a policy explicitly denies
@@ -729,7 +739,6 @@ window.addEventListener('popstate', event => {
         );
     }
 });
-
 function startPracticingTopic(topicId, title, difficulty = 'standard', frqMode = false) {
     if (activeTaskState.active) return;
 
@@ -2142,7 +2151,15 @@ function getCoachStudentInputs(stepIndex) {
         container = document.getElementById('single-input-panel');
     }
     const entries = {};
-    container?.querySelectorAll('input, select, textarea, math-field').forEach(control => {
+    const controls = new Set(container?.querySelectorAll('input, select, textarea, math-field') || []);
+    const step = currentProblem.steps?.[stepIndex];
+    if (step) {
+        getStageInputDefinitions(step).forEach(definition => {
+            const control = document.getElementById(getStageControlId(stepIndex, definition));
+            if (control) controls.add(control);
+        });
+    }
+    controls.forEach(control => {
         if (control.hidden || control.closest('[hidden]')) return;
         const value = getStageControlValue(control);
         if (!value || !String(value).trim()) return;
@@ -2309,7 +2326,7 @@ function renderInteractiveVennDiagram(promptContent, metadata) {
         { key: 'p_a_only', label: 'A only', left: '32%', top: '53%' },
         { key: 'p_both', label: 'A ∩ B', left: '50%', top: '53%' },
         { key: 'p_b_only', label: 'B only', left: '68%', top: '53%' },
-        { key: 'p_neither', label: 'Neither', left: '87%', top: '24%' }
+        { key: 'p_neither', label: '(A ∪ B)ᶜ', left: '87%', top: '24%' }
     ];
     regions.forEach(region => {
         const label = document.createElement('label');
@@ -2326,12 +2343,57 @@ function renderInteractiveVennDiagram(promptContent, metadata) {
     promptContent.appendChild(workspace);
 }
 
+function renderDiagramBuilderChips(inputRow, step, stepIndex) {
+    if (step.diagram_builder === 'tree') return;
+    if (!step.diagram_builder || !Array.isArray(step.diagram_chips)) return;
+    const definitions = step.inputs || step.fields || [];
+    const availableControls = Array.from(inputRow.querySelectorAll('select'));
+    const selectors = definitions.map(definition =>
+        availableControls.find(control => control.id === getStageControlId(stepIndex, definition))
+    ).filter(control => control?.matches('select'));
+    if (!selectors.length) return;
+
+    const panel = document.createElement('div');
+    panel.className = 'diagram-builder-panel';
+    const title = document.createElement('strong');
+    title.textContent = step.diagram_builder === 'tree'
+        ? 'Available probability chips — click a chip to fill the focused or next empty branch selector:'
+        : 'Available region-value chips — click a chip to fill the focused or next empty region selector:';
+    const chips = document.createElement('div');
+    chips.className = 'diagram-builder-chips';
+    let activeSelector = null;
+    selectors.forEach(selector => selector.addEventListener('focus', () => {
+        activeSelector = selector;
+    }));
+
+    step.diagram_chips.forEach(chip => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'diagram-builder-chip';
+        button.textContent = chip.label;
+        button.setAttribute('aria-label', `Choose probability ${chip.label}`);
+        button.addEventListener('click', () => {
+            const target = activeSelector && !activeSelector.disabled
+                ? activeSelector
+                : selectors.find(selector => !selector.disabled && !selector.value) ||
+                    selectors.find(selector => !selector.disabled);
+            if (!target) return;
+            target.value = chip.value;
+            target.dispatchEvent(new Event('change', { bubbles: true }));
+            target.focus();
+        });
+        chips.appendChild(button);
+    });
+    panel.append(title, chips);
+    inputRow.prepend(panel);
+}
+
 function getVennRegionLabel(definition) {
     return ({
         p_a_only: 'A only',
         p_both: 'A ∩ B',
         p_b_only: 'B only',
-        p_neither: 'Neither'
+        p_neither: '(A ∪ B)ᶜ'
     })[definition.venn_region] || definition.label || 'Venn region';
 }
 
@@ -2363,6 +2425,303 @@ function mountVennDiagramInputs(step, stepIndex) {
         mountedCount += 1;
     });
     return mountedCount === regionDefinitions.length;
+}
+
+function mountProbabilityTreeBuilder(step, stepIndex) {
+    if (step?.diagram_builder !== 'tree') return false;
+    const host = document.querySelector('#problem-prompt .probability-tree-builder');
+    if (!host) return false;
+    const definitions = step.inputs || step.fields || [];
+    const controls = new Map();
+    definitions.forEach(definition => {
+        const control = document.getElementById(getStageControlId(stepIndex, definition));
+        if (control) controls.set(definition.id, { definition, control });
+    });
+    const branchDefinitions = step.tree_branches || [];
+    if (!branchDefinitions.length || !controls.size) return false;
+    const stepState = currentStepAttemptStates[stepIndex];
+    if (host.dataset.treeMounted === 'true') {
+        const hasValue = branchId => {
+            const event = controls.get(`tree-event-${branchId}`)?.control;
+            const probability = controls.get(`tree-rate-${branchId}`)?.control;
+            return Boolean(event?.value || probability?.value);
+        };
+        const stageOneButton = host.querySelector('[data-tree-build-action="stage-one"]');
+        if (stepState?.resolved || hasValue('a') || hasValue('not-a')) {
+            stageOneButton?.click();
+        }
+        [
+            ['a', ['b-given-a', 'not-b-given-a']],
+            ['not-a', ['b-given-not-a', 'not-b-given-not-a']]
+        ].forEach(([parent, branchIds]) => {
+            if (stepState?.resolved || branchIds.some(hasValue)) {
+                host.querySelector(`[data-tree-build-action="${parent}"]`)?.click();
+            }
+        });
+        return true;
+    }
+
+    const svgNamespace = 'http://www.w3.org/2000/svg';
+    const createSvg = (name, attributes) => {
+        const element = document.createElementNS(svgNamespace, name);
+        Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, value));
+        return element;
+    };
+    const setSvgVisible = (element, visible) => {
+        if (visible) element.removeAttribute('display');
+        else element.setAttribute('display', 'none');
+    };
+    const toolbar = document.createElement('div');
+    toolbar.className = 'tree-builder-toolbar';
+    const addStageOne = document.createElement('button');
+    addStageOne.type = 'button';
+    addStageOne.className = 'tree-builder-add-stage';
+    addStageOne.textContent = '+ Add Stage 1 Split';
+    toolbar.appendChild(addStageOne);
+
+    const bank = document.createElement('div');
+    bank.className = 'tree-chip-bank';
+    const bankTitle = document.createElement('strong');
+    bankTitle.textContent = 'Event & probability chip bank';
+    bank.appendChild(bankTitle);
+    const activeSelectors = { event: null, probability: null };
+    const selectorLists = { event: [], probability: [] };
+    const placeChip = (kind, value) => {
+        const active = activeSelectors[kind];
+        const isVisible = control => control && !control.disabled && !control.closest('[hidden]');
+        const target = isVisible(active)
+            ? active
+            : selectorLists[kind].find(control =>
+                isVisible(control) && !control.value
+            );
+        if (!target || !Array.from(target.options).some(option => option.value === value)) return;
+        target.value = value;
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+        target.focus();
+    };
+    const appendChipGroup = (label, kind, chipDefinitions) => {
+        const group = document.createElement('div');
+        group.className = `tree-chip-group tree-chip-group-${kind}`;
+        const groupLabel = document.createElement('span');
+        groupLabel.className = 'tree-chip-group-label';
+        groupLabel.textContent = label;
+        const chips = document.createElement('div');
+        chips.className = 'tree-chip-list';
+        chipDefinitions.forEach(chip => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'diagram-builder-chip tree-builder-chip';
+            button.textContent = chip.label;
+            button.draggable = true;
+            button.dataset.treeChipKind = kind;
+            button.dataset.treeChipValue = chip.value;
+            button.addEventListener('click', () => placeChip(kind, chip.value));
+            button.addEventListener('dragstart', event => {
+                event.dataTransfer.setData(
+                    'application/x-qede-tree-chip',
+                    JSON.stringify({ kind, value: chip.value })
+                );
+                event.dataTransfer.setData(
+                    'text/plain',
+                    JSON.stringify({ kind, value: chip.value })
+                );
+                event.dataTransfer.effectAllowed = 'copy';
+            });
+            chips.appendChild(button);
+        });
+        group.append(groupLabel, chips);
+        bank.appendChild(group);
+    };
+    appendChipGroup('Event labels', 'event', step.tree_event_chips || []);
+    appendChipGroup('Given rates', 'probability', step.tree_probability_chips || []);
+
+    const canvasScroll = document.createElement('div');
+    canvasScroll.className = 'tree-construction-scroll';
+    const canvas = document.createElement('div');
+    canvas.className = 'tree-construction-canvas';
+    canvas.setAttribute('role', 'group');
+    canvas.setAttribute('aria-label', 'Build the two-stage probability tree');
+    const svg = createSvg('svg', {
+        class: 'tree-construction-lines',
+        viewBox: '0 0 1000 560',
+        'aria-hidden': 'true',
+        focusable: 'false'
+    });
+    const paths = {
+        'stage-1-a': 'M 105 280 L 335 150',
+        'stage-1-not-a': 'M 105 280 L 335 395',
+        'stage-2-a-b': 'M 355 150 L 865 55',
+        'stage-2-a-not-b': 'M 355 150 L 865 245',
+        'stage-2-not-a-b': 'M 355 395 L 865 315',
+        'stage-2-not-a-not-b': 'M 355 395 L 865 515'
+    };
+    Object.entries(paths).forEach(([id, path]) => {
+        const line = createSvg('path', { d: path, class: 'tree-construction-line', 'data-tree-path': id });
+        setSvgVisible(line, false);
+        svg.appendChild(line);
+    });
+    [
+        ['a', 865, 55], ['a', 865, 245],
+        ['not-a', 865, 315], ['not-a', 865, 515]
+    ].forEach(([parent, cx, cy]) => {
+        const leaf = createSvg('circle', {
+            cx, cy, r: 5, class: 'tree-construction-leaf',
+            'data-tree-leaf-parent': parent
+        });
+        setSvgVisible(leaf, false);
+        svg.appendChild(leaf);
+    });
+    canvas.appendChild(svg);
+
+    const root = document.createElement('div');
+    root.className = 'tree-construction-node tree-root-node';
+    root.textContent = 'Start';
+    canvas.appendChild(root);
+
+    const stageOneLayer = document.createElement('div');
+    stageOneLayer.className = 'tree-stage-one-layer';
+    stageOneLayer.hidden = true;
+    canvas.appendChild(stageOneLayer);
+    const branchCards = new Map();
+    branchDefinitions.forEach(branch => {
+        const card = document.createElement('div');
+        card.className = `tree-branch-pill tree-branch-${branch.id}`;
+        card.dataset.treeBranch = branch.id;
+        const eventEntry = controls.get(`tree-event-${branch.id}`);
+        const probabilityEntry = controls.get(`tree-rate-${branch.id}`);
+        [eventEntry, probabilityEntry].forEach((entry, index) => {
+            if (!entry) return;
+            const kind = index === 0 ? 'event' : 'probability';
+            const wrapper = entry.control.closest('.stage-compound-field') || entry.control.parentElement;
+            wrapper.classList.add('tree-branch-field', `tree-branch-field-${kind}`);
+            if (kind === 'event') {
+                wrapper.firstChild.textContent = 'Event label';
+            } else if (entry.definition.type === 'select') {
+                wrapper.firstChild.textContent = 'Probability';
+            } else {
+                wrapper.firstChild.textContent = 'Missing complement';
+            }
+            card.appendChild(wrapper);
+            if (kind === 'event' || entry.definition.type === 'select') {
+                selectorLists[kind].push(entry.control);
+                entry.control.addEventListener('focus', () => {
+                    activeSelectors[kind] = entry.control;
+                });
+                entry.control.addEventListener('dragover', event => event.preventDefault());
+                entry.control.addEventListener('drop', event => {
+                    event.preventDefault();
+                    try {
+                        const chipData = event.dataTransfer.getData('application/x-qede-tree-chip')
+                            || event.dataTransfer.getData('text/plain');
+                        const chip = JSON.parse(chipData);
+                        if (chip.kind === kind) placeChip(kind, chip.value);
+                    } catch (error) {
+                        if (error instanceof SyntaxError) return;
+                        throw error;
+                    }
+                });
+            }
+        });
+        branchCards.set(branch.id, card);
+    });
+
+    const addNode = (parent, label, className, splitId) => {
+        const node = document.createElement('div');
+        node.className = `tree-construction-node ${className}`;
+        const caption = document.createElement('span');
+        caption.textContent = label;
+        const addSplit = document.createElement('button');
+        addSplit.type = 'button';
+        addSplit.className = 'tree-builder-add-stage';
+        addSplit.dataset.treeBuildAction = splitId;
+        addSplit.textContent = '+ Add Stage 2 Split';
+        const children = document.createElement('div');
+        children.className = 'tree-stage-two-group';
+        children.hidden = true;
+        addSplit.addEventListener('click', () => {
+            children.hidden = false;
+            addSplit.disabled = true;
+            addSplit.textContent = 'Stage 2 split added';
+            ['stage-2-' + splitId + '-b', 'stage-2-' + splitId + '-not-b'].forEach(id => {
+                const line = svg.querySelector(`[data-tree-path="${id}"]`);
+                if (line) setSvgVisible(line, true);
+            });
+            svg.querySelectorAll(`[data-tree-leaf-parent="${splitId}"]`).forEach(leaf => {
+                setSvgVisible(leaf, true);
+            });
+            updateReadiness();
+        });
+        node.append(caption, addSplit);
+        parent.append(node, children);
+        return children;
+    };
+
+    const upperChildren = addNode(stageOneLayer, 'Stage 1 upper node', 'tree-stage-one-node tree-stage-one-upper', 'a');
+    const lowerChildren = addNode(stageOneLayer, 'Stage 1 lower node', 'tree-stage-one-node tree-stage-one-lower', 'not-a');
+    branchDefinitions.forEach(branch => {
+        const id = branch.id;
+        const className = branch.stage === 1
+            ? 'tree-branch-pill-stage-one'
+            : 'tree-branch-pill-stage-two';
+        const card = branchCards.get(id);
+        if (card) card.classList.add(className);
+    });
+    const stageOneCards = document.createElement('div');
+    stageOneCards.className = 'tree-stage-one-branches';
+    stageOneCards.append(branchCards.get('a'), branchCards.get('not-a'));
+    stageOneLayer.appendChild(stageOneCards);
+    const addStageTwoBranches = (container, firstId, secondId) => {
+        const cards = document.createElement('div');
+        cards.className = 'tree-stage-two-branches';
+        cards.append(branchCards.get(firstId), branchCards.get(secondId));
+        container.appendChild(cards);
+    };
+    addStageTwoBranches(upperChildren, 'b-given-a', 'not-b-given-a');
+    addStageTwoBranches(lowerChildren, 'b-given-not-a', 'not-b-given-not-a');
+
+    addStageOne.addEventListener('click', () => {
+        stageOneLayer.hidden = false;
+        addStageOne.disabled = true;
+        addStageOne.textContent = 'Stage 1 split added';
+        ['stage-1-a', 'stage-1-not-a'].forEach(id => {
+            const line = svg.querySelector(`[data-tree-path="${id}"]`);
+            if (line) setSvgVisible(line, true);
+        });
+        updateReadiness();
+    });
+    addStageOne.dataset.treeBuildAction = 'stage-one';
+
+    host.append(toolbar, bank);
+    canvasScroll.appendChild(canvas);
+    host.appendChild(canvasScroll);
+    const verifyButton = document.getElementById(`stage-btn-${stepIndex}`);
+    const updateReadiness = () => {
+        const stageOneBuilt = !stageOneLayer.hidden;
+        const bothConditionalSplitsBuilt = !upperChildren.hidden && !lowerChildren.hidden;
+        if (verifyButton && !stepState?.resolved) {
+            verifyButton.disabled = !(stageOneBuilt && bothConditionalSplitsBuilt);
+        }
+    };
+    const restoreExpandedTree = () => {
+        const hasValue = branchId => {
+            const event = controls.get(`tree-event-${branchId}`)?.control;
+            const probability = controls.get(`tree-rate-${branchId}`)?.control;
+            return Boolean(event?.value || probability?.value);
+        };
+        if (stepState?.resolved || hasValue('a') || hasValue('not-a')) {
+            addStageOne.click();
+        }
+        if (stepState?.resolved || hasValue('b-given-a') || hasValue('not-b-given-a')) {
+            upperChildren.querySelector('button')?.click();
+        }
+        if (stepState?.resolved || hasValue('b-given-not-a') || hasValue('not-b-given-not-a')) {
+            lowerChildren.querySelector('button')?.click();
+        }
+    };
+    host.dataset.treeMounted = 'true';
+    restoreExpandedTree();
+    updateReadiness();
+    return true;
 }
 
 function renderProblemPrompt(promptEl, problem) {
@@ -2504,7 +2863,8 @@ async function loadProblem(problemToRender = null) {
             const isGraphDrill = topic.startsWith('drill_graph_');
             const isInferenceDrill = topic.startsWith('cond_') || (topic.startsWith('drill_') && !isGraphDrill);
             const isFoundations = topic.startsWith('eda_') || topic.startsWith('rv_') || isGraphDrill ||
-                ['prob_twoway', 'prob_marginal_joint', 'prob_conditional', 'prob_venn', 'prob_venn_full',
+                ['prob_twoway', 'prob_marginal_joint', 'prob_conditional', 'prob_tree', 'prob_tree_joint',
+                    'prob_tree_bayes', 'prob_venn', 'prob_venn_full',
                     'prob_venn_label', 'prob_venn_union', 'prob_addition_complement', 'prob_venn_cond',
                     'empirical_rule', 'type_errors'].includes(topic);
             const isProbSampling = topic.startsWith('prob_') || topic.startsWith('sampling_');
@@ -2615,6 +2975,9 @@ async function loadProblem(problemToRender = null) {
         }
         pendingActiveSessionRestore = null;
     }
+    currentProblem.steps?.forEach((step, index) =>
+        mountProbabilityTreeBuilder(step, index)
+    );
     updateCurrentTopicName();
     if (topic.startsWith('chi_')) {
         const solutionContent = document.getElementById('solution-content');
@@ -3555,6 +3918,8 @@ function renderMultiStageUI(topic) {
             appendControl(inputRow, getStageInputDefinitions(step)[0]);
         }
 
+        renderDiagramBuilderChips(inputRow, step, idx);
+
         if (!isTest) {
             const verifyButton = document.createElement('button');
             verifyButton.id = `stage-btn-${idx}`;
@@ -3616,6 +3981,7 @@ function renderMultiStageUI(topic) {
         box.append(hint, inputWarning, reveal);
         container.appendChild(box);
         mountVennDiagramInputs(step, idx);
+        mountProbabilityTreeBuilder(step, idx);
         updateStageBlueprint(idx, topic);
         triggerKaTeX(box);
     });
@@ -4083,6 +4449,42 @@ function stepBlueprint(topic, label, stepMetadata = '') {
     const isTwoWay = /prob_twoway|prob_marginal_joint|prob_conditional/.test(topicText);
     const isVenn = /prob_venn|prob_addition_complement/.test(topicText);
 
+    if (/prob_tree/.test(topicText)) {
+        if (/build|label|stage 1/.test(details)) {
+            return 'Build the overall-event split first, then add a conditional split below each first-stage node; use the chips and calculate the missing complements.';
+        }
+        if (/joint|total probability/.test(details)) {
+            return 'Multiply probabilities along each path to B, add those joint paths for P(B), then use P(A | B) = P(A ∩ B) / P(B).';
+        }
+        if (/bayes|reverse conditional/.test(details)) {
+            return 'Bayes’ Rule: P(A | B) = P(A ∩ B) / P(B); P(B) is the sum of all joint paths ending in B.';
+        }
+        if (/interpret|independence/.test(details)) {
+            return 'Independence: P(B | A) = P(B); P(A | B) means the proportion with A among outcomes where B occurs.';
+        }
+        return 'Complete a branch with 1 − P(B | A); joint path = multiply along its branches; P(B) = P(A ∩ B) + P(Aᶜ ∩ B).';
+    }
+    if (/reg_corr_estimate/.test(topicText)) {
+        return 'Estimate r from the direction and strength of the linear pattern; r is unitless, unchanged by positive rescaling, and symmetric in x and y.';
+    }
+    if (/reg_influence_line/.test(topicText)) {
+        return 'Compare the fitted slope and intercept before and after the point is added or removed; how far is it from x̄ horizontally and from the LSRL vertically?';
+    }
+    if (/reg_influence_fit/.test(topicText)) {
+        return 'Compare linear association and residual spread before and after the data change; which feature of P* is most unusual?';
+    }
+    if (/reg_correlation_influence/.test(topicText)) {
+        if (/contextual|synthesis/.test(details)) {
+            return 'Connect the x-measurement’s distance from x̄ and the y-measurement’s distance from the LSRL to the fit change in context.';
+        }
+        if (/measure|geometry/.test(details)) {
+            return 'Read the trend sign first, then distinguish horizontal leverage from vertical residual: which distance from x̄ or the LSRL is large?';
+        }
+        if (/classif|track|change|effect/.test(details)) {
+            return 'Use the geometry to classify P*. Compare slope steepness by |b|, the intercept a, and the magnitude |r| before and after the change.';
+        }
+        return 'Measure the point’s horizontal distance from x̄ and vertical distance from the LSRL before deciding whether it is influential.';
+    }
     if (/drill_graph_stats/.test(topicText) ||
         (/eda_graph(?:s|_single|_compare)/.test(topicText) && /read.*(?:center|spread)/.test(details))) {
         return 'IQR = Q3 − Q1; Range = Max − Min. Count frequencies to locate the median bin.';
@@ -4194,6 +4596,15 @@ function stepBlueprintVariables(topic, label, stepMetadata = '') {
     const topicText = topic.toLowerCase();
     const details = `${label} ${stepMetadata}`.toLowerCase();
     const conditional = /conditional|independence|given|venn_cond/.test(`${topicText} ${details}`);
+    if (/prob_tree/.test(topicText)) {
+        return [['P(A ∩ B)', 'Joint path probability'], ['P(B)', 'Total probability over B paths'], ['P(A | B)', 'Reverse conditional probability']];
+    }
+    if (/reg_corr_estimate/.test(topicText)) {
+        return [['r', 'Linear direction and strength'], ['x, y', 'Paired quantitative variables'], ['Units', 'Correlation is unitless']];
+    }
+    if (/reg_correlation_influence|reg_influence_line|reg_influence_fit/.test(topicText)) {
+        return [['x̄', 'Horizontal center of the original data'], ['Leverage', 'Distance in x from x̄'], ['Residual', 'Vertical distance from the LSRL']];
+    }
     if (/drill_graph_stats/.test(topicText)) {
         return [['Median', 'Middle observation'], ['IQR', 'Q3 minus Q1'], ['Range', 'Maximum minus minimum']];
     }

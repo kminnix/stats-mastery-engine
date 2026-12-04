@@ -1,6 +1,6 @@
 import math
 import random
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from scipy.stats import t
 from .inference_conditions import procedure_name_component
@@ -1326,6 +1326,534 @@ def _notation_symbols(notation: str) -> Tuple[str, str]:
     raise ValueError(f"Unknown LSRL notation style: {notation}")
 
 
+def _regression_summary(
+    pairs: Sequence[Tuple[float, float]],
+) -> Dict[str, float]:
+    x_values = [pair[0] for pair in pairs]
+    y_values = [pair[1] for pair in pairs]
+    x_mean, x_sd, y_mean, y_sd, correlation = _sample_statistics(x_values, y_values)
+    slope = correlation * y_sd / x_sd
+    intercept = y_mean - slope * x_mean
+    residual_sum_squares = sum(
+        (y - (intercept + slope * x)) ** 2 for x, y in pairs
+    )
+    residual_sd = math.sqrt(residual_sum_squares / (len(pairs) - 2))
+    return {
+        "x_mean": x_mean,
+        "correlation": correlation,
+        "slope": slope,
+        "intercept": intercept,
+        "residual_sd": residual_sd,
+    }
+
+
+def _change_direction(before: float, after: float, tolerance: float = 0.001) -> str:
+    if math.isclose(before, after, rel_tol=tolerance, abs_tol=tolerance):
+        return "is nearly unchanged"
+    return "increases" if after > before else "decreases"
+
+
+def _change_slope_steepness(before: float, after: float, tolerance: float = 0.001) -> str:
+    if math.isclose(abs(before), abs(after), rel_tol=tolerance, abs_tol=tolerance):
+        return "is nearly unchanged"
+    return "becomes steeper" if abs(after) > abs(before) else "becomes flatter"
+
+
+def _influence_scatter_svg(
+    pairs: Sequence[Tuple[float, float]],
+    candidate: Optional[Tuple[float, float]] = None,
+    x_label: str = "x",
+    y_label: str = "y",
+) -> str:
+    width, height = 720, 390
+    left, right, top, bottom = 72, 24, 28, 62
+    displayed_points = [*pairs, *([candidate] if candidate is not None else [])]
+    x_min = 0.0
+    x_max = float(max(12, math.ceil((max(point[0] for point in displayed_points) + 1) / 4) * 4))
+    y_min = 0.0
+    y_max = float(max(42, math.ceil((max(point[1] for point in displayed_points) + 3) / 10) * 10))
+
+    def point_position(x_value: float, y_value: float) -> Tuple[float, float]:
+        px = left + (x_value - x_min) / (x_max - x_min) * (width - left - right)
+        py = top + (y_max - y_value) / (y_max - y_min) * (height - top - bottom)
+        return px, py
+
+    base_fit = _regression_summary(pairs)
+    parts = [
+        f'<figure style="max-width:{width}px;margin:12px auto;">',
+        '<figcaption>Scatterplot of the main data set and candidate point P*</figcaption>',
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        f'aria-label="Scatterplot with a {("negative" if base_fit["slope"] < 0 else "positive")} linear data cloud and candidate point P star; '
+        f'horizontal axis {x_label}, vertical axis {y_label}" '
+        'style="display:block;width:100%;height:auto;font-family:system-ui,sans-serif;">',
+    ]
+    x_tick_step = 4 if x_max > 12 else 3
+    for tick in range(0, int(x_max) + 1, x_tick_step):
+        px, _ = point_position(tick, y_min)
+        parts.extend([
+            f'<line x1="{px:.1f}" y1="{top}" x2="{px:.1f}" y2="{height-bottom}" stroke="#e2e8f0"/>',
+            f'<text x="{px:.1f}" y="{height-bottom+20}" text-anchor="middle" font-size="12">{tick:g}</text>',
+        ])
+    for tick in range(0, int(y_max) + 1, 10):
+        _, py = point_position(x_min, tick)
+        parts.extend([
+            f'<line x1="{left}" y1="{py:.1f}" x2="{width-right}" y2="{py:.1f}" stroke="#e2e8f0"/>',
+            f'<text x="{left-12}" y="{py+4:.1f}" text-anchor="end" font-size="12">{tick:g}</text>',
+        ])
+    parts.extend([
+        f'<line x1="{left}" y1="{height-bottom}" x2="{width-right}" y2="{height-bottom}" stroke="#334155" stroke-width="1.5"/>',
+        f'<line x1="{left}" y1="{top}" x2="{left}" y2="{height-bottom}" stroke="#334155" stroke-width="1.5"/>',
+        f'<text x="{(left+width-right)/2:.1f}" y="{height-12}" text-anchor="middle" font-size="13">{x_label}</text>',
+        f'<text x="18" y="{(top+height-bottom)/2:.1f}" text-anchor="middle" font-size="13" '
+        f'transform="rotate(-90 18 {(top+height-bottom)/2:.1f})">{y_label}</text>',
+    ])
+    line_start = point_position(x_min, base_fit["intercept"])
+    line_end = point_position(x_max, base_fit["intercept"] + base_fit["slope"] * x_max)
+    parts.append(
+        f'<line x1="{line_start[0]:.1f}" y1="{line_start[1]:.1f}" '
+        f'x2="{line_end[0]:.1f}" y2="{line_end[1]:.1f}" '
+        'stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 5"/>'
+    )
+    for x_value, y_value in pairs:
+        px, py = point_position(x_value, y_value)
+        parts.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5" fill="#2563eb"/>')
+    if candidate is not None:
+        px, py = point_position(*candidate)
+        parts.extend([
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="7" fill="#f59e0b" stroke="#92400e" stroke-width="2"/>',
+            f'<text x="{px+11:.1f}" y="{py-10:.1f}" font-size="14" font-weight="700">P*</text>',
+        ])
+    parts.append("</svg></figure>")
+    return "".join(parts)
+
+
+def _influence_case(reading_difficulty: str) -> Dict[str, Any]:
+    case = random.choice(("influential", "non_influential", "vertical"))
+    negative_slope = random.choice((False, True))
+    if case == "non_influential":
+        base_pairs = [
+            (2.0, 10.0), (3.0, 17.0), (4.0, 12.0),
+            (5.0, 22.0), (6.0, 18.0),
+        ]
+    else:
+        base_pairs = [
+            (2.0, 11.0), (3.0, 9.0), (4.0, 13.0), (5.0, 15.0),
+            (6.0, 17.0), (7.0, 17.0), (8.0, 23.0),
+        ]
+    pairs = [(x_value, 40.0 - y_value if negative_slope else y_value)
+             for x_value, y_value in base_pairs]
+    base = _regression_summary(pairs)
+    if case == "influential":
+        candidate_y = 20.0
+        candidate = (15.0, 40.0 - candidate_y if negative_slope else candidate_y)
+        classification = "High-leverage influential point"
+        explanation = (
+            "P* is far from the original x̄ and well off the original LSRL, so its horizontal "
+            "leverage and vertical residual both affect the fit."
+        )
+    elif case == "vertical":
+        candidate_y = 40.0
+        candidate = (
+            base["x_mean"],
+            40.0 - candidate_y if negative_slope else candidate_y,
+        )
+        classification = "Vertical outlier near x̄"
+        explanation = (
+            "P* is near the original x̄ but far from the LSRL, so it changes the vertical center "
+            "without adding horizontal leverage to the slope."
+        )
+    else:
+        candidate_x = 14.0
+        candidate = (
+            candidate_x,
+            base["intercept"] + base["slope"] * candidate_x,
+        )
+        classification = "High-leverage non-influential point"
+        explanation = (
+            "P* is far from the original x̄ but lies on the original LSRL, extending the linear "
+            "pattern without pulling the fitted line."
+        )
+    combined = _regression_summary([*pairs, candidate])
+    change_action = (
+        "added" if reading_difficulty != "advanced" or case == "non_influential"
+        else "removed"
+    )
+    before = base if change_action == "added" else combined
+    after = combined if change_action == "added" else base
+    effects = {
+        "correlation": _change_direction(abs(before["correlation"]), abs(after["correlation"])),
+        "slope": _change_slope_steepness(before["slope"], after["slope"]),
+        "slope_numeric": _change_direction(before["slope"], after["slope"]),
+        "residual_sd": _change_direction(before["residual_sd"], after["residual_sd"]),
+        "intercept": _change_direction(before["intercept"], after["intercept"]),
+    }
+    x_label, y_label = "x", "y"
+    if reading_difficulty == "advanced":
+        if case == "non_influential":
+            x_label, y_label = "Facility capacity (units)", "Daily throughput (units)"
+            setting = "A newly opened high-capacity facility is added to an observational study."
+            unit = "facility"
+        elif case == "vertical":
+            x_label, y_label = "Operating setting (units)", "Sensor response (units)"
+            setting = "A sensor glitch at a typical operating setting is removed from a quality-control sample."
+            unit = "reading"
+        else:
+            x_label, y_label = "Operating setting (units)", "Sensor response (units)"
+            setting = "A miscalibrated sensor run at an extreme operating setting is removed from a quality-control sample."
+            unit = "reading"
+        action_word = "adding" if change_action == "added" else "removing"
+        frame = (
+            f"{setting} The blue points are the unaffected observations; amber P* is the "
+            f"{unit} at ({candidate[0]:.1f}, {candidate[1]:.1f}) in the displayed units. "
+            f"Compare the regression fit before and after {action_word} P*."
+        )
+    else:
+        action_word = "adding"
+        frame = (
+            f"The blue points are the reference (x, y) data. Candidate P* at "
+            f"({candidate[0]:.1f}, {candidate[1]:.1f}) is being considered for addition."
+        )
+    diagram = _influence_scatter_svg(pairs, candidate, x_label, y_label)
+    direction = (
+        "Negative linear trend (b < 0)"
+        if base["slope"] < 0 else "Positive linear trend (b > 0)"
+    )
+    direction_options = [
+        "Positive linear trend (b > 0)",
+        "Negative linear trend (b < 0)",
+    ]
+    leverage_options = [
+        "Far from x̄ — high horizontal leverage",
+        "Near x̄ — low horizontal leverage",
+    ]
+    residual_options = [
+        "Large vertical residual off the line",
+        "Small vertical residual near the line",
+    ]
+    classification_options = [
+        "High-leverage influential point",
+        "High-leverage non-influential point",
+        "Vertical outlier near x̄",
+    ]
+    slope_options = ["becomes steeper", "becomes flatter", "is nearly unchanged"]
+    intercept_options = ["increases", "decreases", "is nearly unchanged"]
+    correlation_options = ["increases", "decreases"]
+    if case == "influential":
+        expected_leverage = leverage_options[0]
+        expected_residual = residual_options[0]
+    elif case == "vertical":
+        expected_leverage = leverage_options[1]
+        expected_residual = residual_options[0]
+    else:
+        expected_leverage = leverage_options[0]
+        expected_residual = residual_options[1]
+    context_x = x_label.split(" (")[0].lower()
+    context_y = y_label.split(" (")[0].lower()
+    if case == "influential":
+        geometry_takeaway = (
+            "Extreme x-position and a large residual let P* pull the fitted line."
+        )
+        context_takeaway = (
+            f"The {context_x} is extreme and the {context_y} is off trend, so P* can pull "
+            "the fitted relationship."
+        )
+    elif case == "vertical":
+        geometry_takeaway = (
+            "A typical x-position limits leverage, while the large residual changes vertical fit."
+        )
+        context_takeaway = (
+            f"The {context_x} is typical but the {context_y} is far from trend, so the observation "
+            "mainly affects vertical fit."
+        )
+    else:
+        geometry_takeaway = (
+            "Extreme x-position extends the range, but a small residual keeps P* on the trend."
+        )
+        context_takeaway = (
+            f"The new observation has an extreme {context_x} but follows the {context_y} trend, "
+            "so it extends the pattern without pulling the line."
+        )
+    context_options = [
+        context_takeaway,
+        f"The {context_x} is typical and the {context_y} is far from trend, so horizontal leverage "
+        "is the main reason the line moves.",
+        f"The {context_x} is extreme and the {context_y} follows the trend, so the point has a large "
+        "vertical residual.",
+    ]
+    return {
+        "pairs": pairs,
+        "candidate": candidate,
+        "case": case,
+        "negative_slope": negative_slope,
+        "classification": classification,
+        "explanation": explanation,
+        "frame": frame,
+        "diagram": diagram,
+        "x_label": x_label,
+        "y_label": y_label,
+        "direction": direction,
+        "direction_options": direction_options,
+        "leverage_options": leverage_options,
+        "expected_leverage": expected_leverage,
+        "residual_options": residual_options,
+        "expected_residual": expected_residual,
+        "classification_options": classification_options,
+        "slope_options": slope_options,
+        "intercept_options": intercept_options,
+        "correlation_options": correlation_options,
+        "context_takeaway": context_takeaway,
+        "geometry_takeaway": geometry_takeaway,
+        "context_options": context_options,
+        "effects": effects,
+        "change_action": change_action,
+        "action_word": action_word,
+        "base": base,
+        "combined": combined,
+        "before": before,
+        "after": after,
+    }
+
+
+def generate_reg_correlation_influence_problem(
+    reading_difficulty: str = "standard", drill: str = "",
+) -> Dict[str, Any]:
+    case = _influence_case(reading_difficulty)
+    prompt = f"{case['frame']}{case['diagram']}"
+    if drill == "reg_influence_line":
+        steps = [{
+            "step_num": 1,
+            "label": "Outlier Impact on Slope (b) & y-Intercept (a):",
+            "input_type": "compound",
+            "inputs": [
+                {
+                    "id": "influence-slope", "type": "select", "label": "Effect on slope b",
+                    "options": [{"value": option, "label": option} for option in case["slope_options"]],
+                    "expected": [case["effects"]["slope"]],
+                },
+                {
+                    "id": "influence-intercept", "type": "select", "label": "Effect on intercept a",
+                    "options": [{"value": option, "label": option} for option in case["intercept_options"]],
+                    "expected": [case["effects"]["intercept"]],
+                },
+            ],
+            "hint": f"Compare slope steepness by |b| and compare a separately. What changes after {case['action_word']} P*?",
+        }]
+        title = "Outlier Impact on Slope (b) & y-Intercept (a)"
+    elif drill == "reg_influence_fit":
+        steps = [{
+            "step_num": 1,
+            "label": "Outlier Impact on Correlation (r) & Residual SD (s):",
+            "input_type": "compound",
+            "inputs": [
+                {
+                    "id": "influence-r", "type": "select", "label": "Effect on |r|",
+                    "options": [{"value": option, "label": option} for option in case["correlation_options"]],
+                    "expected": [case["effects"]["correlation"]],
+                },
+                {
+                    "id": "influence-residual-sd", "type": "select",
+                    "label": "Effect on residual SD s",
+                    "options": [{"value": option, "label": option} for option in case["intercept_options"]],
+                    "expected": [case["effects"]["residual_sd"]],
+                },
+            ],
+            "hint": f"Compare the point's horizontal position and vertical residual. How does the fit measure change after {case['action_word']} P*?",
+        }]
+        title = "Outlier Impact on Correlation (r) & Residual SD (s)"
+    else:
+        steps = [
+            {
+                "step_num": 1,
+                "label": "Measure Horizontal Leverage & Vertical Residual:",
+                "input_type": "compound",
+                "inputs": [
+                    {
+                        "id": "influence-direction",
+                        "type": "select",
+                        "label": "Direction of main trend",
+                        "options": [
+                            {"value": value, "label": value}
+                            for value in case["direction_options"]
+                        ],
+                        "expected": [case["direction"]],
+                    },
+                    {
+                        "id": "influence-leverage",
+                        "type": "select",
+                        "label": "Horizontal distance from x̄ (Leverage)",
+                        "options": [
+                            {"value": value, "label": value}
+                            for value in case["leverage_options"]
+                        ],
+                        "expected": [case["expected_leverage"]],
+                    },
+                    {
+                        "id": "influence-residual",
+                        "type": "select",
+                        "label": "Vertical distance from the LSRL (Residual)",
+                        "options": [
+                            {"value": value, "label": value}
+                            for value in case["residual_options"]
+                        ],
+                        "expected": [case["expected_residual"]],
+                    },
+                ],
+                "hint": "First read the sign of the blue cloud's slope. Then compare P*'s horizontal distance from x̄ with its vertical distance from the LSRL.",
+            },
+            {
+                "step_num": 2,
+                "label": f"Classify P* & Track Changes After {case['action_word'].title()} It:",
+                "input_type": "compound",
+                "inputs": [
+                    {
+                        "id": "influence-classification", "type": "select",
+                        "label": "Classification of P*",
+                        "options": [{"value": option, "label": option} for option in case["classification_options"]],
+                        "expected": [case["classification"]],
+                    },
+                    {
+                        "id": "influence-slope", "type": "select",
+                        "label": "Effect on slope b",
+                        "options": [{"value": option, "label": option} for option in case["slope_options"]],
+                        "expected": [case["effects"]["slope"]],
+                    },
+                    {
+                        "id": "influence-intercept", "type": "select",
+                        "label": "Effect on y-intercept a",
+                        "options": [{"value": option, "label": option} for option in case["intercept_options"]],
+                        "expected": [case["effects"]["intercept"]],
+                    },
+                    {
+                        "id": "influence-r", "type": "select",
+                        "label": "Effect on |r|",
+                        "options": [{"value": option, "label": option} for option in case["correlation_options"]],
+                        "expected": [case["effects"]["correlation"]],
+                    },
+                ],
+                "hint": "Use the geometry you recorded first to classify P*. Compare slope steepness, the intercept, and the magnitude of correlation before and after the change.",
+            },
+            {
+                "step_num": 3,
+                "label": "Contextual Synthesis:",
+                "input_type": "compound",
+                "inputs": [
+                    {
+                        "id": "influence-geometry-takeaway",
+                        "type": "select",
+                        "label": "Why this geometry matters",
+                        "options": [
+                            {"value": case["geometry_takeaway"], "label": case["geometry_takeaway"]},
+                            {"value": "A point's vertical residual alone creates horizontal leverage.", "label": "A point's vertical residual alone creates horizontal leverage."},
+                            {"value": "A point on the fitted line always changes the slope substantially.", "label": "A point on the fitted line always changes the slope substantially."},
+                        ],
+                        "expected": [case["geometry_takeaway"]],
+                    },
+                    {
+                        "id": "influence-context-takeaway",
+                        "type": "select",
+                        "label": "Meaning for the real-world variables",
+                        "options": [
+                            {"value": value, "label": value}
+                            for value in case["context_options"]
+                        ],
+                        "expected": [case["context_takeaway"]],
+                    },
+                ],
+                "hint": "Connect the point's position relative to x̄ and the LSRL to what its x- and y-measurements mean in this scenario.",
+            },
+        ]
+        title = "Correlation r, Leverage & Influential Points"
+    return {
+        "type": drill or "reg_correlation_influence",
+        "title": title,
+        "prompt": prompt,
+        "steps": steps,
+        "metadata": {
+            "case": case["case"],
+            "x_mean": case["base"]["x_mean"],
+            "base_correlation": case["base"]["correlation"],
+            "base_slope": case["base"]["slope"],
+            "base_intercept": case["base"]["intercept"],
+            "base_residual_sd": case["base"]["residual_sd"],
+            "slope_direction": case["direction"],
+            "negative_slope": case["negative_slope"],
+            "before_correlation": case["before"]["correlation"],
+            "after_correlation": case["after"]["correlation"],
+            "before_slope": case["before"]["slope"],
+            "after_slope": case["after"]["slope"],
+            "before_intercept": case["before"]["intercept"],
+            "after_intercept": case["after"]["intercept"],
+            "change_action": case["change_action"],
+        },
+        "solution": (
+            f"<p>Before the change, r is approximately {case['before']['correlation']:.3f}. "
+            f"P* is a {case['classification'].lower()}.</p>"
+            f"<p>After {case['action_word']} P*, |r| {case['effects']['correlation']}, slope b "
+            f"{case['effects']['slope']}, residual SD s {case['effects']['residual_sd']}, "
+            f"and intercept a {case['effects']['intercept']}.</p>"
+            f"<p>{case['explanation']}</p>"
+        ),
+    }
+
+
+def generate_reg_corr_estimate_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
+    pairs = [
+        (1.0, 18.0), (2.0, 22.0), (3.0, 13.0), (4.0, 24.0),
+        (5.0, 18.0), (6.0, 29.0), (7.0, 21.0), (8.0, 31.0),
+    ]
+    fit = _regression_summary(pairs)
+    options = [-0.8, -0.4, 0.0, 0.4, 0.7, 0.9]
+    estimate = min(options, key=lambda value: abs(value - fit["correlation"]))
+    if reading_difficulty == "advanced":
+        frame = (
+            "A sample of students has paired weekly study hours and quiz scores (points). "
+            "Use the scatterplot to estimate the linear correlation."
+        )
+        x_label, y_label = "Study hours per week", "Quiz score (points)"
+    else:
+        frame = "Use the coordinate scatterplot to estimate r and identify a property of correlation."
+        x_label, y_label = "x", "y"
+    plot = _influence_scatter_svg(pairs, x_label=x_label, y_label=y_label)
+    return {
+        "type": "reg_corr_estimate",
+        "title": "Correlation r: Estimation & Properties",
+        "prompt": f"{frame}{plot}",
+        "steps": [{
+            "step_num": 1,
+            "label": "Estimate r & Identify Its Properties:",
+            "input_type": "compound",
+            "inputs": [
+                {
+                    "id": "correlation-estimate", "type": "select",
+                    "label": "Best estimate of r",
+                    "options": [
+                        {"value": f"{value:+.1f}", "label": f"{value:+.1f}"}
+                        for value in options
+                    ],
+                    "expected": [f"{estimate:+.1f}"],
+                },
+                {
+                    "id": "correlation-property", "type": "select",
+                    "label": "Which statement about r is correct?",
+                    "options": [
+                        {"value": "r is unitless and is unchanged by positive linear rescaling or swapping x and y.", "label": "r is unitless and is unchanged by positive linear rescaling or swapping x and y."},
+                        {"value": "r has the units of y and changes whenever either variable is converted to another unit.", "label": "r has the units of y and changes whenever either variable is converted to another unit."},
+                        {"value": "r measures any curved relationship and changes when x and y are swapped.", "label": "r measures any curved relationship and changes when x and y are swapped."},
+                    ],
+                    "expected": ["r is unitless and is unchanged by positive linear rescaling or swapping x and y."],
+                },
+            ],
+            "hint": "Use direction and closeness to a straight-line pattern to estimate r; correlation is unitless and symmetric in x and y.",
+        }],
+        "metadata": {"correlation": fit["correlation"]},
+        "solution": (
+            f"<p>The scatterplot has a positive, moderate linear association, so the closest "
+            f"listed estimate is r ≈ {estimate:+.1f}. Correlation is unitless, unchanged by "
+            "positive linear changes of scale, and symmetric when x and y are exchanged.</p>"
+        ),
+    }
+
+
 def generate_regression_problem(
     topic: str,
     notation: str = "ab",
@@ -1342,11 +1870,25 @@ def generate_regression_problem(
         "reg_raw_data": generate_raw_data_regression_problem,
         "reg_slope_ci": generate_slope_confidence_interval,
         "reg_slope_test": generate_slope_significance_test,
+        "reg_correlation_influence": generate_reg_correlation_influence_problem,
+        "reg_outlier_leverage": generate_reg_correlation_influence_problem,
+        "reg_influence_line": lambda reading_difficulty="standard": generate_reg_correlation_influence_problem(
+            reading_difficulty, "reg_influence_line"
+        ),
+        "reg_influence_fit": lambda reading_difficulty="standard": generate_reg_correlation_influence_problem(
+            reading_difficulty, "reg_influence_fit"
+        ),
+        "reg_corr_estimate": generate_reg_corr_estimate_problem,
     }
     generator = generators.get(topic)
     if generator is None:
         raise ValueError(f"Unknown linear-regression topic: {topic}")
-    if topic in ("reg_lsrl", "reg_pred_res", "reg_predict_residual", "reg_raw_data", "reg_slope_ci", "reg_slope_test"):
+    if topic in (
+        "reg_correlation_influence", "reg_outlier_leverage", "reg_corr_estimate",
+        "reg_influence_line", "reg_influence_fit",
+    ):
+        problem = generator(reading_difficulty=reading_difficulty)
+    elif topic in ("reg_lsrl", "reg_pred_res", "reg_predict_residual", "reg_raw_data", "reg_slope_ci", "reg_slope_test"):
         problem = generator(notation, reading_difficulty=reading_difficulty)
     else:
         problem = generator(notation)

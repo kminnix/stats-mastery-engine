@@ -367,6 +367,9 @@
         { id: 'prob_twoway', title: 'Two-Way Tables & Conditional Probability (Full)', topic: 'Probability & Random Variables', notation: 'P(A \\mid B)' },
         { id: 'prob_marginal_joint', title: 'Marginal & Joint Probabilities', topic: 'Probability & Random Variables', notation: 'P(A), P(A \\cap B)' },
         { id: 'prob_conditional', title: 'Conditional Probability & Independence Check', topic: 'Probability & Random Variables', notation: 'P(A \\mid B)' },
+        { id: 'prob_tree', title: 'Tree Diagrams & Conditional Probability', topic: 'Probability & Random Variables', notation: 'P(A \\cap B), P(A \\mid B)', has_levels: true },
+        { id: 'prob_tree_joint', title: 'Tree Diagram: Joint Paths & Total Probability', topic: 'Probability & Random Variables', notation: 'P(A \\cap B), P(B)', has_levels: true },
+        { id: 'prob_tree_bayes', title: 'Tree Diagram: Bayes’ Rule', topic: 'Probability & Random Variables', notation: 'P(A \\mid B)', has_levels: true },
         { id: 'prob_discrete_rv', title: 'Discrete Random Variables (E(X) & SD)', topic: 'Probability & Random Variables', notation: 'E(X), σ_X' },
         { id: 'rv_transform_combine', title: 'Transforming & Combining Random Variables (Full)', topic: 'Probability & Random Variables', notation: '\\mu, \\sigma' },
         { id: 'rv_transform', title: 'Linear Transformation (a + bX)', topic: 'Probability & Random Variables', notation: 'a + bX' },
@@ -445,6 +448,10 @@
         { id: 'drill_proc_slope', title: 'Naming the Procedure (Regression Slope)', topic: 'Linear Regression Analysis', notation: 'Regression t' },
         { id: 'reg_slope_ci', title: 'Confidence Interval for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'b_1 ± t*SE_b_1' },
         { id: 'reg_slope_test', title: 'Significance Test for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'H_0: β_1 = 0' },
+        { id: 'reg_correlation_influence', title: 'Correlation r, Leverage & Influential Points', topic: 'Linear Regression Analysis', notation: 'r, b, s', has_levels: true },
+        { id: 'reg_corr_estimate', title: 'Correlation r: Estimation & Properties', topic: 'Linear Regression Analysis', notation: 'r', has_levels: true },
+        { id: 'reg_influence_line', title: 'Outlier Impact on Slope (b) & y-Intercept (a)', topic: 'Linear Regression Analysis', notation: 'b, a', has_levels: true },
+        { id: 'reg_influence_fit', title: 'Outlier Impact on Correlation (r) & Residual SD (s)', topic: 'Linear Regression Analysis', notation: '|r|, s', has_levels: true },
         { id: 'reg_step_slope_int', title: 'Calculating Slope & y-Intercept', topic: 'Linear Regression Analysis', notation: 'b_0, b_1' },
         { id: 'reg_step_equation', title: 'Writing the LSRL Equation', topic: 'Linear Regression Analysis', notation: '\\hat{y} = b_0 + b_1x' },
         { id: 'reg_step_pred_res', title: 'Calculating Predicted Value (ŷ) & Residual', topic: 'Linear Regression Analysis', notation: '\\hat{y}, e' },
@@ -460,7 +467,8 @@
         'prob_venn', 'prob_venn_full', 'prob_venn_cond', 'type_errors',
         'study_design', 'study_sampling', 'study_scope', 'study_design_full', 'study_design_type', 'study_scope_inference',
         'rv_transform_combine', 'rv_transform', 'rv_combine',
-        'prob_binom_geom', 'sampling_dist',
+        'prob_binom_geom', 'sampling_dist', 'prob_tree', 'prob_tree_joint', 'prob_tree_bayes',
+        'reg_correlation_influence', 'reg_corr_estimate', 'reg_influence_line', 'reg_influence_fit',
         'random', 'between', 'left_tail', 'right_tail', 'inverse',
         ...ASSESSABLE_SKILLS.filter(skill => /^(ci|ht|chi|reg|frq)_/.test(skill.id))
             .map(skill => skill.id)
@@ -469,7 +477,9 @@
     function supportsAdvancedReading(topicId) {
         const targetedStep = /^step__(.+)__\d+$/.exec(topicId);
         const parentTopic = targetedStep ? targetedStep[1] : topicId;
-        return ADVANCED_SUPPORTED_TOPICS.has(parentTopic) ||
+        const skill = ASSESSABLE_SKILLS.find(item => item.id === parentTopic);
+        return skill?.has_levels === true ||
+            ADVANCED_SUPPORTED_TOPICS.has(parentTopic) ||
             /^(ci|ht|chi|reg|frq)_/.test(parentTopic);
     }
 

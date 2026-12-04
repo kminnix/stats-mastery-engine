@@ -137,6 +137,30 @@ class CoachTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertFalse(main._coach_reply_reveals_answer(problem, f"Consider {value}. What do you notice?"))
 
+    def test_coach_blocks_exact_dropdown_labels_and_numeric_choices(self):
+        problem = {
+            "prompt": "The setup includes a rate of 0.20.",
+            "steps": [{
+                "inputs": [{
+                    "type": "select",
+                    "options": [
+                        {"value": "High-leverage influential point", "label": "High-leverage influential point"},
+                        {"value": "0.20", "label": "0.20"},
+                    ],
+                    "expected": ["High-leverage influential point"],
+                }],
+            }],
+        }
+        self.assertTrue(main._coach_reply_reveals_answer(
+            problem, "This is a High-leverage influential point. What do you notice?"
+        ))
+        self.assertTrue(main._coach_reply_reveals_answer(
+            problem, "The branch receives 0.20. What does that rate describe?"
+        ))
+        self.assertFalse(main._coach_reply_reveals_answer(
+            problem, "How far is the point from x̄ horizontally and from the line vertically?"
+        ))
+
     def test_given_prompt_and_table_numbers_are_excluded(self):
         problem = {
             "prompt": r"Use \(n=100\), \(x=20\), \(p_0=0.4\), and α = 5%.",
@@ -192,9 +216,11 @@ class CoachTests(unittest.TestCase):
             ("prob_twoway", "Marginal and Joint Probabilities", "", "grand total"),
             ("prob_conditional", "Conditional Probability", "", "total for B"),
             ("prob_twoway", "Independence", "", "P(A | B) = P(A)"),
-            ("prob_venn_label", "Label the Venn Diagram Regions", "", "each event"),
-            ("prob_venn", "Complement / Neither Probability", "", "1 − P(A ∪ B)"),
-            ("prob_venn_cond", "Conditional Probability", "", "/ P(B)"),
+            ("prob_venn_label", "Label the Venn Diagram Regions", "", "four disjoint pieces"),
+            ("prob_venn", "Complement / Neither Probability", "", "outside both circles"),
+            ("prob_venn_cond", "Conditional Probability", "", "which event restricts"),
+            ("prob_tree", "Build and Label the Probability Tree", "", "overall base-rate group"),
+            ("prob_tree", "Joint Paths, Total Probability & Bayes' Rule", "", "joint paths"),
             ("prob_discrete_rv", "Missing probability", "", "sum to 1"),
             ("prob_discrete_rv", "Expected value E(X)", "", "ΣxᵢP(xᵢ)"),
             ("prob_discrete_rv", "Standard deviation", "", "square each deviation"),
@@ -221,6 +247,11 @@ class CoachTests(unittest.TestCase):
             ("reg_lsrl", "Regression equation", "", "ŷ = a + bx"),
             ("reg_pred_res", "Residual", "", "observed y − predicted ŷ"),
             ("reg_slope_ci", "Interval bounds", "", "estimated slope ± t*"),
+            ("reg_correlation_influence", "Measure Horizontal Leverage & Vertical Residual", "", "Read the sign"),
+            ("reg_correlation_influence", "Classify P* & Track Changes", "", "geometry you identified"),
+            ("reg_correlation_influence", "Contextual Synthesis", "", "real-world x-measurement"),
+            ("reg_influence_line", "Outlier Impact on Slope", "", "steepness by |b|"),
+            ("reg_influence_fit", "Outlier Impact on Correlation", "", "magnitude of r"),
         ]
         for topic, label, prompt, expected in cases:
             with self.subTest(topic=topic, label=label):

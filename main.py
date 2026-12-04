@@ -53,7 +53,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "207"
+STATIC_VERSION = "210"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -431,16 +431,57 @@ def _topic_socratic_reply(message: str, context: Dict[str, Any]) -> Optional[str
             return reply("For P(A | B), divide the joint count by the total for B, not the grand total. Which row or column represents the given condition?")
         return reply("A marginal probability uses a row or column total, while a joint probability uses an interior cell; divide each by the grand total N. Which counts match the events?")
 
+    if "prob_tree" in topics:
+        if re.search(r"build|label|map|stage 1|tree", goal):
+            return reply(
+                "Which event defines the overall base-rate group, and which outcome is measured within "
+                "each group? How do the chip descriptions identify the conditioning?"
+            )
+        if re.search(r"joint|total probability", goal):
+            return reply(
+                "Which branch factors make up each path to B? How can the joint paths give the total "
+                "probability and then the reverse conditional?"
+            )
+        if re.search(r"reverse conditional|bayes|p\(a\s*\|\s*b\)", goal):
+            return reply(
+                "For the requested conditional, which outcomes form the restricted group, and which of those "
+                "also satisfy the first-stage event?"
+            )
+        if re.search(r"interpret|independ", goal):
+            return reply(
+                "In P(A | B), which event defines the restricted group? How would you compare B's rate "
+                "within A with its overall rate?"
+            )
+        return reply(
+            "Which branches make up the path being studied, and what event defines the group you are "
+            "conditioning on?"
+        )
+
     if "prob_venn" in topics or "prob_addition_complement" in topics:
+        if re.search(r"label|region", goal):
+            return reply(
+                "How can the supplied event totals and overlap or union information determine four "
+                "disjoint pieces without counting shared outcomes twice?"
+            )
         if re.search(r"independen|exclusive", goal):
-            return reply("Mutually exclusive events have no overlap; independence requires P(A | B) = P(A). Which relationship is this step asking you to check?")
+            return reply(
+                "What does the shared region tell you about mutual exclusivity, and how would you compare "
+                "a conditional rate with its marginal rate?"
+            )
         if re.search(r"conditional|given", goal) or "prob_venn_cond" in topics:
-            return reply("P(A | B) = P(A ∩ B) / P(B), so the denominator is the given event B. Which region is the overlap?")
+            return reply(
+                "In P(A | B), which event restricts the group? Which region represents outcomes that "
+                "satisfy both events?"
+            )
         if re.search(r"complement|neither|outside", goal):
-            return reply("The neither region is 1 − P(A ∪ B), and P(A ∪ B) = P(A) + P(B) − P(A ∩ B). Which regions belong in the union?")
-        if re.search(r"region|label|only", goal) or "prob_venn_label" in topics:
-            return reply("Subtract P(A ∩ B) from each event to find its only region; the outside region is 1 − P(A ∪ B). Where would counting the overlap twice cause trouble?")
-        return reply("P(A ∪ B) = P(A) + P(B) − P(A ∩ B). Why must the overlap be subtracted once?")
+            return reply(
+                "Which parts of the sample space lie outside both circles, and what total probability "
+                "must the entire sample space have?"
+            )
+        return reply(
+            "When combining the two events, which region is counted twice by adding their totals, "
+            "and how can you account for it?"
+        )
 
     if "prob_discrete_rv" in topics:
         if re.search(r"standard deviation|variance|σ|\bsd\b", goal) or "prob_discrete_rv_sd" in topics:
@@ -561,6 +602,51 @@ def _topic_socratic_reply(message: str, context: Dict[str, Any]) -> Optional[str
 
     is_chi = "chi_" in topics or "chi-square" in topics
     is_reg = "reg_" in topics or "regression" in topics
+    is_reg_influence = any(topic in topics for topic in (
+        "reg_correlation_influence", "reg_outlier_leverage", "reg_corr_estimate",
+        "reg_influence_line", "reg_influence_fit",
+    ))
+    if is_reg_influence:
+        if "reg_corr_estimate" in topics:
+            return reply(
+                "How closely do the points follow a straight-line pattern, and which direction does "
+                "the cloud move? Would changing measurement units alter that relationship?"
+            )
+        if "reg_influence_line" in topics:
+            return reply(
+                "Compare the steepness of the line by |b|, especially if its slope is negative, and "
+                "consider the intercept separately. What changes when P* is added or removed?"
+            )
+        if "reg_influence_fit" in topics:
+            return reply(
+                "Compare the magnitude of r with the vertical scatter around the LSRL. Which of those "
+                "measures responds to a large residual?"
+            )
+        if re.search(r"measure|geometry|horizontal|vertical|distance", goal):
+            return reply(
+                "Read the sign of the blue cloud's slope, then compare P*'s horizontal distance from x̄ "
+                "with its vertical distance from the LSRL. Which geometric feature stands out?"
+            )
+        if re.search(r"classif|track|change|effect|slope|intercept|correlation", goal):
+            return reply(
+                "Use the direction and geometry you identified first to classify P*. How should steepness, "
+                "the intercept, and |r| compare before and after the change?"
+            )
+        if re.search(r"contextual|synthesis|why", goal):
+            return reply(
+                "Which real-world x-measurement creates leverage, and how unusual is the y-measurement "
+                "relative to the trend? How does that explain the fit's response?"
+            )
+        if re.search(r"impact|effect|slope|residual sd", goal):
+            return reply(
+                "Compare P*'s horizontal distance from x̄ with its vertical residual from the LSRL. "
+                "What changes when the fit is recalculated with or without this observation?"
+            )
+        return reply(
+            "Before choosing a description, compare P*'s horizontal distance from x̄ with its "
+            "vertical distance from the LSRL. Which of those distances stands out?"
+        )
+
     is_ci = "ci_" in topics
     is_ht = "ht_" in topics
     if is_chi or is_reg or is_ci or is_ht:
@@ -807,6 +893,78 @@ def _coach_answer_numbers(problem: Dict[str, Any]) -> set[Decimal]:
     return numbers
 
 
+def _coach_answer_phrases(problem: Dict[str, Any]) -> set[str]:
+    phrases = set()
+    pending = [problem]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key.lower() == "expected":
+                    candidates = child if isinstance(child, list) else [child]
+                    for candidate in candidates:
+                        if isinstance(candidate, str):
+                            phrase = re.sub(
+                                r"\s+", " ",
+                                re.sub(r"</?[a-zA-Z][^>]*>", " ", html.unescape(candidate)),
+                            ).strip()
+                            if len(phrase) >= 3 and _coach_decimal(phrase) is None:
+                                phrases.add(phrase)
+                elif key.lower() == "options" and isinstance(child, list):
+                    for option in child:
+                        if not isinstance(option, dict):
+                            continue
+                        for label in (option.get("label"), option.get("value")):
+                            if not isinstance(label, str):
+                                continue
+                            phrase = re.sub(
+                                r"\s+", " ",
+                                re.sub(r"</?[a-zA-Z][^>]*>", " ", html.unescape(label)),
+                            ).strip()
+                            if len(phrase) >= 3 and _coach_decimal(phrase) is None:
+                                phrases.add(phrase)
+                elif isinstance(child, (dict, list)):
+                    pending.append(child)
+        elif isinstance(value, list):
+            pending.extend(value)
+    return phrases
+
+
+def _coach_option_numbers(problem: Dict[str, Any]) -> set[Decimal]:
+    numbers = set()
+    pending = [problem]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key.lower() == "options" and isinstance(child, list):
+                    for option in child:
+                        if not isinstance(option, dict):
+                            continue
+                        for label in (option.get("label"), option.get("value")):
+                            number = _coach_decimal(label)
+                            if number is None:
+                                continue
+                            numbers.add(number)
+                            if number.as_tuple().exponent < -2:
+                                with localcontext() as context:
+                                    context.prec = max(
+                                        28, len(number.as_tuple().digits) + 4,
+                                        number.adjusted() + 6,
+                                    )
+                                    for places in (2, 3, 4):
+                                        numbers.add(round(number, places))
+                                        numbers.add(number.quantize(
+                                            Decimal(1).scaleb(-places),
+                                            rounding=ROUND_HALF_UP,
+                                        ))
+                elif isinstance(child, (dict, list)):
+                    pending.append(child)
+        elif isinstance(value, list):
+            pending.extend(value)
+    return numbers
+
+
 def _coach_reply_reveals_answer(problem: Dict[str, Any], reply: str) -> bool:
     prompt = str(problem.get("prompt") or "")
     prompt = re.sub(r"</?[a-zA-Z][^>]*>", " ", prompt)
@@ -823,7 +981,20 @@ def _coach_reply_reveals_answer(problem: Dict[str, Any], reply: str) -> bool:
                 if isinstance(row, list):
                     for cell in row:
                         given.update(_coach_text_numbers(str(cell)))
-    return bool(_coach_text_numbers(reply) & (_coach_answer_numbers(problem) - given))
+    reply_numbers = _coach_text_numbers(reply)
+    if reply_numbers & (
+        (_coach_answer_numbers(problem) - given) | _coach_option_numbers(problem)
+    ):
+        return True
+    normalized_reply = re.sub(
+        r"\s+", " ",
+        re.sub(r"</?[a-zA-Z][^>]*>", " ", html.unescape(reply)),
+    ).strip()
+    for phrase in _coach_answer_phrases(problem):
+        phrase_pattern = re.escape(phrase).replace(r"\ ", r"\s+")
+        if re.search(rf"(?<!\w){phrase_pattern}(?!\w)", normalized_reply, re.IGNORECASE):
+            return True
+    return False
 
 
 def _safe_coach_fallback(message: str, context: Dict[str, Any], problem: Dict[str, Any]) -> str:

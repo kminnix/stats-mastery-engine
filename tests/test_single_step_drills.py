@@ -1,3 +1,4 @@
+import random
 import re
 import statistics
 import unittest
@@ -12,7 +13,9 @@ from app.engine.inference_drills import generate_condition_check, generate_concl
 from app.engine.linear_regression import (
     generate_lsrl_equation_problem,
     generate_computer_output_problem,
+    generate_regression_problem,
     generate_slope_significance_test,
+    _influence_case,
 )
 from app.engine.probability_sampling import (
     generate_binomial_geom_problem,
@@ -22,6 +25,126 @@ from app.engine.probability_sampling import (
 
 
 class SingleStepDrillTests(unittest.TestCase):
+    def test_tree_and_regression_skills_route_for_both_reading_levels(self):
+        client = TestClient(main.app)
+        endpoint_topics = {
+            "foundations": ("prob_tree", "prob_tree_joint", "prob_tree_bayes"),
+            "regression": (
+                "reg_correlation_influence", "reg_corr_estimate",
+                "reg_influence_line", "reg_influence_fit",
+            ),
+        }
+        expected_steps = {
+            "prob_tree": 3,
+            "reg_correlation_influence": 3,
+        }
+        for endpoint, topics in endpoint_topics.items():
+            for topic in topics:
+                for difficulty in ("standard", "advanced"):
+                    with self.subTest(topic=topic, difficulty=difficulty):
+                        response = client.get(
+                            f"/api/problem/{endpoint}",
+                            params={
+                                "topic": topic,
+                                "reading_difficulty": difficulty,
+                                "notation": "ab",
+                            },
+                        )
+                        self.assertEqual(response.status_code, 200, response.text)
+                        problem = response.json()
+                        self.assertEqual(problem["type"], topic)
+                        if topic == "prob_tree":
+                            self.assertIn("probability-tree-builder", problem["prompt"])
+                            self.assertNotIn("<svg", problem["prompt"])
+                        else:
+                            self.assertIn("<svg", problem["prompt"])
+                        self.assertEqual(
+                            len(problem["steps"]),
+                            expected_steps.get(topic, 1),
+                        )
+
+    def test_influence_cases_have_distinct_geometric_effects(self):
+        state = random.getstate()
+        try:
+            random.seed(610)
+            observed = set()
+            observed_directions = set()
+            for _ in range(80):
+                case = _influence_case("standard")
+                observed.add(case["case"])
+                observed_directions.add(case["negative_slope"])
+                self.assertEqual(
+                    case["direction"],
+                    "Negative linear trend (b < 0)"
+                    if case["negative_slope"]
+                    else "Positive linear trend (b > 0)",
+                )
+                if case["case"] == "influential":
+                    self.assertEqual(case["candidate"][0], 15.0)
+                    self.assertGreater(abs(case["base"]["correlation"]), 0.9)
+                    self.assertEqual(case["effects"]["correlation"], "decreases")
+                    self.assertIn(
+                        case["effects"]["slope"],
+                        {"becomes steeper", "becomes flatter"},
+                    )
+                elif case["case"] == "vertical":
+                    self.assertAlmostEqual(case["candidate"][0], case["base"]["x_mean"])
+                    self.assertEqual(case["effects"]["correlation"], "decreases")
+                    self.assertEqual(case["effects"]["slope"], "is nearly unchanged")
+                    self.assertNotEqual(case["effects"]["intercept"], "is nearly unchanged")
+                else:
+                    self.assertEqual(case["candidate"][0], 14.0)
+                    self.assertGreater(abs(case["base"]["correlation"]), 0.5)
+                    self.assertEqual(case["effects"]["correlation"], "increases")
+                    self.assertEqual(case["effects"]["slope"], "is nearly unchanged")
+                    self.assertEqual(case["effects"]["intercept"], "is nearly unchanged")
+            self.assertEqual(observed, {"influential", "vertical", "non_influential"})
+            self.assertEqual(observed_directions, {False, True})
+        finally:
+            random.setstate(state)
+
+    def test_influence_workflow_starts_with_geometry(self):
+        state = random.getstate()
+        try:
+            random.seed(612)
+            for topic in (
+                "reg_correlation_influence",
+                "reg_influence_line",
+                "reg_influence_fit",
+            ):
+                for _ in range(40):
+                    problem = generate_regression_problem(topic)
+                    self.assertIn(
+                        problem["metadata"]["slope_direction"],
+                        {
+                            "Positive linear trend (b > 0)",
+                            "Negative linear trend (b < 0)",
+                        },
+                    )
+                    if topic == "reg_correlation_influence":
+                        self.assertIn("Measure Horizontal", problem["steps"][0]["label"])
+                        self.assertIn("Classify P*", problem["steps"][1]["label"])
+                        self.assertEqual(len(problem["steps"][0]["inputs"]), 3)
+                        self.assertEqual(len(problem["steps"][1]["inputs"]), 4)
+                        self.assertEqual(len(problem["steps"][2]["inputs"]), 2)
+        finally:
+            random.setstate(state)
+
+    def test_advanced_influence_cases_describe_addition_or_removal(self):
+        state = random.getstate()
+        try:
+            random.seed(611)
+            for _ in range(40):
+                case = _influence_case("advanced")
+                if case["case"] == "non_influential":
+                    self.assertEqual(case["change_action"], "added")
+                    self.assertIn("is added", case["frame"])
+                else:
+                    self.assertEqual(case["change_action"], "removed")
+                    self.assertIn("is removed", case["frame"])
+        finally:
+            random.setstate(state)
+
     def test_graph_drills_route_through_foundations(self):
         client = TestClient(main.app)
         for topic in ("drill_graph_shape", "drill_graph_stats", "drill_graph_compare"):

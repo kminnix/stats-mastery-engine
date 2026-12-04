@@ -275,6 +275,52 @@ class FoundationsTests(unittest.TestCase):
         finally:
             random.setstate(state)
 
+    def test_probability_tree_full_problem_and_focused_drills(self):
+        state = random.getstate()
+        try:
+            random.seed(610)
+            for difficulty in ("standard", "advanced"):
+                problem = generate_foundations_problem("prob_tree", difficulty)
+                self.assertEqual(len(problem["steps"]), 3)
+                self.assertNotIn("<svg", problem["prompt"])
+                self.assertIn('class="probability-tree-builder"', problem["prompt"])
+                if difficulty == "standard":
+                    self.assertIn("P(B | A)", problem["prompt"])
+                    self.assertIn("P(B | Aᶜ)", problem["prompt"])
+                else:
+                    self.assertNotRegex(problem["prompt"], r"let A mean|let B mean")
+                    self.assertIn("event and rate chips", problem["prompt"])
+                self.assertEqual(problem["steps"][0]["diagram_builder"], "tree")
+                self.assertEqual(len(problem["steps"][0]["inputs"]), 12)
+                self.assertEqual(len(problem["steps"][0]["tree_branches"]), 6)
+                self.assertEqual(len(problem["steps"][0]["tree_event_chips"]), 4)
+                self.assertEqual(len(problem["steps"][0]["tree_probability_chips"]), 3)
+                self.assertEqual(
+                    sum(field["type"] == "number" for field in problem["steps"][0]["inputs"]),
+                    3,
+                )
+                self.assertEqual(len(problem["steps"][1]["inputs"]), 4)
+                for field in problem["steps"][0]["inputs"]:
+                    if field["type"] == "select":
+                        self.assertIn(
+                            field["expected"][0],
+                            [option["value"] for option in field["options"]],
+                        )
+                self.assertEqual(len(problem["steps"][2]["inputs"]), 2)
+                if difficulty == "advanced":
+                    self.assertIn("Bayes' Rule reverses the conditioning", problem["prompt"])
+                for topic in ("prob_tree_joint", "prob_tree_bayes"):
+                    drill = generate_foundations_problem(topic, difficulty)
+                    self.assertEqual(drill["type"], topic)
+                    self.assertEqual(len(drill["steps"]), 1)
+                    self.assertIn("<svg", drill["prompt"])
+            self.assertEqual(
+                len(generate_foundations_problem("prob_tree_joint")["steps"][0]["inputs"]),
+                3,
+            )
+        finally:
+            random.setstate(state)
+
     def test_venn_empirical_rule_and_type_error_inputs(self):
         state = random.getstate()
         try:
@@ -300,19 +346,33 @@ class FoundationsTests(unittest.TestCase):
                 else:
                     p_union = given_value
                     p_intersection = p_a + p_b - p_union
-                self.assertEqual(venn["steps"][0]["input_type"], "number")
-                self.assertAlmostEqual(venn["steps"][0]["expected"][0], p_union if "∩" in given_label else p_intersection)
+                self.assertEqual(venn["steps"][0]["diagram_builder"], "venn")
+                self.assertEqual(len(venn["steps"][0]["inputs"]), 4)
+                self.assertEqual(len(venn["steps"][0]["diagram_chips"]), 4)
+                self.assertTrue(all(field["type"] == "select" for field in venn["steps"][0]["inputs"]))
+                region_answers = {
+                    field["venn_region"]: float(field["expected"][0])
+                    for field in venn["steps"][0]["inputs"]
+                }
+                self.assertAlmostEqual(region_answers["p_both"], p_intersection)
+                self.assertAlmostEqual(region_answers["p_a_only"], p_a - p_intersection)
+                self.assertAlmostEqual(region_answers["p_b_only"], p_b - p_intersection)
+                self.assertAlmostEqual(region_answers["p_neither"], 1 - p_union)
+                self.assertAlmostEqual(
+                    venn["steps"][1]["expected"][0],
+                    p_union if "∩" in given_label else p_intersection,
+                )
                 self.assertEqual(
-                    [field["expected"][0] for field in venn["steps"][1]["inputs"]],
+                    [field["expected"][0] for field in venn["steps"][2]["inputs"]],
                     [1 - p_union, p_a - p_intersection],
                 )
                 self.assertAlmostEqual(
-                    venn["steps"][2]["expected"][0], p_intersection / p_b
+                    venn["steps"][3]["expected"][0], p_intersection / p_b
                 )
-                self.assertEqual(venn["steps"][2]["input_type"], "math")
-                self.assertEqual(venn["steps"][2]["math_symbols"], ["frac"])
-                self.assertEqual(venn["steps"][3]["input_type"], "select")
-                self.assertEqual(len(venn["steps"][3]["options"]), 4)
+                self.assertEqual(venn["steps"][3]["input_type"], "math")
+                self.assertEqual(venn["steps"][3]["math_symbols"], ["frac"])
+                self.assertEqual(venn["steps"][4]["input_type"], "select")
+                self.assertEqual(len(venn["steps"][4]["options"]), 4)
 
                 empirical = generate_foundations_problem("empirical_rule")
                 values = re.search(

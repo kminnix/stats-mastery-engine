@@ -962,15 +962,32 @@ def generate_venn_prob_problem(
     random.shuffle(independence_choices)
 
     region_inputs = [
-        ("venn-a-only", "A only: P(A ∩ Bᶜ) = P(A) − P(A ∩ B)", p_a_only, "p_a_only"),
-        ("venn-both", "A ∩ B (overlap): P(A ∩ B)", p_intersection, "p_both"),
-        ("venn-b-only", "B only: P(B ∩ Aᶜ) = P(B) − P(A ∩ B)", p_b_only, "p_b_only"),
-        ("venn-neither", "Neither: P(Aᶜ ∩ Bᶜ) = 1 − P(A ∪ B)", p_neither, "p_neither"),
+        ("venn-both", "A ∩ B", p_intersection, "p_both"),
+        ("venn-a-only", "A only", p_a_only, "p_a_only"),
+        ("venn-b-only", "B only", p_b_only, "p_b_only"),
+        ("venn-neither", "(A ∪ B)ᶜ", p_neither, "p_neither"),
     ]
+    region_values = [f"{expected:.2f}" for _, _, expected, _ in region_inputs]
+    unique_region_values = list(dict.fromkeys(region_values))
+    region_options = [
+        {"value": value, "label": value}
+        for value in unique_region_values
+    ]
+    region_chips = [
+        {"value": value, "label": value}
+        for value in region_values
+    ]
+    random.shuffle(region_chips)
     region_fields = []
-    for field_id, label, expected, region in region_inputs:
-        field = _field(field_id, label, expected)
-        field["placeholder"] = "Probability"
+    for (field_id, label, expected, region), value in zip(region_inputs, region_values):
+        field = {
+            "id": field_id,
+            "label": label,
+            "type": "select",
+            "input_type": "select",
+            "options": region_options,
+            "expected": [value],
+        }
         field["venn_region"] = region
         region_fields.append(field)
 
@@ -992,11 +1009,12 @@ def generate_venn_prob_problem(
                 "label": "Label the Venn Diagram Regions:",
                 "input_type": "compound",
                 "venn_regions": True,
+                "diagram_builder": "venn",
+                "diagram_chips": region_chips,
                 "inputs": region_fields,
                 "hint": (
-                    r"Use \(P(A\cap B^c)=P(A)-P(A\cap B)\), \(P(A\cap B)\), "
-                    r"\(P(B\cap A^c)=P(B)-P(A\cap B)\), and "
-                    r"\(P(A^c\cap B^c)=1-P(A\cup B)\). The four disjoint regions total one."
+                    "Use the supplied event totals and overlap or union information to find the "
+                    "four disjoint regions. What must their probabilities add up to?"
                 ),
             },
             {
@@ -1265,6 +1283,383 @@ def generate_type_errors_problem(
     }
 
 
+def _probability_tree_svg(
+    p_a: float,
+    p_b_given_a: float,
+    p_b_given_not_a: float,
+) -> str:
+    rates = {
+        "p_a": p_a,
+        "p_not_a": 1 - p_a,
+        "p_b_given_a": p_b_given_a,
+        "p_not_b_given_a": 1 - p_b_given_a,
+        "p_b_given_not_a": p_b_given_not_a,
+        "p_not_b_given_not_a": 1 - p_b_given_not_a,
+    }
+
+    def value(slot: str) -> str:
+        return f"{rates[slot]:.2f}"
+
+    return (
+        '<figure class="probability-tree-figure" style="max-width:760px;margin:12px auto;">'
+        '<figcaption>Reference probability tree</figcaption>'
+        '<div class="probability-tree-workspace">'
+        '<svg class="probability-tree-svg" viewBox="0 0 760 360" role="img" '
+        'aria-label="Two-stage tree with event A branches followed by conditional event B branches" '
+        'style="display:block;width:100%;height:auto;font-family:system-ui,sans-serif;">'
+        '<circle cx="60" cy="180" r="5" fill="#334155"/>'
+        '<line x1="65" y1="180" x2="220" y2="75" stroke="#64748b" stroke-width="2"/>'
+        '<line x1="65" y1="180" x2="220" y2="285" stroke="#64748b" stroke-width="2"/>'
+        '<text x="80" y="128" text-anchor="middle" font-size="13">'
+        '<tspan dy="-10">A · P(A) = </tspan>'
+        f'<tspan data-tree-value="p_a">{value("p_a")}</tspan></text>'
+        '<text x="80" y="232" text-anchor="middle" font-size="13">'
+        '<tspan dy="18">Aᶜ · P(Aᶜ) = </tspan>'
+        f'<tspan data-tree-value="p_not_a">{value("p_not_a")}</tspan></text>'
+        '<circle cx="220" cy="75" r="4" fill="#334155"/>'
+        '<circle cx="220" cy="285" r="4" fill="#334155"/>'
+        '<line x1="224" y1="75" x2="475" y2="20" stroke="#2563eb" stroke-width="2"/>'
+        '<line x1="224" y1="75" x2="475" y2="130" stroke="#64748b" stroke-width="2"/>'
+        '<line x1="224" y1="285" x2="475" y2="230" stroke="#2563eb" stroke-width="2"/>'
+        '<line x1="224" y1="285" x2="475" y2="340" stroke="#64748b" stroke-width="2"/>'
+        '<text x="300" y="40" text-anchor="middle" font-size="12">'
+        '<tspan dy="-10">B · P(B | A) = </tspan>'
+        f'<tspan data-tree-value="p_b_given_a">{value("p_b_given_a")}</tspan></text>'
+        '<text x="260" y="97" text-anchor="middle" font-size="12">'
+        '<tspan dy="18">Bᶜ · P(Bᶜ | A) = </tspan>'
+        f'<tspan data-tree-value="p_not_b_given_a">{value("p_not_b_given_a")}</tspan></text>'
+        '<text x="270" y="262" text-anchor="middle" font-size="12">'
+        '<tspan dy="-10">B · P(B | Aᶜ) = </tspan>'
+        f'<tspan data-tree-value="p_b_given_not_a">{value("p_b_given_not_a")}</tspan></text>'
+        '<text x="270" y="315" text-anchor="middle" font-size="12">'
+        '<tspan dy="18">Bᶜ · P(Bᶜ | Aᶜ) = </tspan>'
+        f'<tspan data-tree-value="p_not_b_given_not_a">{value("p_not_b_given_not_a")}</tspan></text>'
+        '<line x1="475" y1="20" x2="535" y2="20" stroke="#94a3b8"/>'
+        '<line x1="475" y1="130" x2="535" y2="130" stroke="#94a3b8"/>'
+        '<line x1="475" y1="230" x2="535" y2="230" stroke="#94a3b8"/>'
+        '<line x1="475" y1="340" x2="535" y2="340" stroke="#94a3b8"/>'
+        '<text x="545" y="25" font-size="13">A ∩ B</text>'
+        '<text x="545" y="135" font-size="13">A ∩ Bᶜ</text>'
+        '<text x="545" y="235" font-size="13">Aᶜ ∩ B</text>'
+        '<text x="545" y="345" font-size="13">Aᶜ ∩ Bᶜ</text>'
+        '</svg></div></figure>'
+    )
+
+
+def _probability_tree_builder_placeholder() -> str:
+    return (
+        '<section class="probability-tree-builder" '
+        'aria-label="Interactive probability tree builder"></section>'
+    )
+
+
+def generate_prob_tree_problem(
+    reading_difficulty: str = "standard", drill: str = "",
+) -> Dict[str, Any]:
+    if reading_difficulty not in ("standard", "advanced"):
+        raise ValueError(f"Unknown reading difficulty: {reading_difficulty}")
+    p_a, p_b_given_a, p_b_given_not_a = random.choice([
+        (0.20, 0.80, 0.10),
+        (0.30, 0.70, 0.20),
+        (0.15, 0.90, 0.25),
+        (0.25, 0.60, 0.15),
+        (0.25, 0.60, 0.60),
+    ])
+    p_not_b_given_a = 1 - p_b_given_a
+    joint_a_b = p_a * p_b_given_a
+    joint_not_a_b = (1 - p_a) * p_b_given_not_a
+    p_b = joint_a_b + joint_not_a_b
+    p_a_given_b = joint_a_b / p_b
+    independent = math.isclose(p_b_given_a, p_b, abs_tol=1e-12)
+    if reading_difficulty == "advanced":
+        scenario = random.choice([
+            {
+                "population": "patients screened for a condition",
+                "event_a": "Has the condition",
+                "event_not_a": "Does not have the condition",
+                "event_b": "Positive test",
+                "event_not_b": "Negative test",
+                "base_rate": "condition prevalence",
+                "rate_given_a": "positive-test rate among patients with the condition",
+                "rate_given_not_a": "positive-test rate among patients without the condition",
+                "group_a": "patients with the condition",
+                "group_not_a": "patients without the condition",
+                "stage_two_event": "positive test",
+                "interpretation": "Among patients with a positive test, the proportion who have the condition.",
+                "reverse": "Among patients with the condition, the proportion who receive a positive test.",
+                "joint": "The proportion of all patients who have the condition and receive a positive test.",
+            },
+            {
+                "population": "manufactured components inspected by a quality system",
+                "event_a": "Defective",
+                "event_not_a": "Not defective",
+                "event_b": "Flagged by the inspection",
+                "event_not_b": "Not flagged by the inspection",
+                "base_rate": "defect rate",
+                "rate_given_a": "flag rate among defective components",
+                "rate_given_not_a": "flag rate among nondefective components",
+                "group_a": "defective components",
+                "group_not_a": "nondefective components",
+                "stage_two_event": "inspection flag",
+                "interpretation": "Among flagged components, the proportion that are defective.",
+                "reverse": "Among defective components, the proportion that are flagged.",
+                "joint": "The proportion of all components that are defective and flagged.",
+            },
+            {
+                "population": "incoming email messages screened by a filter",
+                "event_a": "Spam",
+                "event_not_a": "Legitimate",
+                "event_b": "Flagged by the filter",
+                "event_not_b": "Not flagged by the filter",
+                "base_rate": "spam prevalence",
+                "rate_given_a": "flag rate among spam messages",
+                "rate_given_not_a": "flag rate among legitimate messages",
+                "group_a": "spam messages",
+                "group_not_a": "legitimate messages",
+                "stage_two_event": "filter flag",
+                "interpretation": "Among flagged messages, the proportion that are spam.",
+                "reverse": "Among spam messages, the proportion that are flagged.",
+                "joint": "The proportion of all messages that are spam and flagged.",
+            },
+        ])
+        prompt_intro = (
+            f"In a group of {scenario['population']}, the {scenario['base_rate']} is "
+            f"{p_a:.0%}. The rate of a {scenario['stage_two_event']} is "
+            f"{p_b_given_a:.0%} among {scenario['group_a']} and "
+            f"{p_b_given_not_a:.0%} among {scenario['group_not_a']}."
+        )
+        if not drill:
+            prompt_intro += (
+                " Use the event and rate chips to build and label the tree; do not assume which "
+                "event belongs at Stage 1."
+            )
+    else:
+        scenario = {
+            "population": "trials",
+            "event_a": "is in Event A",
+            "event_not_a": "is not in Event A",
+            "event_b": "is in Event B",
+            "event_not_b": "is not in Event B",
+            "interpretation": "Among outcomes where B occurs, the proportion that also satisfy A.",
+            "reverse": "Among outcomes where A occurs, the proportion that also satisfy B.",
+            "joint": "The proportion of all outcomes that satisfy both A and B.",
+        }
+        prompt_intro = (
+            f"Consider events A and B. Given P(A) = {p_a:.2f}, "
+            f"P(B | A) = {p_b_given_a:.2f}, and "
+            f"P(B | Aᶜ) = {p_b_given_not_a:.2f}."
+        )
+    if reading_difficulty == "advanced":
+        if "email" in scenario["population"]:
+            prompt_intro += (
+                " A filter's hit rate among spam messages is not the fraction of flagged "
+                "messages that are spam: prevalence and false positives affect the flagged group. "
+                "Bayes' Rule reverses the conditioning from test accuracy P(Flag | Spam) to "
+                "predictive value P(Spam | Flag)."
+            )
+        else:
+            prompt_intro += (
+                " The rate of a positive result among units with the condition is not the same "
+                "as the proportion with the condition among positive results; the overall rate "
+                "and false positives change that group. Bayes' Rule reverses the conditioning."
+            )
+    if reading_difficulty == "standard":
+        probability_labels = {
+            "p_a": f"P(A) = {p_a:.2f}",
+            "p_b_given_a": f"P(B | A) = {p_b_given_a:.2f}",
+            "p_b_given_not_a": f"P(B | Aᶜ) = {p_b_given_not_a:.2f}",
+        }
+        event_labels = {
+            "a": "Event A",
+            "not_a": "Not Event A",
+            "b": "Event B",
+            "not_b": "Not Event B",
+        }
+        if not drill:
+            prompt_intro += (
+                " Use A for the event label placed on the upper Stage 1 branch and B for "
+                "the Stage 2 event label placed on the upper branch under A."
+            )
+    else:
+        probability_labels = {
+            "p_a": f"{p_a:.0%} {scenario['base_rate']}",
+            "p_b_given_a": f"{p_b_given_a:.0%} {scenario['rate_given_a']}",
+            "p_b_given_not_a": f"{p_b_given_not_a:.0%} {scenario['rate_given_not_a']}",
+        }
+        event_labels = {
+            "a": scenario["event_a"],
+            "not_a": scenario["event_not_a"],
+            "b": scenario["event_b"],
+            "not_b": scenario["event_not_b"],
+        }
+        if not drill:
+            prompt_intro += (
+                " After building the tree, use A for the event on the upper Stage 1 branch "
+                "and B for the event on the upper Stage 2 branch beneath it."
+            )
+    prompt = f"{prompt_intro}{_probability_tree_builder_placeholder() if not drill else _probability_tree_svg(p_a, p_b_given_a, p_b_given_not_a)}"
+    event_options = [
+        {"value": value, "label": value}
+        for value in dict.fromkeys(event_labels.values())
+    ]
+    probability_chips = [
+        {"value": key, "label": label}
+        for key, label in probability_labels.items()
+    ]
+    random.shuffle(probability_chips)
+
+    def tree_event_field(branch: str, event_key: str) -> Dict[str, Any]:
+        return {
+            "id": f"tree-event-{branch}",
+            "label": f"Event label on {branch.replace('-', ' ')} branch",
+            "type": "select",
+            "input_type": "select",
+            "options": event_options,
+            "expected": [event_labels[event_key]],
+            "tree_branch": branch,
+            "tree_part": "event",
+        }
+
+    def tree_rate_field(branch: str, rate_key: str) -> Dict[str, Any]:
+        return {
+            "id": f"tree-rate-{branch}",
+            "label": f"Probability on {branch.replace('-', ' ')} branch",
+            "type": "select",
+            "input_type": "select",
+            "options": probability_chips,
+            "expected": [rate_key],
+            "tree_branch": branch,
+            "tree_part": "probability",
+        }
+
+    def tree_complement_field(branch: str, label: str, value: float) -> Dict[str, Any]:
+        field = _field(f"tree-rate-{branch}", label, value)
+        field.update({
+            "tree_branch": branch,
+            "tree_part": "probability",
+            "placeholder": "Enter complement",
+        })
+        return field
+
+    tree_mapping_fields = [
+        tree_event_field("a", "a"),
+        tree_rate_field("a", "p_a"),
+        tree_event_field("not-a", "not_a"),
+        tree_complement_field("not-a", "Missing complement on not-A branch", 1 - p_a),
+        tree_event_field("b-given-a", "b"),
+        tree_rate_field("b-given-a", "p_b_given_a"),
+        tree_event_field("not-b-given-a", "not_b"),
+        tree_complement_field(
+            "not-b-given-a", "Missing complement on B-complement given A branch",
+            p_not_b_given_a
+        ),
+        tree_event_field("b-given-not-a", "b"),
+        tree_rate_field("b-given-not-a", "p_b_given_not_a"),
+        tree_event_field("not-b-given-not-a", "not_b"),
+        tree_complement_field(
+            "not-b-given-not-a", "Missing complement on not-B given not-A branch",
+            1 - p_b_given_not_a,
+        ),
+    ]
+    tree_branches = [
+        {"id": "a", "stage": 1, "parent": "root"},
+        {"id": "not-a", "stage": 1, "parent": "root"},
+        {"id": "b-given-a", "stage": 2, "parent": "a"},
+        {"id": "not-b-given-a", "stage": 2, "parent": "a"},
+        {"id": "b-given-not-a", "stage": 2, "parent": "not-a"},
+        {"id": "not-b-given-not-a", "stage": 2, "parent": "not-a"},
+    ]
+    joint_fields = [
+        _field("tree-a-and-b", "P(A ∩ B)", joint_a_b),
+        _field("tree-not-a-and-b", "P(Aᶜ ∩ B)", joint_not_a_b),
+        _field("tree-p-b", "P(B)", p_b),
+        _field("tree-a-given-b", "P(A | B)", p_a_given_b),
+    ]
+    steps = [
+        {
+            "step_num": 1,
+            "label": "Build and Label the Probability Tree:",
+            "input_type": "compound",
+            "diagram_builder": "tree",
+            "tree_branches": tree_branches,
+            "tree_event_chips": [
+                {"value": value, "label": value}
+                for value in dict.fromkeys(event_labels.values())
+            ],
+            "tree_probability_chips": probability_chips,
+            "inputs": tree_mapping_fields,
+            "hint": "Build the first split, then each conditional split. Which chips label the events, which given rate belongs on each branch, and what complement is missing on each paired branch?",
+        },
+        {
+            "step_num": 2,
+            "label": "Joint Paths, Total Probability & Bayes' Rule:",
+            "input_type": "compound",
+            "inputs": joint_fields,
+            "hint": "Multiply the branch probabilities along each path ending in B, add those joint paths for P(B), then use the joint path and total to find P(A | B).",
+        },
+        {
+            "step_num": 3,
+            "label": "Contextual Interpretation & Independence:",
+            "input_type": "compound",
+            "inputs": [
+                _select_component(
+                    "tree-independent", "Relationship between A and B",
+                    ["Independent", "Dependent"],
+                    "Independent" if independent else "Dependent",
+                ),
+                _select_component(
+                    "tree-interpretation", "Meaning of P(A | B)",
+                    [
+                        scenario["interpretation"],
+                        scenario["reverse"],
+                        scenario["joint"],
+                    ],
+                    scenario["interpretation"],
+                ),
+            ],
+            "hint": "For independence, compare the conditional rate of B in the A group with B's overall rate. For P(A | B), which event defines the restricted group?",
+        },
+    ]
+    if drill == "prob_tree_joint":
+        steps = [{
+            "step_num": 1,
+            "label": "Joint Paths & Total Probability:",
+            "input_type": "compound",
+            "inputs": joint_fields[:3],
+            "hint": "Complete the missing branch, multiply along each path ending in B, then add those paths.",
+        }]
+    elif drill == "prob_tree_bayes":
+        steps = [{
+            "step_num": 1,
+            "label": "Reverse Conditional Probability:",
+            "input_type": "number",
+            "id": "tree-a-given-b",
+            "placeholder": "P(A | B)",
+            "expected": [p_a_given_b],
+            "tolerance": 0.005,
+            "hint": "Use Bayes' Rule: divide the joint path probability P(A ∩ B) by the total probability P(B).",
+        }]
+    titles = {
+        "prob_tree": "Tree Diagrams & Conditional Probability",
+        "prob_tree_joint": "Tree Diagram: Joint Paths & Total Probability",
+        "prob_tree_bayes": "Tree Diagram: Bayes' Rule",
+    }
+    return {
+        "type": drill or "prob_tree",
+        "title": titles[drill or "prob_tree"],
+        "prompt": prompt,
+        "steps": steps,
+        "solution": (
+            f"<p>Complete each branch with its complement, then multiply along "
+            f"each path to B: P(A ∩ B) = {joint_a_b:.4f} and "
+            f"P(Aᶜ ∩ B) = {joint_not_a_b:.4f}.</p>"
+            f"<p>P(B) is the sum of those paths, {p_b:.4f}; Bayes' Rule gives "
+            f"P(A | B) = P(A ∩ B) / P(B) = {p_a_given_b:.4f}. "
+            f"The events are {'independent' if independent else 'dependent'}.</p>"
+        ),
+    }
+
+
 def generate_foundations_problem(
     topic: str, reading_difficulty: str = "standard"
 ) -> Dict[str, Any]:
@@ -1279,6 +1674,9 @@ def generate_foundations_problem(
         "eda_summary": lambda: generate_eda_summary_problem(reading_difficulty),
         "rv_transform_combine": lambda: generate_rv_transform_combine_problem(reading_difficulty),
         "prob_twoway": lambda: generate_twoway_prob_problem(reading_difficulty),
+        "prob_tree": lambda: generate_prob_tree_problem(reading_difficulty),
+        "prob_tree_joint": lambda: generate_prob_tree_problem(reading_difficulty, "prob_tree_joint"),
+        "prob_tree_bayes": lambda: generate_prob_tree_problem(reading_difficulty, "prob_tree_bayes"),
         "prob_venn": lambda: generate_venn_prob_problem(reading_difficulty),
         "empirical_rule": lambda: generate_empirical_rule_problem(reading_difficulty),
         "type_errors": lambda: generate_type_errors_problem(reading_difficulty),
