@@ -333,6 +333,20 @@
     </div>
 </div>
 
+<dialog id="test-pin-modal" aria-labelledby="test-pin-title" style="border: 0; border-radius: 12px; padding: 24px; width: min(400px, 85vw); box-shadow: 0 10px 25px rgba(0,0,0,0.2);">
+    <form id="test-pin-form">
+        <h3 id="test-pin-title" style="margin: 0 0 12px;">Unlock Test</h3>
+        <p style="color: #64748b;">Enter the access code provided by your teacher.</p>
+        <label for="test-pin-input">Test Access Code</label>
+        <input id="test-pin-input" type="text" maxlength="200" autocomplete="off" required style="width: 100%; box-sizing: border-box; padding: 10px; margin: 8px 0; border: 1px solid #cbd5e1; border-radius: 6px;">
+        <p id="test-pin-error" role="alert" hidden style="color: #b91c1c;"></p>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
+            <button id="test-pin-cancel" type="button" class="btn-secondary">Cancel</button>
+            <button id="test-pin-submit" type="submit" class="btn-primary">Unlock Test</button>
+        </div>
+    </form>
+</dialog>
+
 <script defer src="/static/tables.js?v={{ v }}"></script>
 <script defer src="/static/calculator.js?v={{ v }}"></script>
 <script defer src="/static/app.js?v={{ v }}"></script>

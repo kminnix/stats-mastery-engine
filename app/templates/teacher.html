@@ -1759,6 +1759,12 @@
             };
 
             const titleCell = tr.querySelector('.title-cell-wrap');
+            if (item.type === 'test' && item.config?.access_code) {
+                const pinBadge = document.createElement('span');
+                pinBadge.className = 'badge-type badge-test';
+                pinBadge.textContent = '🔒 PIN Protected';
+                titleCell.appendChild(pinBadge);
+            }
             addActionButton(titleCell, '✏ Edit', 'btn-secondary btn-sm btn-icon-inline', 'Edit assignment', () => editAssessment(item.id));
             if (!showArchivedAssessments && item.type === 'test') {
                 addActionButton(titleCell, '🩹 Corrections', 'btn-secondary btn-sm btn-icon-inline', 'Create test corrections', () => createTestCorrections(item.id, title));

@@ -53,7 +53,7 @@ app = FastAPI(title="Qederam Engine")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "210"
+STATIC_VERSION = "211"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -129,6 +129,21 @@ def verify_teacher_class_access(db: Client, class_id: str, teacher_id: str) -> N
     if not result.data:
         raise HTTPException(status_code=403, detail="Forbidden: Class access denied")
 
+def verify_student_session(authorization: Optional[str]) -> tuple[Client, Any]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    token = authorization[len("Bearer "):].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    db = get_scoped_supabase(authorization)
+    try:
+        user = db.auth.get_user(token).user
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Invalid user session") from exc
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid user session")
+    return db, user
+
 class VerifyPayload(BaseModel):
     user_answer: float
     expected_answers: List[float]
@@ -188,6 +203,10 @@ class StudentSubmissionRequest(BaseModel):
     responses: List[Dict[str, Any]]
     details: Dict[str, Any]
     reset_version: Optional[str] = None
+
+class TestUnlockRequest(BaseModel):
+    access_code: str = Field(max_length=200)
+    student_id: Optional[str] = None
 
 class ConclusionEvaluationRequest(BaseModel):
     student_text: str
@@ -2422,6 +2441,17 @@ def _prepare_correction_config(
     policy, recovery = _correction_policy(config)
     return {**config, "correction_policy": policy, "recovery_pct": recovery}
 
+def _prepare_access_code(config: Dict[str, Any], assessment_type: str) -> Dict[str, Any]:
+    result = dict(config)
+    if assessment_type != "test":
+        result.pop("access_code", None)
+        return result
+    code = result.get("access_code")
+    if code is not None and (not isinstance(code, str) or len(code) > 200):
+        raise HTTPException(status_code=422, detail="Test access code must be a string of at most 200 characters.")
+    result["access_code"] = (code.strip() or None) if code is not None else None
+    return result
+
 
 @app.post("/api/teacher/assessments/create")
 async def create_assessment(req: AssessmentCreateRequest, authorization: Optional[str] = Header(None)):
@@ -2431,7 +2461,7 @@ async def create_assessment(req: AssessmentCreateRequest, authorization: Optiona
     verify_teacher_class_access(db, req.class_id, access["user"].id)
     assessment_config = _prepare_correction_config(
         db, req.class_id, req.type, req.parent_assessment_id,
-        {**req.config, "allow_hints": req.allow_hints},
+        _prepare_access_code({**req.config, "allow_hints": req.allow_hints}, req.type),
     )
     
     payload = {
@@ -2746,7 +2776,7 @@ async def update_assessment(assessment_id: str, req: AssessmentUpdateRequest, au
     if not class_id or (req.class_id and req.section_id and req.class_id != req.section_id):
         raise HTTPException(status_code=422, detail="A consistent class_id or section_id is required")
     verify_teacher_class_access(db, class_id, access["user"].id)
-    config = dict(req.config)
+    config = _prepare_access_code(req.config, req.type)
     reset_version = (current.get("config") or {}).get("_submission_reset_version")
     if reset_version:
         config["_submission_reset_version"] = reset_version
@@ -3199,6 +3229,11 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
         raise HTTPException(status_code=401, detail="Invalid user session")
     assessment = db.table("assessments").select("class_id, config, is_active").eq("id", req.assessment_id).execute()
     if not assessment.data or not assessment.data[0].get("is_active"):
+        tasks = db.rpc("student_assessment_list", {}).execute().data or []
+        locked = next((item for item in tasks if str(item.get("id")) == req.assessment_id
+                       and item.get("requires_access_code") and not item.get("access_unlocked")), None)
+        if locked:
+            raise HTTPException(status_code=403, detail="Test access code required to submit.")
         raise HTTPException(status_code=404, detail="Assessment not found or inactive")
     task = assessment.data[0]
     enrollment = db.table("enrollments").select("class_id").eq("class_id", task["class_id"]).eq("student_id", user.id).execute()
@@ -3224,6 +3259,8 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
     except Exception as exc:
         if "ASSESSMENT_RESET" in str(exc):
             raise HTTPException(status_code=409, detail="This assessment was reset. Reload it before submitting.") from exc
+        if "Test access code required" in str(exc):
+            raise HTTPException(status_code=403, detail="Test access code required to submit.") from exc
         raise HTTPException(status_code=400, detail=f"Could not submit assessment: {exc}") from exc
     return {"status": "success"}
 
@@ -3256,10 +3293,34 @@ def correction_step_topic(topic: str, step: Any) -> Optional[str]:
     return None
 
 
+@app.post("/api/student/tasks/{assessment_id}/unlock")
+async def unlock_student_test(
+    assessment_id: str, req: TestUnlockRequest, authorization: Optional[str] = Header(None)
+):
+    db, user = verify_student_session(authorization)
+    if req.student_id is not None and req.student_id != user.id:
+        raise HTTPException(status_code=403, detail="Student ID mismatch")
+    result = db.rpc("unlock_test_access", {
+        "p_assessment_id": assessment_id,
+        "p_access_code": req.access_code.strip().upper(),
+    }).execute()
+    if result.data == "incorrect":
+        raise HTTPException(status_code=403, detail="Incorrect test access code. Check with your teacher.")
+    if result.data == "rate_limited":
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again in five minutes.")
+    if result.data == "not_found":
+        raise HTTPException(status_code=404, detail="Assessment not found or not assigned to this student.")
+    if result.data != "unlocked":
+        raise HTTPException(status_code=500, detail="Could not verify the test access code.")
+    return {"unlocked": True}
+
+
 @app.get("/api/student/tasks/{student_id}")
 async def get_student_tasks(student_id: str, authorization: Optional[str] = Header(None)):
     """Fetches all active assignments, tests, and corrections for classes the student is enrolled in."""
-    db = get_scoped_supabase(authorization)
+    db, user = verify_student_session(authorization)
+    if student_id != user.id:
+        raise HTTPException(status_code=403, detail="Student ID mismatch")
 
     # 1. Get the class IDs this student is enrolled in
     enroll_res = db.table("enrollments").select("class_id, classes(name, default_notation, tool_policy)").eq("student_id", student_id).execute()
@@ -3267,11 +3328,10 @@ async def get_student_tasks(student_id: str, authorization: Optional[str] = Head
     if not enrolled_classes:
         return []
 
-    class_ids = [item["class_id"] for item in enrolled_classes]
     class_map = {item["class_id"]: item.get("classes") or {} for item in enrolled_classes}
 
     # 2. Get active assessments for these classes
-    assess_res = db.table("assessments").select("*").in_("class_id", class_ids).eq("is_active", True).order("created_at", desc=True).execute()
+    assess_res = db.rpc("student_assessment_list", {}).execute()
     assessments = assess_res.data or []
     if not assessments:
         return []
@@ -3291,6 +3351,8 @@ async def get_student_tasks(student_id: str, authorization: Optional[str] = Head
     task_list = []
     for a in assessments:
         sub = submission_map.get(a["id"])
+        student_config = dict(a.get("config") or {})
+        student_config.pop("access_code", None)
         task = {
             "assessment_id": a["id"],
             "title": a["title"],
@@ -3300,7 +3362,9 @@ async def get_student_tasks(student_id: str, authorization: Optional[str] = Head
             "default_notation": class_map.get(a["class_id"], {}).get("default_notation"),
             "tool_policy": class_map.get(a["class_id"], {}).get("tool_policy"),
             "due_date": a["due_date"],
-            "config": a["config"],
+            "config": student_config,
+            "requires_access_code": a["requires_access_code"],
+            "access_unlocked": a["access_unlocked"],
             "parent_assessment_id": a.get("parent_assessment_id"),
             "status": sub["status"] if sub else "not_started",
             "score": sub.get("score") if sub else None

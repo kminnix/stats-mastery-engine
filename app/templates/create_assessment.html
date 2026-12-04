@@ -164,6 +164,10 @@
                 <option value="test_correction">Test Corrections</option>
             </select>
         </div>
+        <div class="meta-field" id="test-access-code-field" style="display: none;">
+            <label for="test-access-code">Test Access Code (PIN)</label>
+            <input id="test-access-code" type="text" maxlength="200" autocomplete="off" placeholder="Leave blank for no PIN, or e.g. FINAL1">
+        </div>
         <div class="meta-field">
             <label for="assessment-due-date">Due Date (Optional)</label>
             <input id="assessment-due-date" type="date">
@@ -286,6 +290,8 @@
 
     function updateCorrectionFields() {
         const isCorrection = document.getElementById('assessment-type').value === 'test_correction';
+        document.getElementById('test-access-code-field').style.display =
+            document.getElementById('assessment-type').value === 'test' ? 'block' : 'none';
         for (const id of ['parent-test-field', 'corrections-scope-field', 'correction-policy-field']) {
             document.getElementById(id).style.display = isCorrection ? 'block' : 'none';
         }
@@ -1026,6 +1032,7 @@
         }
         const config = {
             ...(editingAssessment?.config || {}),
+            access_code: type === 'test' ? document.getElementById('test-access-code').value.trim() || null : null,
             ...(type === 'test_correction' ? {
                 corrections_scope: document.getElementById('corrections-scope-select').value,
                 correction_policy: correctionPolicy,
@@ -1171,6 +1178,7 @@
             document.getElementById('assessment-title').value = editId ? assessment.title : `${assessment.title} (Copy)`;
             if (editId) document.getElementById('assessment-due-date').value = (assessment.due_date || '').slice(0, 10);
             document.getElementById('assessment-type').value = assessment.type;
+            document.getElementById('test-access-code').value = assessment.config?.access_code || '';
             document.getElementById('correction-policy-select').value = assessment.config?.correction_policy || 'separate';
             document.getElementById('recovery-pct').value = assessment.config?.recovery_pct ?? 50;
             updateCorrectionFields();

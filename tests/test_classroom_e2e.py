@@ -126,6 +126,7 @@ class FakeSupabase:
         self.auth = SimpleNamespace(get_user=self.get_user)
         self.token = None
         self.counter = 0
+        self.unlocked = set()
 
     def get_user(self, token):
         if token not in ("teacher", "student"):
@@ -148,6 +149,32 @@ class FakeSupabase:
 
     def rpc(self, name, params):
         def execute():
+            if name == "student_assessment_list":
+                class_ids = {row["class_id"] for row in self.rows["enrollments"] if row["student_id"] == self.token}
+                result = []
+                for assessment in self.rows["assessments"]:
+                    if not assessment.get("is_active") or assessment["class_id"] not in class_ids:
+                        continue
+                    config = assessment.get("config") or {}
+                    protected = assessment["type"] == "test" and bool(config.get("access_code"))
+                    unlocked = (assessment["id"], self.token) in self.unlocked
+                    safe_config = {key: value for key, value in config.items() if key != "access_code"}
+                    result.append({**deepcopy(assessment), "config": safe_config if not protected or unlocked else {},
+                                   "requires_access_code": protected, "access_unlocked": protected and unlocked})
+                return SimpleNamespace(data=result)
+            if name == "unlock_test_access":
+                task = next((row for row in self.rows["assessments"]
+                             if row["id"] == params["p_assessment_id"] and row.get("is_active")
+                             and any(e["class_id"] == row["class_id"] and e["student_id"] == self.token
+                                     for e in self.rows["enrollments"])), None)
+                if task is None:
+                    return SimpleNamespace(data="not_found")
+                code = (task.get("config") or {}).get("access_code")
+                if task["type"] == "test" and code:
+                    if code.strip().upper() != params["p_access_code"].strip().upper():
+                        return SimpleNamespace(data="incorrect")
+                    self.unlocked.add((task["id"], self.token))
+                return SimpleNamespace(data="unlocked")
             if name == "submit_assessment_with_details":
                 details = deepcopy(params["p_details"])
                 details["question_breakdown"] = [
@@ -383,6 +410,45 @@ def test_mixed_assessment_and_submission(classroom):
     assert missed["missed_steps"][0]["step_index"] == 1
     assert 0 < missed["points_earned"] < 1
     assert missed["steps_first_try"] == missed["total_steps"] - 1
+
+
+def test_test_access_code_hides_config_until_unlock(classroom):
+    classroom.create_parent()
+    assessment_id = classroom.parent["id"]
+    response = classroom.client.put(
+        f"/api/teacher/assessments/{assessment_id}", headers=classroom.teacher,
+        json={"class_id": classroom.class_id, "title": "Protected test", "type": "test",
+              "config": {"blocks": classroom.blocks, "access_code": "  Final1  "}},
+    )
+    assert response.status_code == 200
+    assert response.json()["assessment"]["config"]["access_code"] == "Final1"
+    task = classroom.tasks()[0]
+    assert task["requires_access_code"] is True
+    assert task["access_unlocked"] is False
+    assert task["config"] == {}
+    url = f"/api/student/tasks/{assessment_id}/unlock"
+    assert classroom.client.post(url, json={"access_code": "final1"}).status_code == 401
+    assert classroom.client.post(url, headers=classroom.student, json={"access_code": "bad"}).status_code == 403
+    assert classroom.tasks()[0]["config"] == {}
+    assert classroom.client.post(url, headers=classroom.student, json={
+        "access_code": " final1 ", "student_id": "someone-else",
+    }).status_code == 403
+    assert classroom.client.post(url, headers=classroom.student, json={"access_code": " final1 "}).json() == {"unlocked": True}
+    task = classroom.tasks()[0]
+    assert task["access_unlocked"] is True
+    assert task["config"]["blocks"] == classroom.blocks
+    assert "access_code" not in task["config"]
+
+
+def test_unprotected_test_unlock(classroom):
+    classroom.create_parent()
+    task = classroom.tasks()[0]
+    assert task["requires_access_code"] is False
+    response = classroom.client.post(
+        f"/api/student/tasks/{task['assessment_id']}/unlock",
+        headers=classroom.student, json={"access_code": ""},
+    )
+    assert response.json() == {"unlocked": True}
 
 
 def test_item_analysis_aggregates_and_sorts_question_breakdown(classroom):

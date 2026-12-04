@@ -71,6 +71,8 @@ let coachProblemReady = false;
 let currentUser = null;
 let currentSession = null;
 let supabaseClient = null;
+const unlockedTestIds = new Set();
+let pendingTestUnlock = null;
 window.currentUserRole = 'student';
 let activeTaskState = {
     active: false,
@@ -1224,7 +1226,7 @@ function removeTaskIdFromUrl() {
     window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
 }
 
-async function startAssignedTask(assignedTaskId) {
+async function fetchAssignedTask(assignedTaskId) {
     if (!currentUser) throw new Error('Sign in with your student account to start this task.');
 
     const headers = { 'Content-Type': 'application/json' };
@@ -1235,20 +1237,97 @@ async function startAssignedTask(assignedTaskId) {
     const tasks = await response.json();
     const task = tasks.find(item => String(item.assessment_id) === String(assignedTaskId));
     if (!task) throw new Error('This task is not assigned to your account or is no longer active.');
+    return task;
+}
 
-    await startStudentTask(task);
+async function startAssignedTask(assignedTaskId) {
+    await startStudentTask(await fetchAssignedTask(assignedTaskId));
+}
+
+function openTestPinModal(task, savedSession = null, retrySubmission = false) {
+    pendingTestUnlock = { task, savedSession, retrySubmission, userId: currentUser.id };
+    const dialog = document.getElementById('test-pin-modal');
+    const input = document.getElementById('test-pin-input');
+    const error = document.getElementById('test-pin-error');
+    input.value = '';
+    error.textContent = '';
+    error.hidden = true;
+    if (!dialog.open) dialog.showModal();
+    input.focus();
+}
+
+async function submitTestPin(event) {
+    event.preventDefault();
+    const pending = pendingTestUnlock;
+    if (!pending || !currentSession?.access_token) return;
+    const submit = document.getElementById('test-pin-submit');
+    const error = document.getElementById('test-pin-error');
+    let starting = false;
+    submit.disabled = true;
+    error.hidden = true;
+    try {
+        const response = await fetch(`/api/student/tasks/${encodeURIComponent(pending.task.assessment_id)}/unlock`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${currentSession.access_token}`
+            },
+            body: JSON.stringify({ access_code: document.getElementById('test-pin-input').value })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || `Could not unlock test (${response.status}).`);
+        if (result.unlocked !== true) throw new Error('The test could not be unlocked.');
+        if (pendingTestUnlock !== pending || currentUser?.id !== pending.userId) return;
+        const task = await fetchAssignedTask(pending.task.assessment_id);
+        if (pendingTestUnlock !== pending || currentUser?.id !== pending.userId) return;
+        if (task.requires_access_code && !task.access_unlocked) {
+            throw new Error('The test code changed. Ask your teacher for the current code.');
+        }
+        unlockedTestIds.add(String(task.assessment_id));
+        pendingTestUnlock = null;
+        document.getElementById('test-pin-modal').close();
+        starting = true;
+        if (pending.retrySubmission) {
+            await completeStudentTask();
+        } else if (pending.savedSession &&
+            (pending.savedSession.activeTaskState.resetVersion || null) === (task.config?._submission_reset_version || null)) {
+            await restoreActiveSession(pending.savedSession);
+        } else {
+            await startStudentTask(task);
+        }
+    } catch (failure) {
+        if (starting) {
+            console.error('Could not start unlocked test:', failure);
+            alert(failure.message || 'Could not start the test.');
+        } else if (pendingTestUnlock === pending) {
+            error.textContent = failure.message || 'Could not unlock the test.';
+            error.hidden = false;
+        }
+    } finally {
+        submit.disabled = false;
+    }
 }
 
 async function startStudentTask(task) {
     if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
         throw new Error('Exit or complete the active test before starting another task.');
     }
-    const topics = getTaskTopics(task);
-    const configuredCount = parseInt(task.question_count || task.config?.total_count || task.config?.count, 10);
+    if (task.status !== 'preview') task = await fetchAssignedTask(task.assessment_id);
     const taskType = task.task_type === 'test' || task.type === 'test'
         ? 'test'
         : task.task_type || task.type || 'assignment';
     const isTest = taskType === 'test';
+    if (isTest && task.status !== 'preview') {
+        const testId = String(task.assessment_id);
+        if (task.requires_access_code && task.access_unlocked) unlockedTestIds.add(testId);
+        else unlockedTestIds.delete(testId);
+        if (task.requires_access_code && !unlockedTestIds.has(testId)) {
+            openTestPinModal(task);
+            return;
+        }
+    }
+    const topics = getTaskTopics(task);
+    const configuredCount = parseInt(task.question_count || task.config?.total_count || task.config?.count, 10);
     const isCorrection = taskType === 'test_correction' && task.status !== 'preview';
     if (isCorrection && task.perfect_on_parent) throw new Error('No corrections are needed for the original assessment.');
     if (isCorrection && task.parent_submission_missing) throw new Error('Submit the original assessment before starting corrections.');
@@ -1685,6 +1764,11 @@ async function completeStudentTask() {
             });
             if (!response.ok) {
                 const result = await response.json();
+                if (response.status === 403 && result.detail === 'Test access code required to submit.') {
+                    const task = await fetchAssignedTask(activeTaskState.taskId);
+                    openTestPinModal(task, null, true);
+                    return;
+                }
                 throw new Error(result.detail || `Submission failed (${response.status}).`);
             }
             activeTaskState.submitted = true;
@@ -1787,6 +1871,12 @@ async function initAuth() {
 }
 
 async function handleSession(session) {
+    if (currentUser?.id !== session?.user?.id) {
+        unlockedTestIds.clear();
+        pendingTestUnlock = null;
+        const dialog = document.getElementById('test-pin-modal');
+        if (dialog?.open) dialog.close();
+    }
     window.currentSession = session;
     window.currentUser = session ? session.user : null;
     currentSession = session;
@@ -4986,6 +5076,10 @@ async function initApp() {
     }
     const finishTaskButton = document.getElementById('btn-finish-task');
     if (finishTaskButton) finishTaskButton.addEventListener('click', finishStudentTask);
+    const pinModal = document.getElementById('test-pin-modal');
+    document.getElementById('test-pin-form').addEventListener('submit', submitTestPin);
+    document.getElementById('test-pin-cancel').addEventListener('click', () => pinModal.close());
+    pinModal.addEventListener('close', () => { pendingTestUnlock = null; });
     const ansInput = document.getElementById('answer-input');
     if (ansInput) {
         ansInput.addEventListener('keydown', event => {
@@ -4995,11 +5089,29 @@ async function initApp() {
 
     if ((savedSession?.view === 'practice' || savedSession?.activeTaskState?.active) &&
         (!savedSession.activeTaskState?.active || currentUser)) {
+        if (savedSession.activeTaskState?.active && savedSession.activeTaskState.taskType === 'test' &&
+            !savedSession.activeTaskState.isPreview) {
+            const task = await fetchAssignedTask(savedSession.activeTaskState.taskId);
+            if (task.requires_access_code && !task.access_unlocked) {
+                unlockedTestIds.delete(String(task.assessment_id));
+                await fetchStudentTasks();
+                switchPracticeView('tasks', true, false);
+                openTestPinModal(task, savedSession);
+                return;
+            }
+            if (task.requires_access_code) unlockedTestIds.add(String(task.assessment_id));
+            if ((savedSession.activeTaskState.resetVersion || null) !== (task.config?._submission_reset_version || null)) {
+                await startStudentTask(task);
+                return;
+            }
+        }
         await restoreActiveSession(savedSession);
         return;
     }
     if (taskId) {
         try {
+            await fetchStudentTasks();
+            switchPracticeView('tasks', true, false);
             await startAssignedTask(taskId);
         } catch (error) {
             console.error('Could not start assigned task:', error);

@@ -70,6 +70,13 @@ class Database:
         return Query(self, name)
 
     def rpc(self, name, params):
+        if name == "student_assessment_list":
+            rows = [
+                {**row, "config": {key: value for key, value in (row.get("config") or {}).items() if key != "access_code"},
+                 "requires_access_code": False, "access_unlocked": False}
+                for row in self.rows["assessments"] if row.get("is_active")
+            ]
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data=rows))
         if name != "auto_exempt_correction":
             raise AssertionError(name)
         database = self
@@ -94,6 +101,7 @@ class CorrectionsTests(unittest.TestCase):
         self.checked = []
         patches = [
             patch.object(main, "get_scoped_supabase", lambda _authorization=None: self.db),
+            patch.object(main, "verify_student_session", lambda _authorization=None: (self.db, SimpleNamespace(id="student"))),
             patch.object(main, "verify_teacher_access", lambda _authorization=None: {"user": SimpleNamespace(id="teacher")}),
             patch.object(main, "verify_teacher_class_access", lambda _db, class_id, _teacher: self.checked.append(class_id)),
         ]
