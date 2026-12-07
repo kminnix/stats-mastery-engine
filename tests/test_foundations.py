@@ -7,9 +7,26 @@ from unittest.mock import patch
 
 from app.engine.foundations import generate_foundations_problem
 from app.engine.input_types import tag_problem_input_types
+from app.engine.study_design import (
+    _SCENARIOS,
+    generate_study_design_full,
+)
 
 
 class FoundationsTests(unittest.TestCase):
+    def test_study_design_step_two_options_match_scenario(self):
+        for scenario in _SCENARIOS:
+            for difficulty in ("standard", "advanced"):
+                with self.subTest(answer=scenario["safeguard"], difficulty=difficulty), \
+                        patch("app.engine.study_design.random.choice", return_value=scenario):
+                    step = generate_study_design_full(difficulty)["steps"][1]
+                    options = {option["value"] for option in step["options"]}
+                    is_bias = "bias" in scenario["safeguard"].lower()
+                    self.assertEqual(len(options), 5 if is_bias else 6)
+                    self.assertTrue(all(("bias" in option.lower()) == is_bias for option in options))
+                    self.assertIn(scenario["safeguard"], options)
+                    self.assertEqual(step["expected"], [scenario["safeguard"]])
+
     def test_graph_modes_and_answers_are_readable_from_the_plot(self):
         for graph_type in ("boxplot", "histogram", "dotplot", "stemplot"):
             for single in (True, False):

@@ -558,6 +558,79 @@ def test_blueprint_and_coach_ui_integration(classroom):
     assert "Numeric values are not shown" in grapher
 
 
+def test_final_answer_confirmation_and_venn_input_types(classroom):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the JavaScript confirmation")
+    script = r"""
+const assert = require('assert');
+const source = require('fs').readFileSync(0, 'utf8');
+class Element {
+    constructor(tag) {
+        this.tag = tag; this.children = []; this.listeners = {}; this.style = {};
+        this.disabled = false; this.hidden = false; this.isConnected = true;
+    }
+    setAttribute() {}
+    append(...children) { children.forEach(child => { child.parent = this; this.children.push(child); }); }
+    appendChild(child) { this.append(child); }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
+    remove() { this.isConnected = false; this.parent.children = this.parent.children.filter(child => child !== this); }
+    focus() { document.focused = this; }
+    click() { this.listeners.click?.(); }
+}
+const document = {
+    body: new Element('body'),
+    createElement: tag => new Element(tag),
+    getElementById: id => document.body.children.find(child => child.id === id) || null
+};
+const modalStart = source.indexOf('function confirmFinalAnswer(');
+const modalEnd = source.indexOf('let currentProblem =', modalStart);
+const problem = {};
+const { register, request } = new Function('document', 'currentProblem',
+    source.slice(modalStart, modalEnd) +
+    '; return {register: registerFinalAnswerButton, request: requestFinalAnswer};'
+)(document, problem);
+const submit = new Element('button');
+const input = new Element('input');
+let attempts = 0;
+register(submit, () => { attempts++; });
+submit.click();
+let dialog = document.getElementById('final-answer-dialog');
+let [yes, no] = dialog.children[1].children;
+assert.equal(document.focused, yes);
+no.click();
+assert.equal(attempts, 0);
+assert.equal(document.focused, submit);
+request(submit, input);
+dialog = document.getElementById('final-answer-dialog');
+dialog.listeners.cancel({ preventDefault() {} });
+assert.equal(attempts, 0);
+assert.equal(document.focused, input);
+request(submit, input);
+dialog = document.getElementById('final-answer-dialog');
+dialog.listeners.keydown({ key: 'Enter', code: 'Enter', preventDefault() {} });
+assert.equal(attempts, 1);
+assert.equal(document.getElementById('final-answer-dialog'), null);
+submit.click();
+dialog = document.getElementById('final-answer-dialog');
+dialog.children[1].children[0].click();
+assert.equal(attempts, 2);
+
+const start = source.indexOf('function isSelectDefinition(');
+const end = source.indexOf('function getStageControlId(', start);
+const isSelect = new Function(source.slice(start, end) + '; return isSelectDefinition;')();
+assert.equal(isSelect({type: 'select', input_type: 'select', venn_region: 'p_both'}), false);
+assert.equal(isSelect({type: 'select'}), true);
+"""
+    result = subprocess.run(
+        [node, "-e", script], input=classroom.client.get("/static/app.js").text,
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_sampling_overlay_shades_regions_without_numeric_labels(classroom):
     node = shutil.which("node")
     if not node:

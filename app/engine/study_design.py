@@ -222,12 +222,15 @@ _STEP1_CHOICES = [
     "Randomized experiment with placebo control",
 ]
 
-_STEP2_CHOICES = [
+_STEP2_BIAS_CHOICES = [
     "Undercoverage bias",
     "Nonresponse bias",
     "Voluntary response bias",
     "Convenience sampling bias",
     "Systematic sampling bias from a periodic list",
+]
+
+_STEP2_SAFEGUARD_CHOICES = [
     "Ensures representation across population strata",
     "Randomly samples intact clusters from a complete frame",
     "Random start from a complete, unpatterned list",
@@ -272,9 +275,12 @@ def generate_study_design_full(reading_difficulty: str = "standard") -> Dict[str
     choices = list(_STEP1_CHOICES)
     choices.extend([scenario["method"]])
     step1_choices = list(dict.fromkeys(choices))
-    step2_choices = list(_STEP2_CHOICES)
-    if scenario["safeguard"] not in step2_choices:
-        step2_choices.append(scenario["safeguard"])
+    if scenario["safeguard"] in _STEP2_BIAS_CHOICES:
+        step2_choices = list(_STEP2_BIAS_CHOICES)
+    elif scenario["safeguard"] in _STEP2_SAFEGUARD_CHOICES:
+        step2_choices = list(_STEP2_SAFEGUARD_CHOICES)
+    else:
+        raise ValueError(f"Unknown study-design step 2 answer: {scenario['safeguard']}")
 
     return {
         "type": "study_design",

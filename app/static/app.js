@@ -51,6 +51,66 @@ function updateEvaluationDisplay(control, rawAnswer, numericAnswer, isCorrect) {
     control.insertAdjacentElement('afterend', badge);
 }
 
+function confirmFinalAnswer(onConfirm, returnFocusEl) {
+    if (document.getElementById('final-answer-dialog')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'final-answer-dialog';
+    dialog.className = 'final-answer-dialog';
+    dialog.setAttribute('aria-labelledby', 'final-answer-title');
+    const title = document.createElement('h2');
+    title.id = 'final-answer-title';
+    title.textContent = 'Is this your final answer?';
+    const actions = document.createElement('div');
+    actions.className = 'final-answer-actions';
+    const yes = document.createElement('button');
+    yes.type = 'button';
+    yes.className = 'btn-primary';
+    yes.textContent = 'Yes, Verify / Submit';
+    const no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'btn-secondary';
+    no.textContent = 'No, Keep Editing';
+    const close = confirmed => {
+        dialog.close();
+        dialog.remove();
+        if (confirmed) onConfirm();
+        else if (returnFocusEl?.isConnected) returnFocusEl.focus();
+    };
+    yes.addEventListener('click', () => close(true));
+    no.addEventListener('click', () => close(false));
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        close(false);
+    });
+    dialog.addEventListener('keydown', event => {
+        if ((event.key === 'Enter' || event.code === 'NumpadEnter') && !event.isComposing) {
+            event.preventDefault();
+            if (!event.repeat) yes.click();
+        }
+    });
+    actions.append(yes, no);
+    dialog.append(title, actions);
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    yes.focus();
+}
+
+const finalAnswerActions = new WeakMap();
+
+function registerFinalAnswerButton(button, action) {
+    finalAnswerActions.set(button, action);
+    button.addEventListener('click', () => requestFinalAnswer(button, button));
+}
+
+function requestFinalAnswer(button, returnFocusEl) {
+    const action = finalAnswerActions.get(button);
+    if (!action || button.disabled || button.hidden || button.style.display === 'none') return;
+    const problem = currentProblem;
+    confirmFinalAnswer(() => {
+        if (currentProblem === problem && button.isConnected && !button.disabled) action();
+    }, returnFocusEl);
+}
+
 let currentProblem = null;
 let problemLoadSequence = 0;
 let isMultiStage = false;
@@ -2329,7 +2389,8 @@ async function sendCoachMessage(prefillText) {
 
 function drawNormalDistribution(plotData) {
     const svg = document.getElementById('normal-curve-svg');
-    if (!svg) return;
+    if (!svg || !plotData || typeof plotData !== 'object' ||
+        Array.isArray(plotData) || Object.keys(plotData).length === 0) return;
     svg.innerHTML = '';
     const width = 600, baselineY = 175, peakHeight = 140;
     const zMin = -3.5, zMax = 3.5;
@@ -2369,6 +2430,7 @@ function drawNormalDistribution(plotData) {
     curvePath.setAttribute("stroke", "#1e40af");
     curvePath.setAttribute("stroke-width", "2.5");
     svg.appendChild(curvePath);
+    document.getElementById('graph-wrapper').style.display = 'block';
 }
 
 function renderInteractiveVennDiagram(promptContent, metadata) {
@@ -2434,7 +2496,7 @@ function renderInteractiveVennDiagram(promptContent, metadata) {
 }
 
 function renderDiagramBuilderChips(inputRow, step, stepIndex) {
-    if (step.diagram_builder === 'tree') return;
+    if (step.diagram_builder === 'tree' || step.diagram_builder === 'venn') return;
     if (!step.diagram_builder || !Array.isArray(step.diagram_chips)) return;
     const definitions = step.inputs || step.fields || [];
     const availableControls = Array.from(inputRow.querySelectorAll('select'));
@@ -2545,22 +2607,13 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
             ['not-a', ['b-given-not-a', 'not-b-given-not-a']]
         ].forEach(([parent, branchIds]) => {
             if (stepState?.resolved || branchIds.some(hasValue)) {
+                stageOneButton?.click();
                 host.querySelector(`[data-tree-build-action="${parent}"]`)?.click();
             }
         });
         return true;
     }
 
-    const svgNamespace = 'http://www.w3.org/2000/svg';
-    const createSvg = (name, attributes) => {
-        const element = document.createElementNS(svgNamespace, name);
-        Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, value));
-        return element;
-    };
-    const setSvgVisible = (element, visible) => {
-        if (visible) element.removeAttribute('display');
-        else element.setAttribute('display', 'none');
-    };
     const toolbar = document.createElement('div');
     toolbar.className = 'tree-builder-toolbar';
     const addStageOne = document.createElement('button');
@@ -2576,10 +2629,10 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
     bank.appendChild(bankTitle);
     const activeSelectors = { event: null, probability: null };
     const selectorLists = { event: [], probability: [] };
-    const placeChip = (kind, value) => {
+    const placeChip = (kind, value, destination = null) => {
         const active = activeSelectors[kind];
         const isVisible = control => control && !control.disabled && !control.closest('[hidden]');
-        const target = isVisible(active)
+        const target = isVisible(destination) ? destination : isVisible(active)
             ? active
             : selectorLists[kind].find(control =>
                 isVisible(control) && !control.value
@@ -2631,38 +2684,6 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
     canvas.className = 'tree-construction-canvas';
     canvas.setAttribute('role', 'group');
     canvas.setAttribute('aria-label', 'Build the two-stage probability tree');
-    const svg = createSvg('svg', {
-        class: 'tree-construction-lines',
-        viewBox: '0 0 1000 560',
-        'aria-hidden': 'true',
-        focusable: 'false'
-    });
-    const paths = {
-        'stage-1-a': 'M 105 280 L 335 150',
-        'stage-1-not-a': 'M 105 280 L 335 395',
-        'stage-2-a-b': 'M 355 150 L 865 55',
-        'stage-2-a-not-b': 'M 355 150 L 865 245',
-        'stage-2-not-a-b': 'M 355 395 L 865 315',
-        'stage-2-not-a-not-b': 'M 355 395 L 865 515'
-    };
-    Object.entries(paths).forEach(([id, path]) => {
-        const line = createSvg('path', { d: path, class: 'tree-construction-line', 'data-tree-path': id });
-        setSvgVisible(line, false);
-        svg.appendChild(line);
-    });
-    [
-        ['a', 865, 55], ['a', 865, 245],
-        ['not-a', 865, 315], ['not-a', 865, 515]
-    ].forEach(([parent, cx, cy]) => {
-        const leaf = createSvg('circle', {
-            cx, cy, r: 5, class: 'tree-construction-leaf',
-            'data-tree-leaf-parent': parent
-        });
-        setSvgVisible(leaf, false);
-        svg.appendChild(leaf);
-    });
-    canvas.appendChild(svg);
-
     const root = document.createElement('div');
     root.className = 'tree-construction-node tree-root-node';
     root.textContent = 'Start';
@@ -2692,6 +2713,16 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
                 wrapper.firstChild.textContent = 'Missing complement';
             }
             card.appendChild(wrapper);
+            const clearIncomplete = () => {
+                if (getStageControlValue(entry.control).trim()) {
+                    entry.control.removeAttribute('aria-invalid');
+                }
+                if (Array.from(card.querySelectorAll('input, select')).every(control => getStageControlValue(control).trim())) {
+                    card.classList.remove('tree-branch-incomplete');
+                }
+            };
+            entry.control.addEventListener('input', clearIncomplete);
+            entry.control.addEventListener('change', clearIncomplete);
             if (kind === 'event' || entry.definition.type === 'select') {
                 selectorLists[kind].push(entry.control);
                 entry.control.addEventListener('focus', () => {
@@ -2704,7 +2735,7 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
                         const chipData = event.dataTransfer.getData('application/x-qede-tree-chip')
                             || event.dataTransfer.getData('text/plain');
                         const chip = JSON.parse(chipData);
-                        if (chip.kind === kind) placeChip(kind, chip.value);
+                        if (chip.kind === kind) placeChip(kind, chip.value, entry.control);
                     } catch (error) {
                         if (error instanceof SyntaxError) return;
                         throw error;
@@ -2715,9 +2746,9 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
         branchCards.set(branch.id, card);
     });
 
-    const addNode = (parent, label, className, splitId) => {
+    const addNode = (parent, label, splitId) => {
         const node = document.createElement('div');
-        node.className = `tree-construction-node ${className}`;
+        node.className = 'tree-construction-node tree-stage-one-node';
         const caption = document.createElement('span');
         caption.textContent = label;
         const addSplit = document.createElement('button');
@@ -2732,34 +2763,23 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
             children.hidden = false;
             addSplit.disabled = true;
             addSplit.textContent = 'Stage 2 split added';
-            ['stage-2-' + splitId + '-b', 'stage-2-' + splitId + '-not-b'].forEach(id => {
-                const line = svg.querySelector(`[data-tree-path="${id}"]`);
-                if (line) setSvgVisible(line, true);
-            });
-            svg.querySelectorAll(`[data-tree-leaf-parent="${splitId}"]`).forEach(leaf => {
-                setSvgVisible(leaf, true);
-            });
-            updateReadiness();
+            node.classList.remove('tree-branch-incomplete');
         });
         node.append(caption, addSplit);
         parent.append(node, children);
         return children;
     };
 
-    const upperChildren = addNode(stageOneLayer, 'Stage 1 upper node', 'tree-stage-one-node tree-stage-one-upper', 'a');
-    const lowerChildren = addNode(stageOneLayer, 'Stage 1 lower node', 'tree-stage-one-node tree-stage-one-lower', 'not-a');
-    branchDefinitions.forEach(branch => {
-        const id = branch.id;
-        const className = branch.stage === 1
-            ? 'tree-branch-pill-stage-one'
-            : 'tree-branch-pill-stage-two';
-        const card = branchCards.get(id);
-        if (card) card.classList.add(className);
-    });
-    const stageOneCards = document.createElement('div');
-    stageOneCards.className = 'tree-stage-one-branches';
-    stageOneCards.append(branchCards.get('a'), branchCards.get('not-a'));
-    stageOneLayer.appendChild(stageOneCards);
+    const addBranchGroup = (branchId, label) => {
+        const group = document.createElement('div');
+        group.className = 'tree-stage-one-branch';
+        group.appendChild(branchCards.get(branchId));
+        const children = addNode(group, label, branchId);
+        stageOneLayer.appendChild(group);
+        return children;
+    };
+    const upperChildren = addBranchGroup('a', 'Stage 1 upper node');
+    const lowerChildren = addBranchGroup('not-a', 'Stage 1 lower node');
     const addStageTwoBranches = (container, firstId, secondId) => {
         const cards = document.createElement('div');
         cards.className = 'tree-stage-two-branches';
@@ -2773,25 +2793,13 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
         stageOneLayer.hidden = false;
         addStageOne.disabled = true;
         addStageOne.textContent = 'Stage 1 split added';
-        ['stage-1-a', 'stage-1-not-a'].forEach(id => {
-            const line = svg.querySelector(`[data-tree-path="${id}"]`);
-            if (line) setSvgVisible(line, true);
-        });
-        updateReadiness();
+        addStageOne.classList.remove('tree-branch-incomplete');
     });
     addStageOne.dataset.treeBuildAction = 'stage-one';
 
     host.append(toolbar, bank);
     canvasScroll.appendChild(canvas);
     host.appendChild(canvasScroll);
-    const verifyButton = document.getElementById(`stage-btn-${stepIndex}`);
-    const updateReadiness = () => {
-        const stageOneBuilt = !stageOneLayer.hidden;
-        const bothConditionalSplitsBuilt = !upperChildren.hidden && !lowerChildren.hidden;
-        if (verifyButton && !stepState?.resolved) {
-            verifyButton.disabled = !(stageOneBuilt && bothConditionalSplitsBuilt);
-        }
-    };
     const restoreExpandedTree = () => {
         const hasValue = branchId => {
             const event = controls.get(`tree-event-${branchId}`)?.control;
@@ -2802,15 +2810,21 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
             addStageOne.click();
         }
         if (stepState?.resolved || hasValue('b-given-a') || hasValue('not-b-given-a')) {
-            upperChildren.querySelector('button')?.click();
+            addStageOne.click();
+            host.querySelector('[data-tree-build-action="a"]')?.click();
         }
         if (stepState?.resolved || hasValue('b-given-not-a') || hasValue('not-b-given-not-a')) {
-            lowerChildren.querySelector('button')?.click();
+            addStageOne.click();
+            host.querySelector('[data-tree-build-action="not-a"]')?.click();
         }
     };
     host.dataset.treeMounted = 'true';
     restoreExpandedTree();
-    updateReadiness();
+    const verifyButton = document.getElementById(`stage-btn-${stepIndex}`);
+    if (verifyButton && !stepState?.resolved &&
+        document.getElementById(`stage-box-${stepIndex}`)?.classList.contains('active')) {
+        verifyButton.disabled = false;
+    }
     return true;
 }
 
@@ -2902,6 +2916,8 @@ async function loadProblem(problemToRender = null) {
     const feedbackBanner = document.getElementById('feedback-banner');
     const solutionCard = document.getElementById('solution-card');
     const nextBtn = document.getElementById('next-btn');
+    document.getElementById('graph-wrapper').style.display = 'none';
+    document.getElementById('normal-curve-svg').replaceChildren();
     if (feedbackBanner) feedbackBanner.style.display = 'none';
     if (solutionCard) solutionCard.style.display = 'none';
     if (nextBtn) nextBtn.style.display = 'none';
@@ -2992,7 +3008,6 @@ async function loadProblem(problemToRender = null) {
     } else {
         document.getElementById('single-input-panel').style.display = 'flex';
         document.getElementById('multi-stage-panel').style.display = 'none';
-        document.getElementById('graph-wrapper').style.display = 'block';
         document.getElementById('submit-btn').style.display = 'inline-block';
         
         const input = document.getElementById('answer-input');
@@ -3068,6 +3083,9 @@ async function loadProblem(problemToRender = null) {
     currentProblem.steps?.forEach((step, index) =>
         mountProbabilityTreeBuilder(step, index)
     );
+    if (solutionCard?.style.display === 'block') {
+        drawNormalDistribution(currentProblem.plot_data);
+    }
     updateCurrentTopicName();
     if (topic.startsWith('chi_')) {
         const solutionContent = document.getElementById('solution-content');
@@ -3139,7 +3157,8 @@ function getAllowedStepAttempts(step) {
 }
 
 function isSelectDefinition(definition) {
-    return definition.type === 'select' || definition.input_type === 'select';
+    return !definition.venn_region &&
+        (definition.type === 'select' || definition.input_type === 'select');
 }
 function getStageControlId(idx, definition) {
     if (definition.id === 'frq-conclusion-input') return definition.id;
@@ -3539,7 +3558,7 @@ function renderFullFrqUI(container) {
     submit.id = 'frq-submit-full';
     submit.className = 'btn-primary';
     submit.textContent = 'Submit Full Free Response';
-    submit.addEventListener('click', submitFullFrqResponse);
+    registerFinalAnswerButton(submit, submitFullFrqResponse);
     const feedback = document.createElement('div');
     feedback.id = 'frq-full-feedback';
     feedback.setAttribute('aria-live', 'polite');
@@ -3791,9 +3810,9 @@ function renderMultiStageUI(topic) {
                 if (definition.id === 'param-context') control.style.maxWidth = 'min(440px, 100%)';
             } else if (!isMathField) {
                 control.type = 'text';
-                control.inputMode = definition.venn_region ? 'text' : 'decimal';
+                control.inputMode = 'decimal';
                 control.placeholder = definition.venn_region
-                    ? '0.20'
+                    ? '0.00'
                     : definition.placeholder || step.placeholder || '';
                 if (definition.id === 'stage-pval') {
                     control.style.width = '110px';
@@ -4012,10 +4031,11 @@ function renderMultiStageUI(topic) {
 
         if (!isTest) {
             const verifyButton = document.createElement('button');
+            verifyButton.type = 'button';
             verifyButton.id = `stage-btn-${idx}`;
             verifyButton.textContent = 'Verify Step';
             verifyButton.disabled = idx > 0;
-            verifyButton.addEventListener('click', () =>
+            registerFinalAnswerButton(verifyButton, () =>
                 Promise.resolve(submitStage(idx)).finally(persistActiveSession)
             );
             inputRow.appendChild(verifyButton);
@@ -4041,7 +4061,7 @@ function renderMultiStageUI(topic) {
             check.id = `frq-check-${idx}`;
             check.textContent = 'Check FRQ Conclusion';
             check.disabled = textarea.disabled;
-            check.addEventListener('click', () =>
+            registerFinalAnswerButton(check, () =>
                 Promise.resolve(submitFrqConclusion(idx)).finally(persistActiveSession)
             );
             const feedback = document.createElement('div');
@@ -4071,7 +4091,6 @@ function renderMultiStageUI(topic) {
         box.append(hint, inputWarning, reveal);
         container.appendChild(box);
         mountVennDiagramInputs(step, idx);
-        mountProbabilityTreeBuilder(step, idx);
         updateStageBlueprint(idx, topic);
         triggerKaTeX(box);
     });
@@ -4079,35 +4098,60 @@ function renderMultiStageUI(topic) {
     if (isTest) {
         const submitButton = document.createElement('button');
         submitButton.type = 'button';
+        submitButton.id = 'test-submit-answer';
         submitButton.className = 'btn-primary';
         submitButton.textContent = 'Submit Test Answer';
-        submitButton.addEventListener('click', submitTestQuestion);
+        registerFinalAnswerButton(submitButton, submitTestQuestion);
         container.appendChild(submitButton);
     }
     const firstInput = currentStepAttemptStates[0]?.frqEnabled
         ? document.getElementById('frq-conclusion-input')
         : getStageControlElements(0, currentProblem.steps[0])[0];
-    const activeStepInputs = isTest
-        ? Array.from(new Set([
-            ...container.querySelectorAll('input, select, math-field, textarea'),
-            ...currentProblem.steps.flatMap((step, index) => getStageControlElements(index, step))
-        ]))
-        : getStageControlElements(0, currentProblem.steps[0]);
-    activeStepInputs.forEach(control => {
-        control.addEventListener('keydown', event => {
-            if (event.key === 'Enter' && !control.matches('textarea')) {
-                event.preventDefault();
-                if (isTest) submitTestQuestion();
-                else Promise.resolve(submitStage(0)).finally(persistActiveSession);
-            }
-        });
-    });
     if (firstInput) firstInput.focus();
+}
+
+function validateProbabilityTreeInputs(step, stepIndex) {
+    if (step.diagram_builder !== 'tree') return true;
+    const host = document.querySelector('#problem-prompt .probability-tree-builder');
+    let incomplete = false;
+    getStageInputDefinitions(step).forEach(definition => {
+        const control = document.getElementById(getStageControlId(stepIndex, definition));
+        const missing = !control || !getStageControlValue(control).trim();
+        incomplete = incomplete || missing;
+        if (control) {
+            const card = control.closest('.tree-branch-pill');
+            if (card) {
+                card.classList.toggle('tree-branch-incomplete',
+                    Array.from(card.querySelectorAll('input, select'))
+                        .some(field => !getStageControlValue(field).trim()));
+            }
+            if (missing) control.setAttribute('aria-invalid', 'true');
+            else control.removeAttribute('aria-invalid');
+        }
+    });
+    const splitButtons = host?.querySelectorAll('[data-tree-build-action]') || [];
+    splitButtons.forEach(button => {
+        const missing = !button.disabled;
+        incomplete = incomplete || missing;
+        (button.closest('.tree-stage-one-node') || button).classList.toggle('tree-branch-incomplete', missing);
+    });
+    if (!host || splitButtons.length !== 3) incomplete = true;
+    const message = !host || splitButtons.length !== 3
+        ? 'The tree builder could not be loaded. Please reload the problem.'
+        : 'Build the Stage 1 split and both Stage 2 splits, then complete every branch label and probability before verifying.';
+    if (incomplete && host?.closest('.problem-prompt-content')?.hidden) {
+        document.querySelector('#problem-prompt .problem-prompt-toggle')?.click();
+    }
+    showStageInputWarning(stepIndex, incomplete ? message : '');
+    return !incomplete;
 }
 
 async function submitTestQuestion() {
     if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.isVerifying) return;
 
+    for (const [stepIndex, step] of currentProblem.steps.entries()) {
+        if (!validateProbabilityTreeInputs(step, stepIndex)) return;
+    }
     const submittedAnswers = [];
     let firstAttemptCorrectCount = 0;
     currentProblem.steps.forEach((step, stepIndex) => {
@@ -4156,7 +4200,8 @@ async function submitTestQuestion() {
                     if (!definition.expected.includes(answer)) stepCorrect = false;
                 } else {
                     const value = evaluateMathInput(answer);
-                    const tolerance = definition.tolerance ?? step.tolerance ?? 0;
+                    const tolerance = definition.tolerance ?? step.tolerance ??
+                        (definition.venn_region ? 0.005 : 0);
                     if (!Number.isFinite(value) || !definition.expected.some(
                         expected => Math.abs(value - Number(expected)) <= tolerance
                     )) {
@@ -4201,6 +4246,7 @@ async function submitStage(idx) {
         await submitFrqConclusion(idx);
         return;
     }
+    if (!validateProbabilityTreeInputs(step, idx)) return;
     const controls = getStageInputDefinitions(step).map(definition => ({
         definition,
         control: document.getElementById(getStageControlId(idx, definition))
@@ -4353,16 +4399,7 @@ function unlockNextStage(idx) {
         if (nextBtn) nextBtn.disabled = false;
         const frqButton = document.getElementById(`frq-check-${idx + 1}`);
         if (frqButton) frqButton.disabled = false;
-        nextInput.focus();
-
-        nextBox.querySelectorAll('input, select, math-field, textarea').forEach(control => {
-            control.addEventListener('keydown', event => {
-                if (event.key === 'Enter' && !control.matches('textarea')) {
-                    event.preventDefault();
-                    Promise.resolve(submitStage(idx + 1)).finally(persistActiveSession);
-                }
-            });
-        });
+        if (nextInput) nextInput.focus();
         captureTaskQuestionState();
         renderTaskNavigationChips();
         updateCoachAvailability();
@@ -5059,6 +5096,35 @@ async function initApp() {
     history.replaceState({ appView: rootView, navigationRoot: true }, '', `#${rootView}`);
     history.pushState({ appView: rootView, navigationRoot: true }, '', `#${rootView}`);
 
+    document.getElementById('practice-view').addEventListener('keydown', event => {
+        if ((event.key !== 'Enter' && event.code !== 'NumpadEnter') || event.isComposing) return;
+        const path = event.composedPath();
+        const control = path.find(node => node instanceof Element && node.matches('math-field')) ||
+            path.find(node => node instanceof Element && node.matches('input, select'));
+        if (!control || !currentProblem) return;
+        let button = null;
+        if (currentProblem.problem_mode === 'full_frq' && control.closest('#multi-stage-panel')) {
+            button = document.getElementById('frq-submit-full');
+        } else if (control.id === 'answer-input') {
+            button = document.getElementById('submit-btn');
+        } else {
+            const stepIndex = currentProblem.steps?.findIndex((step, index) =>
+                getStageControlElements(index, step).includes(control)
+            ) ?? -1;
+            if (stepIndex >= 0) {
+                button = activeTaskState.active && activeTaskState.taskType === 'test'
+                    ? document.getElementById('test-submit-answer')
+                    : document.getElementById(`stage-btn-${stepIndex}`);
+            }
+        }
+        if (!button || button.disabled) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) requestFinalAnswer(button, control);
+    }, true);
+    const singleSubmit = document.getElementById('submit-btn');
+    singleSubmit.removeAttribute('onclick');
+    registerFinalAnswerButton(singleSubmit, submitSingleAnswer);
     document.addEventListener('input', event => {
         if (event.target.closest('#practice-view')) queuePersistActiveSession();
     });
@@ -5080,13 +5146,6 @@ async function initApp() {
     document.getElementById('test-pin-form').addEventListener('submit', submitTestPin);
     document.getElementById('test-pin-cancel').addEventListener('click', () => pinModal.close());
     pinModal.addEventListener('close', () => { pendingTestUnlock = null; });
-    const ansInput = document.getElementById('answer-input');
-    if (ansInput) {
-        ansInput.addEventListener('keydown', event => {
-            if (event.key === 'Enter') submitSingleAnswer();
-        });
-    }
-
     if ((savedSession?.view === 'practice' || savedSession?.activeTaskState?.active) &&
         (!savedSession.activeTaskState?.active || currentUser)) {
         if (savedSession.activeTaskState?.active && savedSession.activeTaskState.taskType === 'test' &&
