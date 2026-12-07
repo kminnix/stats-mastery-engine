@@ -56,7 +56,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "215"
+STATIC_VERSION = "216"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -3321,17 +3321,27 @@ async def unlock_student_test(
 @app.get("/api/student/tasks/{student_id}")
 async def get_student_tasks(student_id: str, authorization: Optional[str] = Header(None)):
     """Fetches all active assignments, tests, and corrections for classes the student is enrolled in."""
-    db, user = verify_student_session(authorization)
-    if student_id != user.id:
-        raise HTTPException(status_code=403, detail="Student ID mismatch")
+    try:
+        db, user = verify_student_session(authorization)
+        if student_id != user.id:
+            raise HTTPException(status_code=403, detail="Student ID mismatch")
+        return _get_student_tasks(db, student_id)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in get_student_tasks: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
-    # 1. Get the class IDs this student is enrolled in
-    enroll_res = db.table("enrollments").select("class_id, classes(name, default_notation, tool_policy)").eq("student_id", student_id).execute()
-    enrolled_classes = enroll_res.data or []
-    if not enrolled_classes:
+
+def _get_student_tasks(db: Client, student_id: str):
+    enroll_res = db.table("enrollments").select("class_id").eq("student_id", student_id).execute()
+    class_ids = list({row["class_id"] for row in (enroll_res.data or []) if row.get("class_id")})
+    if not class_ids:
         return []
 
-    class_map = {item["class_id"]: item.get("classes") or {} for item in enrolled_classes}
+    cls_res = db.table("classes").select("id, name, default_notation, tool_policy").in_("id", class_ids).execute()
+    class_map = {course["id"]: course for course in (cls_res.data or [])}
 
     # 2. Get active assessments for these classes
     assess_res = db.rpc("student_assessment_list", {}).execute()
@@ -3361,15 +3371,15 @@ async def get_student_tasks(student_id: str, authorization: Optional[str] = Head
             "title": a["title"],
             "type": a["type"],
             "class_id": a["class_id"],
-            "class_name": class_map.get(a["class_id"], {}).get("name", "Class"),
+            "class_name": class_map.get(a["class_id"], {}).get("name") or "Class",
             "default_notation": class_map.get(a["class_id"], {}).get("default_notation"),
             "tool_policy": class_map.get(a["class_id"], {}).get("tool_policy"),
-            "due_date": a["due_date"],
+            "due_date": a.get("due_date"),
             "config": student_config,
             "requires_access_code": a["requires_access_code"],
             "access_unlocked": a["access_unlocked"],
             "parent_assessment_id": a.get("parent_assessment_id"),
-            "status": sub["status"] if sub else "not_started",
+            "status": (sub.get("status") or "not_started") if sub else "not_started",
             "score": sub.get("score") if sub else None
         }
         parent_id = a.get("parent_assessment_id")
