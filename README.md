@@ -8,6 +8,7 @@ An algorithmic practice and step-by-step verification platform designed for coll
 - Dynamic step-by-step derivations rendered via KaTeX.
 - Exploring Data & Probability Rules includes five-number summaries and outliers, random-variable transformations and combinations, and two-way-table probabilities.
 - Mastery-based retry loops.
+- Problem submissions require confirmation whether initiated by a button or Enter; Enter still evaluates expressions in the calculator.
 - Unless a teacher sets a per-step limit, mixed calculation/dropdown steps allow three attempts, numeric steps two, and dropdown-only steps one (two when there are at least three dropdowns). During retries, dropdown feedback is neutral while individual numeric answers are marked.
 - Class-default regression notation, with optional assignment-block overrides.
 - Free practice and assessment blocks offer Standard or Advanced reading difficulty. Advanced prompts include irrelevant background figures and may report sample variances instead of standard deviations; the underlying answers do not change.
