@@ -190,7 +190,7 @@
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
                 <h2 style="margin: 0; font-size: 1.25rem; color: #1e293b;">Assignments &amp; Assessments</h2>
-                <button class="btn-secondary" onclick="fetchStudentTasks()" style="font-size: 0.85rem; padding: 6px 12px;">↻ Refresh</button>
+                <button class="btn-secondary" onclick="fetchStudentTasks(true)" style="font-size: 0.85rem; padding: 6px 12px;">↻ Refresh</button>
             </div>
             <div id="tasks-list">
                 <p style="color: #64748b;">Sign in and join a class to access assigned homework, tests, and corrections.</p>
@@ -321,14 +321,15 @@
 {% include "stats_workspace.html" %}
 
 <!-- Class Join Modal -->
-<div id="join-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
+<div id="join-modal" role="dialog" aria-modal="true" aria-labelledby="join-modal-title" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
     <div style="background: white; padding: 24px; border-radius: 12px; width: 90%; max-width: 400px; box-shadow: 0 10px 25px rgba(0,0,0,0.2);">
-        <h3 style="margin: 0 0 12px; color: #1e293b;">Join Course Section</h3>
-        <p style="margin: 0 0 16px; font-size: 0.9rem; color: #64748b;">Enter the 6-character code provided by your teacher:</p>
-        <input type="text" id="join-code-input" maxlength="6" placeholder="e.g. 8K2X9P" style="width: 100%; box-sizing: border-box; font-family: monospace; font-size: 1.2rem; text-align: center; text-transform: uppercase; padding: 10px; border-radius: 6px; border: 1px solid #cbd5e1; margin-bottom: 16px;">
+        <h3 id="join-modal-title" style="margin: 0 0 12px; color: #1e293b;">Join Course Section</h3>
+        <p style="margin: 0 0 16px; font-size: 0.9rem; color: #64748b;">Enter the class code provided by your teacher:</p>
+        <input type="text" id="join-code-input" maxlength="8" autocomplete="off" aria-label="Class join code" placeholder="Enter code" style="width: 100%; box-sizing: border-box; font-family: monospace; font-size: 1.2rem; text-align: center; text-transform: uppercase; padding: 10px; border-radius: 6px; border: 1px solid #cbd5e1; margin-bottom: 8px;">
+        <p id="join-feedback" role="status" aria-live="polite" style="min-height: 1.2em; margin: 0 0 12px; color: #b91c1c; font-size: 0.85rem;"></p>
         <div style="display: flex; gap: 8px; justify-content: flex-end;">
-            <button class="btn-secondary" onclick="closeJoinModal()" style="padding: 8px 14px;">Cancel</button>
-            <button class="btn-primary" onclick="submitJoinClass()" style="padding: 8px 14px;">Join Section</button>
+            <button class="btn-secondary" type="button" onclick="closeJoinModal()" style="padding: 8px 14px;">Cancel</button>
+            <button class="btn-primary" type="button" onclick="submitJoinClass()" style="padding: 8px 14px;">Join</button>
         </div>
     </div>
 </div>
@@ -351,6 +352,8 @@
 <script defer src="/static/calculator.js?v={{ v }}"></script>
 <script defer src="/static/app.js?v={{ v }}"></script>
 <script>
+    window.practiceTasksCache = window.practiceTasksCache || Object.create(null);
+
     function getAuthHeaders() {
         const headers = { 'Content-Type': 'application/json' };
         if (window.currentSession && window.currentSession.access_token) {
@@ -440,55 +443,89 @@
         });
     }
 
-    async function fetchStudentTasks() {
+    async function fetchStudentTasks(forceRefresh = false) {
         if (!window.currentUser) {
             document.getElementById('tasks-list').innerHTML = `<p style="color: #64748b;">Please sign in with your student account to view assigned work.</p>`;
             return [];
         }
 
         const container = document.getElementById('tasks-list');
+        const isTeacher = window.currentUserRole === 'teacher';
+        const select = document.getElementById('teacher-practice-class-select');
+        const selectedClassId = isTeacher ? select?.value || '' : '';
+        const userId = window.currentUser.id;
+        const cacheKey = `${userId}:${isTeacher ? 'teacher' : 'student'}:${selectedClassId || 'all'}`;
+        const existingEntry = window.practiceTasksCache[cacheKey];
+        if (!forceRefresh && existingEntry?.tasks) {
+            renderStudentTasks(existingEntry.tasks);
+            return existingEntry.tasks;
+        }
+        if (!forceRefresh && existingEntry?.pending) return existingEntry.pending;
+
         container.innerHTML = `<p style="color: #94a3b8;">Loading assignments and tests...</p>`;
+        const entry = { tasks: forceRefresh ? null : existingEntry?.tasks || null, pending: null };
+        const isCurrentRequest = () => window.practiceTasksCache[cacheKey] === entry &&
+            window.currentUser?.id === userId &&
+            (window.currentUserRole === 'teacher') === isTeacher &&
+            (!isTeacher || (select?.value || '') === selectedClassId);
+        const request = (async () => {
+            try {
+                if (isTeacher) {
+                    const query = selectedClassId
+                        ? `?class_id=${encodeURIComponent(selectedClassId)}`
+                        : '';
+                    const response = await fetch(
+                        `/api/teacher/classes/${encodeURIComponent(userId)}/tasks${query}`,
+                        { headers: getAuthHeaders() }
+                    );
+                    if (!response.ok) throw new Error(`Could not load class tasks (${response.status}).`);
+                    const data = await response.json();
 
-        try {
-            if (window.currentUserRole === 'teacher') {
-                const select = document.getElementById('teacher-practice-class-select');
-                const selectedClassId = select?.value || '';
-                const query = selectedClassId
-                    ? `?class_id=${encodeURIComponent(selectedClassId)}`
-                    : '';
-                const response = await fetch(
-                    `/api/teacher/classes/${encodeURIComponent(window.currentUser.id)}/tasks${query}`,
-                    { headers: getAuthHeaders() }
-                );
-                if (!response.ok) throw new Error(`Could not load class tasks (${response.status}).`);
-                const data = await response.json();
+                    if (isCurrentRequest()) {
+                        const filterBar = document.getElementById('teacher-class-filter-bar');
+                        if (filterBar) filterBar.style.display = 'flex';
+                        if (select && select.options.length <= 1 && Array.isArray(data.classes)) {
+                            select.replaceChildren(new Option('All Classes', ''));
+                            data.classes.forEach(course => select.add(new Option(course.name, course.id)));
+                            if (selectedClassId) select.value = selectedClassId;
+                        }
+                    }
 
-                const filterBar = document.getElementById('teacher-class-filter-bar');
-                if (filterBar) filterBar.style.display = 'flex';
-                if (select && select.options.length <= 1 && Array.isArray(data.classes)) {
-                    select.replaceChildren(new Option('All Classes', ''));
-                    data.classes.forEach(course => select.add(new Option(course.name, course.id)));
-                    if (selectedClassId) select.value = selectedClassId;
+                    const tasks = data.tasks || [];
+                    entry.tasks = tasks;
+                    if (isCurrentRequest()) renderStudentTasks(tasks);
+                    return tasks;
                 }
 
-                renderStudentTasks(data.tasks || []);
-                return data.tasks || [];
+                if (isCurrentRequest()) {
+                    const filterBar = document.getElementById('teacher-class-filter-bar');
+                    if (filterBar) filterBar.style.display = 'none';
+                }
+                const res = await fetch(`/api/student/tasks/${userId}`, { headers: getAuthHeaders() });
+                if (!res.ok) throw new Error(`Could not load assigned tasks (${res.status}).`);
+                const tasks = await res.json();
+                entry.tasks = tasks;
+                if (isCurrentRequest()) renderStudentTasks(tasks);
+                return tasks;
+            } catch (error) {
+                if (isCurrentRequest()) {
+                    const message = document.createElement('p');
+                    message.style.color = '#ef4444';
+                    message.textContent = error.message || 'Failed to load assignments.';
+                    container.replaceChildren(message);
+                }
+                return [];
+            } finally {
+                entry.pending = null;
+                if (window.practiceTasksCache[cacheKey] === entry) {
+                    if (entry.tasks) window.practiceTasksCache[cacheKey] = entry;
+                    else delete window.practiceTasksCache[cacheKey];
+                }
             }
-
-            const filterBar = document.getElementById('teacher-class-filter-bar');
-            if (filterBar) filterBar.style.display = 'none';
-            const res = await fetch(`/api/student/tasks/${window.currentUser.id}`, { headers: getAuthHeaders() });
-            if (!res.ok) throw new Error(`Could not load assigned tasks (${res.status}).`);
-            const tasks = await res.json();
-            renderStudentTasks(tasks);
-            return tasks;
-        } catch (error) {
-            const message = document.createElement('p');
-            message.style.color = '#ef4444';
-            message.textContent = error.message || 'Failed to load assignments.';
-            container.replaceChildren(message);
-            return [];
-        }
+        })();
+        entry.pending = request;
+        window.practiceTasksCache[cacheKey] = entry;
+        return request;
     }
     function onTeacherPracticeClassChanged() {
         return fetchStudentTasks();
@@ -499,15 +536,36 @@
     }
 
     function openJoinModal() {
-        document.getElementById('join-modal').style.display = 'flex';
+        const modal = document.getElementById('join-modal');
+        const feedback = document.getElementById('join-feedback');
+        if (feedback) {
+            feedback.style.color = '#b91c1c';
+            feedback.textContent = '';
+        }
+        modal.style.display = 'flex';
         document.getElementById('join-code-input').focus();
     }
     function closeJoinModal() {
         document.getElementById('join-modal').style.display = 'none';
     }
     async function submitJoinClass() {
-        const code = document.getElementById('join-code-input').value.trim();
-        if (!code || !window.currentUser) return;
+        const input = document.getElementById('join-code-input');
+        const feedback = document.getElementById('join-feedback');
+        const code = input.value.trim().toUpperCase();
+        input.value = code;
+        if (feedback) {
+            feedback.style.color = '#b91c1c';
+            feedback.textContent = '';
+        }
+        if (!code) {
+            if (feedback) feedback.textContent = 'Enter a class code.';
+            input.focus();
+            return;
+        }
+        if (!window.currentUser) {
+            if (feedback) feedback.textContent = 'Sign in before joining a class.';
+            return;
+        }
         try {
             const res = await fetch('/api/classes/join', {
                 method: 'POST',
@@ -516,16 +574,23 @@
             });
             const data = await res.json();
             if (res.ok) {
-                alert(data.message);
+                if (feedback) {
+                    feedback.style.color = '#15803d';
+                    feedback.textContent = data.message || 'You joined the class.';
+                }
+                window.practiceTasksCache = Object.create(null);
                 closeJoinModal();
-                fetchStudentTasks();
+                await fetchStudentTasks(true);
             } else {
-                alert(data.detail || "Invalid code");
+                if (feedback) feedback.textContent = data.detail || 'Invalid code.';
             }
-        } catch (e) {
-            alert("Error joining class");
+        } catch (error) {
+            if (feedback) feedback.textContent = error.message || 'Could not join this class.';
         }
     }
+    document.getElementById('join-code-input').addEventListener('input', event => {
+        event.target.value = event.target.value.toUpperCase().slice(0, 8);
+    });
 </script>
 <div id="task-completion-modal" class="modal" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.7); z-index: 9999; align-items: center; justify-content: center;">
     <div class="modal-card" style="background: #ffffff; padding: 32px; border-radius: 12px; max-width: 480px; width: 90%; text-align: center; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);">

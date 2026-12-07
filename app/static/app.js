@@ -1946,6 +1946,7 @@ async function handleSession(session) {
     if (teacherFilterBar) teacherFilterBar.style.display = 'none';
     const authBtnLabel = document.getElementById('auth-user-label');
     const teacherBtn = document.getElementById('teacher-portal-btn');
+    const joinClassBtn = document.getElementById('join-class-btn');
     
     if (currentUser) {
         const name = currentUser.user_metadata?.full_name || currentUser.email || 'User';
@@ -1962,22 +1963,27 @@ async function handleSession(session) {
             window.currentUserRole = data?.role || 'student';
             if (data && data.role === 'teacher') {
                 if (teacherBtn) teacherBtn.style.display = 'inline-block';
+                if (joinClassBtn) joinClassBtn.style.display = 'none';
                 if (teacherFilterBar) teacherFilterBar.style.display = 'flex';
             } else {
                 if (teacherBtn) teacherBtn.style.display = 'none';
+                if (joinClassBtn) joinClassBtn.style.display = 'inline-block';
                 if (teacherFilterBar) teacherFilterBar.style.display = 'none';
             }
         } catch (e) {
             console.warn("Role lookup failed:", e);
             window.currentUserRole = 'student';
             if (teacherBtn) teacherBtn.style.display = 'none';
+            if (joinClassBtn) joinClassBtn.style.display = 'inline-block';
             if (teacherFilterBar) teacherFilterBar.style.display = 'none';
         }
 
         loadSavedState();
+        if (typeof fetchStudentTasks === 'function') fetchStudentTasks();
     } else {
         if (authBtnLabel) authBtnLabel.innerText = 'Sign In';
         if (teacherBtn) teacherBtn.style.display = 'none';
+        if (joinClassBtn) joinClassBtn.style.display = 'none';
         window.currentUserRole = 'student';
         if (teacherFilterBar) teacherFilterBar.style.display = 'none';
         loadSavedState();
@@ -2389,8 +2395,13 @@ async function sendCoachMessage(prefillText) {
 
 function drawNormalDistribution(plotData) {
     const svg = document.getElementById('normal-curve-svg');
-    if (!svg || !plotData || typeof plotData !== 'object' ||
-        Array.isArray(plotData) || Object.keys(plotData).length === 0) return;
+    if (!plotData || typeof plotData !== 'object' ||
+        Array.isArray(plotData) || Object.keys(plotData).length === 0) {
+        if (svg) svg.replaceChildren();
+        hideEmptyProblemGraphs(plotData);
+        return;
+    }
+    if (!svg) return;
     svg.innerHTML = '';
     const width = 600, baselineY = 175, peakHeight = 140;
     const zMin = -3.5, zMax = 3.5;
@@ -2431,6 +2442,14 @@ function drawNormalDistribution(plotData) {
     curvePath.setAttribute("stroke-width", "2.5");
     svg.appendChild(curvePath);
     document.getElementById('graph-wrapper').style.display = 'block';
+}
+
+function hideEmptyProblemGraphs(plotData) {
+    if (plotData && typeof plotData === 'object' &&
+        !Array.isArray(plotData) && Object.keys(plotData).length > 0) return;
+    document.querySelectorAll('.graph-container, #plot-container').forEach(container => {
+        container.style.display = 'none';
+    });
 }
 
 function renderInteractiveVennDiagram(promptContent, metadata) {
@@ -2496,9 +2515,10 @@ function renderInteractiveVennDiagram(promptContent, metadata) {
 }
 
 function renderDiagramBuilderChips(inputRow, step, stepIndex) {
-    if (step.diagram_builder === 'tree' || step.diagram_builder === 'venn') return;
-    if (!step.diagram_builder || !Array.isArray(step.diagram_chips)) return;
     const definitions = step.inputs || step.fields || [];
+    if (step.diagram_builder === 'tree' || step.diagram_builder === 'venn' || step.venn_regions ||
+        definitions.some(definition => definition.venn_region)) return;
+    if (!step.diagram_builder || !Array.isArray(step.diagram_chips)) return;
     const availableControls = Array.from(inputRow.querySelectorAll('select'));
     const selectors = definitions.map(definition =>
         availableControls.find(control => control.id === getStageControlId(stepIndex, definition))
@@ -2916,7 +2936,9 @@ async function loadProblem(problemToRender = null) {
     const feedbackBanner = document.getElementById('feedback-banner');
     const solutionCard = document.getElementById('solution-card');
     const nextBtn = document.getElementById('next-btn');
-    document.getElementById('graph-wrapper').style.display = 'none';
+    document.querySelectorAll('.graph-container, #plot-container').forEach(container => {
+        container.style.display = 'none';
+    });
     document.getElementById('normal-curve-svg').replaceChildren();
     if (feedbackBanner) feedbackBanner.style.display = 'none';
     if (solutionCard) solutionCard.style.display = 'none';
@@ -3030,6 +3052,7 @@ async function loadProblem(problemToRender = null) {
 
     const promptEl = document.getElementById('problem-prompt');
     renderProblemPrompt(promptEl, currentProblem);
+    hideEmptyProblemGraphs(currentProblem.plot_data);
     if (activeTaskState.active) {
         const index = activeTaskState.currentIndex - 1;
         const cachedQuestion = activeTaskState.questionsState[index];
@@ -3765,8 +3788,9 @@ function renderMultiStageUI(topic) {
         inputRow.className = `input-row stage-input-row${step.full_width || step.input_type === 'cloze' ? ' full-width' : ''}`;
         const controlId = definition => getStageControlId(idx, definition);
         const createControl = definition => {
-            const isMathField = isMathComputationField(definition);
-            const isSelect = isSelectDefinition(definition);
+            const isVennRegion = Boolean(definition.venn_region);
+            const isMathField = !isVennRegion && isMathComputationField(definition);
+            const isSelect = !isVennRegion && isSelectDefinition(definition);
             const control = document.createElement(
                 isMathField ? 'math-field' : isSelect ? 'select' : 'input'
             );
@@ -5099,6 +5123,7 @@ async function initApp() {
     document.getElementById('practice-view').addEventListener('keydown', event => {
         if ((event.key !== 'Enter' && event.code !== 'NumpadEnter') || event.isComposing) return;
         const path = event.composedPath();
+        if (path.some(node => node instanceof Element && node.closest('#calc-dock'))) return;
         const control = path.find(node => node instanceof Element && node.matches('math-field')) ||
             path.find(node => node instanceof Element && node.matches('input, select'));
         if (!control || !currentProblem) return;

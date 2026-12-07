@@ -206,6 +206,7 @@ body.coach-open .coach-drawer {
     margin-bottom: 16px;
     overflow-x: auto;
     clear: both;
+    min-height: 0;
 }
 #problem-step-box:not([hidden]) {
     display: block;
@@ -564,6 +565,7 @@ header {
     border-radius: 12px;
     padding: 24px;
     box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);
+    min-height: 0;
 }
 .card-header {
     display: flex;
@@ -1011,21 +1013,9 @@ header {
 }
 .venn-region-input input {
     box-sizing: border-box;
-    width: clamp(54px, 12vw, 78px);
+    width: clamp(52px, 9vw, 68px);
     max-width: 100%;
     padding: 5px 4px;
-    border: 1px solid #64748b;
-    border-radius: 5px;
-    background: #fff;
-    color: #0f172a;
-    font: inherit;
-    text-align: center;
-}
-.venn-region-input select {
-    box-sizing: border-box;
-    width: clamp(54px, 12vw, 78px);
-    max-width: 100%;
-    padding: 5px 3px;
     border: 1px solid #64748b;
     border-radius: 5px;
     background: #fff;
@@ -1038,11 +1028,6 @@ header {
     outline: 2px solid rgba(37, 99, 235, .2);
 }
 .venn-region-input input:disabled { background: #e2e8f0; }
-.venn-region-input select:focus {
-    border-color: #2563eb;
-    outline: 2px solid rgba(37, 99, 235, .2);
-}
-.venn-region-input select:disabled { background: #e2e8f0; }
 .venn-region-input .evaluated-decimal {
     margin: 0;
     font-size: .68rem;
