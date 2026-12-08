@@ -4630,6 +4630,13 @@ function updateStageBlueprint(idx, topic) {
     box.insertBefore(blueprint, box.querySelector('.stage-input-row'));
 }
 
+function isGeometricContext(topicText, stepMetadata = '') {
+    return /prob_binom_geom|binomial|geometric/.test(topicText) &&
+        /geom|until (?:finding )?(?:the )?first|first (?:success|defective)/i.test(
+            `${stepMetadata} ${currentProblem?.prompt || ''} ${currentProblem?.title || ''}`
+        );
+}
+
 function stepBlueprint(topic, label, stepMetadata = '') {
     const text = label.toLowerCase();
     const topicText = topic.toLowerCase();
@@ -4704,7 +4711,10 @@ function stepBlueprint(topic, label, stepMetadata = '') {
         return 'Linear Transform (W = a + bX): μ_W = a + b·μ_X, σ_W = |b|·σ_X; Independent Sum/Diff (X ± Y): μ = μ_X ± μ_Y, σ = √(σ_X² + σ_Y²).';
     }
     if (/prob_binom_geom|binomial|geometric/.test(topicText)) {
-        return 'Binomial: P(X = k) = C(n, k)·pᵏ·(1 − p)ⁿ⁻ᵏ, μ = np, σ = √(np(1 − p)); Geometric: P(X = k) = (1 − p)ᵏ⁻¹·p.';
+        if (isGeometricContext(topicText, stepMetadata)) {
+            return 'Geometric: P(X = k) = (1 − p)ᵏ⁻¹·p, μ = 1/p, σ = √[(1 − p)/p²].';
+        }
+        return 'Binomial: P(X = k) = C(n, k)·pᵏ·(1 − p)ⁿ⁻ᵏ, μ = np, σ = √(np(1 − p)).';
     }
     if (/(?:^|[\s_])(?:random|between|left_tail|right_tail|inverse|empirical_rule)(?:$|[\s_])/.test(topicText)) {
         return 'Standardize: z = (x − μ) / σ; Empirical Rule: 68% within ±1σ, 95% within ±2σ, 99.7% within ±3σ.';
@@ -4832,7 +4842,9 @@ function stepBlueprintVariables(topic, label, stepMetadata = '') {
         return [['μ_X', 'Mean of X'], ['σ_X', 'Standard deviation of X'], ['σ_Y', 'Standard deviation of Y']];
     }
     if (/prob_binom_geom|binomial|geometric/.test(topicText)) {
-        return [['n', 'Number of trials'], ['p', 'Probability of success'], ['k', 'Requested count']];
+        return isGeometricContext(topicText, stepMetadata)
+            ? [['p', 'Probability of success'], ['k', 'Trial of the first success'], ['1 − p', 'Probability of failure']]
+            : [['n', 'Number of trials'], ['p', 'Probability of success'], ['k', 'Requested count']];
     }
     if (/(?:^|[\s_])(?:random|between|left_tail|right_tail|inverse|empirical_rule)(?:$|[\s_])/.test(topicText)) {
         return [['z', 'Standard score'], ['μ', 'Distribution mean'], ['σ', 'Distribution standard deviation']];

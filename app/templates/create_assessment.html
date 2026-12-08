@@ -607,13 +607,30 @@
         });
     }
 
+    function defaultBlockMode() {
+        return document.getElementById('assessment-type').value === 'test' ? 'no_hints' : 'all_hints';
+    }
+
+    function applyDefaultBlockMode() {
+        const defaultMode = defaultBlockMode();
+        const previousDefault = defaultMode === 'no_hints' ? 'all_hints' : 'no_hints';
+        let changed = false;
+        assessmentBlocks.forEach(block => {
+            if (block.mode === previousDefault && block.modeIsDefault !== false) {
+                block.mode = defaultMode;
+                changed = true;
+            }
+        });
+        if (changed) renderBlocksList();
+    }
+
     function addSkillBlock(skillId, title, difficulty = 'standard', isFrq = false) {
         assessmentBlocks.push({
             id: `blk_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
             topic: skillId,
             title,
             count: 1,
-            mode: 'all_hints',
+            mode: defaultBlockMode(),
             guidance_mode: 'fading',
             reading_difficulty: supportsAdvancedReading(skillId) && difficulty === 'advanced'
                 ? 'advanced'
@@ -904,6 +921,7 @@
         const block = assessmentBlocks.find(item => item.id === blockId);
         if (!block || !['no_hints', 'all_hints', 'scaffold', 'mastery'].includes(newMode)) return;
         block.mode = newMode;
+        block.modeIsDefault = false;
         if ((newMode === 'scaffold' || newMode === 'mastery') && block.count < 2) block.count = 2;
         if (newMode === 'mastery' && !block.max_attempts) block.max_attempts = 4;
         if (newMode === 'mastery' && !block.required_clean_passes) block.required_clean_passes = defaultMasteryPasses();
@@ -1128,6 +1146,7 @@
         loadClassAssessments().catch(error => showBuilderError(error.message));
     });
     document.getElementById('assessment-type').addEventListener('change', () => {
+        applyDefaultBlockMode();
         setTutorPermissionDefault();
         updateCorrectionFields();
         importParentExam();

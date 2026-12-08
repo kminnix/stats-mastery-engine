@@ -656,18 +656,22 @@ def generate_rv_transform_combine_problem(
             f"Define the transformed quantity \\(W={a}+({b})X\\) and "
             f"\\({result_name}=X{symbol}Y\\). Find their means and standard deviations."
         )
+    advanced = reading_difficulty == "advanced"
+    comb_name = (
+        ("total combined weight" if plus else "weight difference") if advanced else result_name
+    )
     return {
         "type": "rv_transform_combine",
         "title": "Transforming & Combining Random Variables",
         "prompt": prompt,
         "steps": [
-            _step(1, "Linear Transformation W:", [
-                _field("rv-w-mean", "Mean μW", transformed_mean),
-                _field("rv-w-sd", "Standard deviation σW", transformed_sd),
+            _step(1, "Linear Transformation W:" if not advanced else "Delivery Charge (Linear Transformation):", [
+                _field("rv-w-mean", "Mean of the delivery charge" if advanced else "Mean μW", transformed_mean),
+                _field("rv-w-sd", "Standard deviation of the delivery charge" if advanced else "Standard deviation σW", transformed_sd),
             ], r"Use \(\mu_W=a+b\mu_X\) and \(\sigma_W=|b|\sigma_X\); adding a constant does not change standard deviation."),
-            _step(2, f"Combination {result_name}:", [
-                _field("rv-comb-mean", f"Mean μ{result_name}", combined_mean),
-                _field("rv-comb-sd", f"Standard deviation σ{result_name}", combined_sd),
+            _step(2, f"Combination {result_name}:" if not advanced else f"Combined Weight ({comb_name}):", [
+                _field("rv-comb-mean", f"Mean of the {comb_name}" if advanced else f"Mean μ{result_name}", combined_mean),
+                _field("rv-comb-sd", f"Standard deviation of the {comb_name}" if advanced else f"Standard deviation σ{result_name}", combined_sd),
             ], r"For independent variables, add variances for both sums and differences: \(\sigma_{X\pm Y}=\sqrt{\sigma_X^2+\sigma_Y^2}\)."),
         ],
         "solution": (
@@ -1373,11 +1377,13 @@ def generate_prob_tree_problem(
         (0.25, 0.60, 0.15),
         (0.25, 0.60, 0.60),
     ])
-    p_not_b_given_a = 1 - p_b_given_a
-    joint_a_b = p_a * p_b_given_a
-    joint_not_a_b = (1 - p_a) * p_b_given_not_a
-    p_b = joint_a_b + joint_not_a_b
-    p_a_given_b = joint_a_b / p_b
+    p_not_a = round(1 - p_a, 4)
+    p_not_b_given_a = round(1 - p_b_given_a, 4)
+    p_not_b_given_not_a = round(1 - p_b_given_not_a, 4)
+    joint_a_b = round(p_a * p_b_given_a, 4)
+    joint_not_a_b = round(p_not_a * p_b_given_not_a, 4)
+    p_b = round(joint_a_b + joint_not_a_b, 4)
+    p_a_given_b = round(joint_a_b / p_b, 4)
     independent = math.isclose(p_b_given_a, p_b, abs_tol=1e-12)
     if reading_difficulty == "advanced":
         scenario = random.choice([
@@ -1553,7 +1559,7 @@ def generate_prob_tree_problem(
         tree_event_field("a", "a"),
         tree_rate_field("a", "p_a"),
         tree_event_field("not-a", "not_a"),
-        tree_complement_field("not-a", "Missing complement on not-A branch", 1 - p_a),
+        tree_complement_field("not-a", "Missing complement on not-A branch", p_not_a),
         tree_event_field("b-given-a", "b"),
         tree_rate_field("b-given-a", "p_b_given_a"),
         tree_event_field("not-b-given-a", "not_b"),
@@ -1566,7 +1572,7 @@ def generate_prob_tree_problem(
         tree_event_field("not-b-given-not-a", "not_b"),
         tree_complement_field(
             "not-b-given-not-a", "Missing complement on not-B given not-A branch",
-            1 - p_b_given_not_a,
+            p_not_b_given_not_a,
         ),
     ]
     tree_branches = [

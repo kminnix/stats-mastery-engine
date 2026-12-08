@@ -56,7 +56,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "221"
+STATIC_VERSION = "223"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -406,7 +406,6 @@ def _build_coach_context(
         "step_index": current_step,
         "step_label": goal,
         "goal": goal,
-        "step_hint": step_hint,
         "step_blueprint": step_blueprint,
         "step_formula": step_formula,
         "formula_reminder": _coach_formula(
@@ -456,12 +455,12 @@ def _topic_socratic_reply(message: str, context: Dict[str, Any]) -> Optional[str
     if "prob_tree" in topics:
         if re.search(r"build|label|map|stage 1|tree", goal):
             return reply(
-                "Which event defines the overall base-rate group, and which outcome is measured within "
-                "each group? How do the chip descriptions identify the conditioning?"
+                "Which event defines the overall base-rate group, and how do the chip descriptions "
+                "identify the outcome measured within each group?"
             )
         if re.search(r"joint|total probability", goal):
             return reply(
-                "Which branch factors make up each path to B? How can the joint paths give the total "
+                "Which branch factors make up each path to B, so the joint paths can give the total "
                 "probability and then the reverse conditional?"
             )
         if re.search(r"reverse conditional|bayes|p\(a\s*\|\s*b\)", goal):
@@ -492,8 +491,8 @@ def _topic_socratic_reply(message: str, context: Dict[str, Any]) -> Optional[str
             )
         if re.search(r"conditional|given", goal) or "prob_venn_cond" in topics:
             return reply(
-                "In P(A | B), which event restricts the group? Which region represents outcomes that "
-                "satisfy both events?"
+                "In P(A | B), which event restricts the group, and which region represents outcomes "
+                "that satisfy both events?"
             )
         if re.search(r"complement|neither|outside", goal):
             return reply(
@@ -636,7 +635,7 @@ def _topic_socratic_reply(message: str, context: Dict[str, Any]) -> Optional[str
             )
         if "reg_influence_line" in topics:
             return reply(
-                "Compare the steepness of the line by |b|, especially if its slope is negative, and "
+                "Compare the line's steepness by |b|, especially if its slope is negative, and "
                 "consider the intercept separately. What changes when P* is added or removed?"
             )
         if "reg_influence_fit" in topics:
@@ -656,8 +655,8 @@ def _topic_socratic_reply(message: str, context: Dict[str, Any]) -> Optional[str
             )
         if re.search(r"contextual|synthesis|why", goal):
             return reply(
-                "Which real-world x-measurement creates leverage, and how unusual is the y-measurement "
-                "relative to the trend? How does that explain the fit's response?"
+                "Which real-world x-measurement creates leverage, and how does the unusual "
+                "y-measurement relative to the trend explain the fit's response?"
             )
         if re.search(r"impact|effect|slope|residual sd", goal):
             return reply(

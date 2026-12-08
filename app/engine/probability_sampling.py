@@ -261,7 +261,11 @@ def generate_binomial_geom_problem(reading_difficulty: str = "standard"):
                         "tolerance": 0.01,
                     },
                 ],
-                "hint": "Use the formulas for the identified distribution.",
+                "hint": (
+                    "Use \\(\\mu=np\\) and \\(\\sigma=\\sqrt{np(1-p)}\\)."
+                    if distribution == "binomial"
+                    else "Use the Geometric formulas \\(\\mu=\\frac{1}{p}\\) and \\(\\sigma=\\sqrt{\\frac{1-p}{p^2}}\\)."
+                ),
             },
             {
                 "step_num": 2,
@@ -271,7 +275,11 @@ def generate_binomial_geom_problem(reading_difficulty: str = "standard"):
                 "placeholder": "e.g. 0.1234",
                 "expected": [round(probability_value, 4)],
                 "tolerance": 0.005,
-                "hint": "Use the pmf for an exact value, the cdf for at most, or a right-tail probability for at least.",
+                "hint": (
+                    "Use the pmf for an exact value, the cdf for at most, or a right-tail probability for at least."
+                    if distribution == "binomial"
+                    else "Use \\(P(X=k)=(1-p)^{k-1}p\\); for at most use \\(1-(1-p)^k\\), and for at least use \\((1-p)^{k-1}\\)."
+                ),
             },
         ],
         "solution": (
