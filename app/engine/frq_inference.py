@@ -80,7 +80,8 @@ def _normalize_plan_text(text: str) -> str:
     value = re.sub(r"(?<=[a-z0-9])-(?=[a-z])", " ", value)
     value = value.replace("×", "*").replace("·", "*")
     value = re.sub(r"(?<=\d),(?=\d{3}\b)", "", value).replace(",", "")
-    value = re.sub(r"\s*(<=|>=|<|>)\s*", r" \1 ", value)
+    value = value.replace("≤", "<=").replace("≥", ">=")
+    value = re.sub(r"\s*(<=|>=|≤|≥|<|>)\s*", r" \1 ", value)
     value = re.sub(r"\s*\*\s*", " * ", value)
     value = re.sub(r"(?<=\d)%(?=[a-z])", "% ", value)
     return re.sub(r"\s+", " ", value).strip()
@@ -1200,6 +1201,8 @@ def _evaluate_extended_frq(
         do_text = _clean(sections.get("do_text", payload.get("do_text", "")))
         conclude = _clean(sections.get("conclude_text", sections.get("conclude", "")))
     plan_value = sections.get("plan") if isinstance(sections.get("plan"), dict) else {}
+    if isinstance(response_text, str) and kind.endswith("_ci"):
+        conclude = _ci_conclusion_slice(conclude)
     procedure = _clean(
         plan_value.get("procedure_name", sections.get("procedure_name", ""))
     )
@@ -1671,6 +1674,16 @@ def _evaluate_extended_frq(
     }
 
 
+def _ci_conclusion_slice(text: str) -> str:
+    """Isolate the interval interpretation from a unified response so setup text cannot affect it."""
+    starts = [
+        match.start() for match in re.finditer(
+            r"\bwe\s+are\b|\bi\s+am\b|\d+(?:\.\d+)?\s*%\s*confiden", text
+        )
+    ]
+    return text[starts[-1]:] if starts else text
+
+
 def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> Dict[str, Any]:
     del use_ai_grading
     problem = payload.get("problem") if isinstance(payload.get("problem"), dict) else {}
@@ -1695,6 +1708,9 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         plan = _clean(plan_value.get("text", sections.get("plan_text", "")))
         do_text = _clean(sections.get("do_text", payload.get("do_text", "")))
         conclude = _clean(sections.get("conclude_text", sections.get("conclude", "")))
+
+    if has_unified_response and not topic.startswith("ht_"):
+        conclude = _ci_conclusion_slice(conclude)
 
     plan_value = sections.get("plan") if isinstance(sections.get("plan"), dict) else {}
     procedure = _clean(

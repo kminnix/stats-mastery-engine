@@ -70,6 +70,30 @@ class ConfidenceIntervalFrqRubricTests(unittest.TestCase):
                     for name in ("plan", "conclude"):
                         self.assertEqual(result["sections"][name]["score_code"], "E", (name, response))
 
+    def test_exact_exemplar_with_compact_operators_gets_full_credit(self):
+        compact = {"≤": "≤", " <= ": "≤", " >= ": "≥", " ≤ ": "≤", " ≥ ": "≥"}
+        for topic in ("frq_ci_prop_1samp", "frq_ci_mean_1samp"):
+            for _ in range(3):
+                with self.subTest(topic=topic):
+                    problem = generate_frq_problem(topic)
+                    exemplar = dict(problem["exemplar"])
+                    for old, new in compact.items():
+                        exemplar["plan"] = exemplar["plan"].replace(old, new)
+                    for key in ("conclude",):
+                        self.assertIn("captures the true", exemplar[key])
+                        self.assertNotIn("the true the true", exemplar[key])
+                    response = "\n".join(exemplar[key] for key in ("state", "plan", "do", "conclude"))
+                    result = evaluate_full_frq({"problem": problem, "response_text": response})
+                    for name, section in result["sections"].items():
+                        self.assertEqual(section["score_code"], "E", (name, section, response))
+                    sectioned = evaluate_full_frq({
+                        "problem": problem, "state_text": exemplar["state"],
+                        "plan_text": exemplar["plan"], "do_text": exemplar["do"],
+                        "conclude_text": exemplar["conclude"],
+                    })
+                    for name, section in sectioned["sections"].items():
+                        self.assertEqual(section["score_code"], "E", (name, section))
+
     def test_exemplar_conclusion_has_no_duplicated_true(self):
         for topic in CI_TOPICS:
             conclusion = generate_frq_problem(topic)["exemplar"]["conclude"]
