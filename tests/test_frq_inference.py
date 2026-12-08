@@ -394,6 +394,72 @@ class FullFrqInferenceTests(unittest.TestCase):
         section = result["sections"]["conclude"]
         self.assertEqual(section["score_code"], "P")
         self.assertIn("does not give the probability", section["feedback"])
+    def _grade_plan(self, topic, plan_override=None):
+        problem = generate_frq_problem(topic)
+        exemplar = dict(problem["exemplar"])
+        if plan_override is not None:
+            exemplar["plan"] = plan_override(problem["data"], exemplar["plan"])
+        response = "\n".join(exemplar[key] for key in ("state", "plan", "do", "conclude"))
+        result = evaluate_full_frq({"problem": problem, "response_text": response})
+        return problem, result["sections"]["plan"]
+
+    def test_ci_condition_grading_awards_full_credit_for_every_interval_topic(self):
+        topics = (
+            "frq_ci_prop_1samp", "frq_ci_prop_2samp", "frq_ci_mean_1samp",
+            "frq_ci_mean_2samp", "frq_ci_matched_pairs", "frq_ci_slope",
+        )
+        for topic in topics:
+            for _ in range(3):
+                with self.subTest(topic=topic):
+                    _, plan = self._grade_plan(topic)
+                    self.assertEqual(plan["score_code"], "E", plan)
+
+    def test_ci_conditions_accept_compact_ten_percent_forms(self):
+        def compact(data, plan):
+            head = plan.split(" For independence")[0]
+            tail = plan.split("; each is at least 10.")[0].split("checks are ")[-1]
+            checks = "; ".join(f"10*{int(n)}={int(10 * n)}≤{int(n) * 20}" for n in data["sample_sizes"])
+            suffix = (
+                f" Counts: {tail}; each ≥ 10." if "prop" in data["topic"]
+                else " The population is approximately normal."
+            )
+            return f"{head} The sample is random. {checks}.{suffix}"
+
+        for topic in ("frq_ci_prop_1samp", "frq_ci_prop_2samp", "frq_ci_mean_1samp", "frq_ci_mean_2samp"):
+            with self.subTest(topic=topic):
+                _, plan = self._grade_plan(topic, compact)
+                self.assertEqual(plan["score_code"], "E", plan)
+
+    def test_generic_condition_claims_get_specific_feedback_for_each_interval_topic(self):
+        topics = (
+            "frq_ci_prop_1samp", "frq_ci_prop_2samp", "frq_ci_mean_1samp",
+            "frq_ci_mean_2samp", "frq_ci_matched_pairs",
+        )
+        for topic in topics:
+            with self.subTest(topic=topic):
+                problem, plan = self._grade_plan(
+                    topic, lambda data, _plan: f"{data['procedure_name']}. All conditions are met."
+                )
+                self.assertNotEqual(plan["score_code"], "E")
+                self.assertIn("Missing or incomplete", plan["feedback"])
+                self.assertIn("Random", plan["feedback"])
+
+    def test_written_out_one_sample_procedure_name_earns_full_credit(self):
+        def spelled_out(data, plan):
+            return plan.replace(data["procedure_name"], "One-sample z-interval for a proportion")
+
+        problem, plan = self._grade_plan("frq_ci_prop_1samp", spelled_out)
+        self.assertIn("1-Sample z-Interval for a Proportion", problem["data"]["procedure_name"])
+        self.assertEqual(plan["score_code"], "E", plan)
+
+    def test_missing_model_condition_is_named_in_feedback(self):
+        def drop_model(data, plan):
+            return plan.split(" The success/failure")[0].split(" The population is assumed")[0]
+
+        _, prop_plan = self._grade_plan("frq_ci_prop_1samp", drop_model)
+        self.assertIn("Large Counts", prop_plan["feedback"])
+        _, mean_plan = self._grade_plan("frq_ci_mean_1samp", drop_model)
+        self.assertIn("Normality", mean_plan["feedback"])
 
 
 if __name__ == "__main__":

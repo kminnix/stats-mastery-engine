@@ -78,6 +78,8 @@ def _normalize_context_text(text: Any) -> str:
 def _normalize_plan_text(text: str) -> str:
     value = _clean(text)
     value = re.sub(r"(?<=[a-z0-9])-(?=[a-z])", " ", value)
+    value = re.sub(r"\bone\s+sample\b", "1 sample", value)
+    value = re.sub(r"\btwo\s+sample\b", "2 sample", value)
     value = value.replace("×", "*").replace("·", "*")
     value = re.sub(r"(?<=\d),(?=\d{3}\b)", "", value).replace(",", "")
     value = value.replace("≤", "<=").replace("≥", ">=")
@@ -1444,7 +1446,9 @@ def _evaluate_extended_frq(
             re.search(r"\b(?:matched pairs?|paired differences?|same subjects|same units)\b", normalized_plan)
         )
         if sample_sizes and sample_sizes[0] >= 30:
-            normality_ok = _contains_number(normalized_plan, sample_sizes[0])
+            normality_ok = _contains_number(normalized_plan, sample_sizes[0]) and bool(
+                re.search(r">=\s*30\b|\bclt\b|central limit|no strong skew|approximately normal", normalized_plan)
+            )
         else:
             normality_ok = (
                 ("no strong skew" in normalized_plan and "outlier" in normalized_plan)
@@ -1459,6 +1463,18 @@ def _evaluate_extended_frq(
             "Add the exact matched-pairs procedure, paired/random design, 10% check, or difference normality/CLT evidence.",
             "Identify the matched-pairs design and check randomization, independence, and the distribution of differences.",
         )
+        if plan_code != "E":
+            gaps = [
+                label for ok, label in (
+                    (procedure_ok, "the exact procedure name"),
+                    (random_ok, "Random sample/assignment"),
+                    (paired_design_ok, "the matched-pairs design"),
+                    (ten_percent_ok, "10% independence with n and N (e.g. n ≤ 0.10N)"),
+                    (normality_ok, "Normality of the differences (n ≥ 30, or no strong skewness/outliers)"),
+                ) if not ok
+            ]
+            if gaps:
+                plan_feedback += " Missing or incomplete: " + "; ".join(gaps) + "."
     else:
         linear_ok = "linear" in normalized_plan or "no curved" in normalized_plan
         residual_normal_ok = (
@@ -1784,8 +1800,8 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
     random_ok = bool(re.search(random_marker, normalized_plan)) and random_evidence
     independence_marker = _INDEPENDENCE_MARKER
     independence_ok = bool(sample_sizes) and all(
-        _number_near_pattern(normalized_plan, float(size), independence_marker)
-        or _number_near_pattern(normalized_plan, float(size) * 10, independence_marker)
+        _number_near_pattern(normalized_plan, float(size), independence_marker, window=60)
+        or _number_near_pattern(normalized_plan, float(size) * 10, independence_marker, window=60)
         for size in sample_sizes
     )
     expected_numbers = _condition_numbers(topic, data)
@@ -1823,6 +1839,21 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
     plan_feedback = _feedback(plan_code, "Procedure and conditions are identified with numerical checks.",
                               "Correct procedure; add the problem's numerical evidence to each condition check.",
                               "Name the exact procedure and address randomization, independence, and the model condition.")
+    if plan_code == "P" and not procedure_ok:
+        plan_feedback = "Revise the procedure name or conditions;"
+    if plan_code != "E":
+        model_name = "Large Counts (success/failure counts ≥ 10)" if "prop" in topic else "Normality (CLT n ≥ 30, or no strong skewness/outliers)"
+        gaps = [
+            label for ok, label in (
+                (procedure_ok, "the exact procedure name"),
+                (random_ok, "Random sample/assignment"),
+                (independence_ok, "10% independence with the sample sizes (e.g. n ≤ 0.10N or 10n ≤ N)"),
+                (model_ok, model_name),
+                (numeric_conditions_ok, "the problem's numbers in each check"),
+            ) if not ok
+        ]
+        if gaps:
+            plan_feedback += " Missing or incomplete: " + "; ".join(gaps) + "."
 
     raw_do_text = response_text if has_unified_response else sections.get(
         "do_text", payload.get("do_text", "")
