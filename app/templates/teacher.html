@@ -429,6 +429,7 @@
             <button id="nav-item-analysis-btn" class="view-nav-btn" onclick="switchView('item-analysis')">📊 Item Analysis</button>
             <button id="nav-class-settings-btn" class="view-nav-btn" onclick="switchView('class-settings')">⚙️ Class Settings</button>
             <button id="nav-settings-btn" class="view-nav-btn" onclick="switchView('settings')">🔧 Section Management</button>
+            <button id="nav-reports-btn" class="view-nav-btn" onclick="switchView('reports')">📨 Student Reports <span id="reports-badge" style="display:none; background:#dc2626; color:#fff; border-radius:999px; padding:0 7px; font-size:0.75rem; margin-left:4px;"></span></button>
         </div>
 
         <!-- 1. Roster View -->
@@ -594,6 +595,23 @@
                     <span id="class-settings-status-text" style="color: #1e3a8a; font-size: 0.9rem; font-weight: 600;">Settings saved</span>
                 </div>
             </div>
+        </div>
+
+        <div id="reports-view" class="card-panel" style="display: none;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+                <h2 style="margin: 0; font-size: 1.2rem; color: #1e293b;">Student Reports</h2>
+                <div>
+                    <label for="reports-filter" style="margin-right: 6px; color: #475569;">Show</label>
+                    <select id="reports-filter" onchange="loadStudentReports()">
+                        <option value="pending_teacher">Needs my review</option>
+                        <option value="teacher_resolved">Resolved by me</option>
+                        <option value="escalated">Escalated to creator</option>
+                        <option value="all">All</option>
+                    </select>
+                </div>
+            </div>
+            <p style="margin: 0 0 12px; color: #64748b;">Feedback from students in your sections. Coach the student and resolve it, or escalate to the creator if it needs a fix.</p>
+            <div id="reports-list"><p style="color: #94a3b8;">Loading…</p></div>
         </div>
 
         <div id="settings-view" class="card-panel" style="display: none;">
@@ -1037,6 +1055,7 @@
             content.style.display = "block";
             unauth.style.display = "none";
             loadTeacherClasses();
+            refreshReportsBadge();
         } else {
             content.style.display = "none";
             window.location.replace('/');
@@ -1084,7 +1103,8 @@
             roster: ['roster-view', 'nav-roster-btn'],
             'item-analysis': ['item-analysis-view', 'nav-item-analysis-btn'],
             'class-settings': ['class-settings-view', 'nav-class-settings-btn'],
-            settings: ['settings-view', 'nav-settings-btn']
+            settings: ['settings-view', 'nav-settings-btn'],
+            reports: ['reports-view', 'nav-reports-btn']
         };
         if (!viewElements[viewName]) return;
 
@@ -1099,7 +1119,96 @@
         else if (viewName === 'roster') refreshRoster(false);
         else if (viewName === 'item-analysis') loadItemAnalysis();
         else if (viewName === 'class-settings') loadClassSettingsPanel();
+        else if (viewName === 'reports') loadStudentReports();
         else loadClassSettings();
+    }
+
+    const REPORT_PRIORITY_LABELS = { critical: '🔴 Critical', important: '🟠 Important', suggestion: '🔵 Suggestion', trivial: '⚪ Trivial' };
+
+    async function refreshReportsBadge() {
+        if (!currentUser) return;
+        try {
+            const res = await fetch('/api/teacher/feedback?status=pending_teacher', { headers: getAuthHeaders() });
+            if (!res.ok) return;
+            const { reports } = await res.json();
+            const badge = document.getElementById('reports-badge');
+            badge.textContent = reports.length;
+            badge.style.display = reports.length ? 'inline-block' : 'none';
+        } catch (error) { /* badge is best-effort */ }
+    }
+
+    async function loadStudentReports() {
+        const list = document.getElementById('reports-list');
+        const filter = document.getElementById('reports-filter').value;
+        list.innerHTML = '<p style="color: #94a3b8;">Loading…</p>';
+        try {
+            const res = await fetch(`/api/teacher/feedback?status=${encodeURIComponent(filter)}`, { headers: getAuthHeaders() });
+            const result = await res.json();
+            if (!res.ok) throw new Error(result.detail || 'Could not load reports.');
+            if (!result.reports.length) {
+                list.innerHTML = '<p style="color: #94a3b8;">No reports here.</p>';
+            } else {
+                list.innerHTML = result.reports.map(report => {
+                    const ctx = report.context || {};
+                    const pending = report.status === 'pending_teacher';
+                    return `<div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 10px;" data-report-id="${escapeHtml(report.id)}">
+                        <div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: #475569; font-size: 0.85rem;">
+                            <strong>${REPORT_PRIORITY_LABELS[report.priority] || escapeHtml(report.priority)}</strong>
+                            <span>${escapeHtml(new Date(report.created_at).toLocaleString())} · ${escapeHtml(report.status.replace('_', ' '))}</span>
+                        </div>
+                        <p style="margin: 8px 0; white-space: pre-wrap; color: #1e293b;">${escapeHtml(report.message)}</p>
+                        <div style="color: #64748b; font-size: 0.82rem;">
+                            Topic: ${escapeHtml(report.topic_id || '—')} · Mode: ${escapeHtml(ctx.mode || '—')} · Difficulty: ${escapeHtml(ctx.reading_difficulty || '—')} · Step: ${ctx.step_index == null ? '—' : escapeHtml(Number(ctx.step_index) + 1)}
+                        </div>
+                        ${ctx.problem_summary ? `<div style="margin-top: 6px; color: #64748b; font-size: 0.82rem;">Problem: ${escapeHtml(ctx.problem_summary)}</div>` : ''}
+                        <div id="report-shot-${escapeHtml(report.id)}" style="margin-top: 8px;">${report.has_screenshot ? `<button type="button" class="btn-secondary" onclick="showReportScreenshot('${escapeHtml(report.id)}')">🖼 View screenshot</button>` : ''}</div>
+                        ${report.teacher_note ? `<div style="margin-top: 6px; color: #334155;"><em>Your note:</em> ${escapeHtml(report.teacher_note)}</div>` : ''}
+                        ${pending ? `<textarea id="report-note-${escapeHtml(report.id)}" placeholder="Optional note (how you coached the student, or why it needs a fix)" rows="2" style="width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px;"></textarea>
+                        <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap;">
+                            <button type="button" class="btn-primary" onclick="actOnReport('${escapeHtml(report.id)}', 'resolve')">✔ Resolve</button>
+                            <button type="button" class="btn-secondary" onclick="actOnReport('${escapeHtml(report.id)}', 'escalate')">⬆ Escalate to Creator</button>
+                        </div>` : ''}
+                    </div>`;
+                }).join('');
+            }
+            refreshReportsBadge();
+        } catch (error) {
+            list.textContent = error.message || 'Could not load reports.';
+        }
+    }
+
+    async function showReportScreenshot(reportId) {
+        const holder = document.getElementById(`report-shot-${reportId}`);
+        try {
+            const res = await fetch(`/api/teacher/feedback/${encodeURIComponent(reportId)}`, { headers: getAuthHeaders() });
+            const detail = await res.json();
+            if (!res.ok) throw new Error(detail.detail || 'Could not load screenshot.');
+            holder.innerHTML = '';
+            const img = document.createElement('img');
+            img.src = detail.screenshot;
+            img.alt = 'Student screenshot';
+            img.style.cssText = 'max-width: 100%; border: 1px solid #cbd5e1; border-radius: 6px;';
+            holder.appendChild(img);
+        } catch (error) {
+            holder.textContent = error.message;
+        }
+    }
+
+    async function actOnReport(reportId, action) {
+        if (action === 'escalate' && !confirm('Forward this report to the creator?')) return;
+        const note = document.getElementById(`report-note-${reportId}`)?.value || '';
+        try {
+            const res = await fetch(`/api/teacher/feedback/${encodeURIComponent(reportId)}/${action}`, {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify({ note })
+            });
+            const result = await res.json();
+            if (!res.ok) throw new Error(result.detail || 'Action failed.');
+            loadStudentReports();
+        } catch (error) {
+            alert(error.message || 'Action failed.');
+        }
     }
 
     async function loadItemAnalysis() {
@@ -2355,5 +2464,7 @@
         </table>
     </div>
 </div>
+<script>window.currentUserRole = 'teacher';</script>
+<script defer src="/static/feedback.js?v={{ v }}"></script>
 </body>
 </html>

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Creator Feedback Queue</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #f1f5f9; color: #1e293b; margin: 0; padding: 20px; }
+        .wrap { max-width: 1000px; margin: 0 auto; }
+        h1 { margin: 0 0 12px; font-size: 1.4rem; }
+        .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; background: #fff; padding: 12px; border-radius: 10px; margin-bottom: 14px; }
+        .filters label { display: block; font-size: 0.78rem; font-weight: 600; color: #475569; margin-bottom: 3px; }
+        select, input, textarea, button { font: inherit; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; }
+        button { cursor: pointer; font-weight: 600; }
+        button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+        .card { background: #fff; border-radius: 10px; padding: 14px; margin-bottom: 10px; border-left: 5px solid #94a3b8; }
+        .card.critical { border-left-color: #dc2626; } .card.important { border-left-color: #f59e0b; }
+        .card.suggestion { border-left-color: #2563eb; } .card.trivial { border-left-color: #94a3b8; }
+        .meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.82rem; color: #475569; margin-bottom: 6px; }
+        .pill { background: #e2e8f0; border-radius: 999px; padding: 1px 9px; }
+        .pill.dup { background: #fef3c7; color: #92400e; font-weight: 600; }
+        .msg { white-space: pre-wrap; margin: 6px 0; }
+        .ctx { font-size: 0.8rem; color: #64748b; }
+        .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+        .actions textarea { flex: 1; min-width: 220px; }
+        #auth-msg { margin: 10px 0; color: #b91c1c; }
+        img.shot { max-width: 100%; border: 1px solid #cbd5e1; border-radius: 6px; margin-top: 8px; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <h1>Creator Feedback Queue</h1>
+    <p id="auth-msg" role="status"></p>
+    <div id="signin" style="display:none;"><button class="primary" onclick="signIn()">Sign in with Google</button></div>
+    <div id="panel" style="display:none;">
+        <div class="filters">
+            <div><label for="f-status">Status</label>
+                <select id="f-status">
+                    <option value="active">Active inbox</option>
+                    <option value="new">New</option><option value="escalated">Escalated</option>
+                    <option value="reviewed">Reviewed</option><option value="in_progress">In progress</option>
+                    <option value="resolved">Resolved</option><option value="dismissed">Dismissed</option>
+                    <option value="all">All</option>
+                </select></div>
+            <div><label for="f-priority">Priority</label>
+                <select id="f-priority"><option value="">Any</option><option value="critical">Critical</option><option value="important">Important</option><option value="suggestion">Suggestion</option><option value="trivial">Trivial</option></select></div>
+            <div><label for="f-source">Source</label>
+                <select id="f-source"><option value="">Any</option><option value="teacher">Teacher</option><option value="escalated_student">Escalated student</option><option value="guest">Guest</option><option value="unassigned">Unassigned student</option></select></div>
+            <div><label for="f-topic">Topic</label>
+                <select id="f-topic"><option value="">Any</option></select></div>
+            <div><label><input type="checkbox" id="f-group"> Group by topic</label></div>
+            <button class="primary" onclick="loadReports()">Refresh</button>
+        </div>
+        <div id="list"></div>
+    </div>
+</div>
+<script>
+    window.SUPABASE_URL = "{{ supabase_url }}";
+    window.SUPABASE_KEY = "{{ supabase_key }}";
+    const sb = window.supabase && window.SUPABASE_URL ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_KEY) : null;
+    let token = null;
+    const LABELS = { critical: 'Critical', important: 'Important', suggestion: 'Suggestion', trivial: 'Trivial' };
+    const STATUSES = ['new', 'escalated', 'reviewed', 'in_progress', 'resolved', 'dismissed'];
+
+    function esc(value) {
+        return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    }
+    function headers() { return { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }; }
+
+    async function signIn() {
+        await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin + '/admin/feedback' } });
+    }
+
+    async function init() {
+        const msg = document.getElementById('auth-msg');
+        if (!sb) { msg.textContent = 'Authentication is not configured.'; return; }
+        const { data } = await sb.auth.getSession();
+        if (!data.session) { document.getElementById('signin').style.display = 'block'; return; }
+        token = data.session.access_token;
+        await loadReports();
+    }
+
+    async function loadReports() {
+        const msg = document.getElementById('auth-msg');
+        const params = new URLSearchParams({ status: document.getElementById('f-status').value });
+        [['priority', 'f-priority'], ['source_role', 'f-source'], ['topic_id', 'f-topic']].forEach(([key, id]) => {
+            const value = document.getElementById(id).value;
+            if (value) params.set(key, value);
+        });
+        const res = await fetch(`/api/admin/feedback?${params}`, { headers: headers() });
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) { msg.textContent = result.detail || 'Could not load reports.'; document.getElementById('panel').style.display = 'none'; return; }
+        msg.textContent = '';
+        document.getElementById('panel').style.display = 'block';
+        const topicSelect = document.getElementById('f-topic');
+        const selected = topicSelect.value;
+        if (!selected) {
+            topicSelect.innerHTML = '<option value="">Any</option>' + result.topics.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+        }
+        render(result.reports);
+    }
+
+    function cardHtml(r) {
+        const ctx = r.context || {};
+        const who = r.source_role === 'guest' || r.source_role === 'unassigned'
+            ? [r.source_role, r.contact_name, r.contact_email].filter(Boolean).join(' · ') : r.source_role;
+        return `<div class="card ${esc(r.priority)}" id="card-${esc(r.id)}">
+            <div class="meta">
+                <strong>${esc(LABELS[r.priority] || r.priority)}</strong>
+                <span class="pill">${esc(r.status)}</span>
+                <span class="pill">${esc(who)}</span>
+                ${r.topic_id ? `<span class="pill">${esc(r.topic_id)}</span>` : ''}
+                ${r.topic_report_count > 1 ? `<span class="pill dup">${r.topic_report_count} reports on this topic</span>` : ''}
+                <span>${esc(new Date(r.created_at).toLocaleString())}</span>
+                <span>v${esc(r.static_version || '?')}</span>
+            </div>
+            <div class="msg">${esc(r.message)}</div>
+            <div class="ctx">Route: ${esc(r.route || '—')} · Mode: ${esc(ctx.mode || '—')} · Difficulty: ${esc(ctx.reading_difficulty || '—')} · Step: ${ctx.step_index == null ? '—' : esc(Number(ctx.step_index) + 1)} · Seed: ${esc(ctx.problem_seed || '—')}</div>
+            ${ctx.problem_summary ? `<div class="ctx">Problem: ${esc(ctx.problem_summary)}</div>` : ''}
+            ${r.teacher_note ? `<div class="ctx"><em>Teacher note:</em> ${esc(r.teacher_note)}</div>` : ''}
+            <div id="shot-${esc(r.id)}">${r.has_screenshot ? `<button onclick="showShot('${esc(r.id)}')">🖼 View screenshot</button>` : ''}</div>
+            <div class="actions">
+                <textarea id="note-${esc(r.id)}" rows="2" placeholder="Creator notes">${esc(r.creator_note || '')}</textarea>
+                <select id="status-${esc(r.id)}">${STATUSES.map(s => `<option value="${s}"${s === r.status ? ' selected' : ''}>${s}</option>`).join('')}</select>
+                <button class="primary" onclick="save('${esc(r.id)}')">Save</button>
+                <button onclick="quick('${esc(r.id)}', 'resolved')">Resolve</button>
+                <button onclick="quick('${esc(r.id)}', 'dismissed')">Dismiss</button>
+            </div>
+        </div>`;
+    }
+
+    function render(reports) {
+        const list = document.getElementById('list');
+        if (!reports.length) { list.innerHTML = '<p>No reports match these filters.</p>'; return; }
+        if (!document.getElementById('f-group').checked) { list.innerHTML = reports.map(cardHtml).join(''); return; }
+        const groups = {};
+        reports.forEach(r => { (groups[r.topic_id || '(no topic)'] = groups[r.topic_id || '(no topic)'] || []).push(r); });
+        list.innerHTML = Object.entries(groups)
+            .sort((a, b) => b[1].length - a[1].length)
+            .map(([topic, items]) => `<h3>${esc(topic)} <span class="pill dup">${items.length}</span></h3>` + items.map(cardHtml).join(''))
+            .join('');
+    }
+
+    async function showShot(id) {
+        const holder = document.getElementById(`shot-${id}`);
+        const res = await fetch(`/api/admin/feedback/${encodeURIComponent(id)}`, { headers: headers() });
+        const detail = await res.json();
+        if (!res.ok) { holder.textContent = detail.detail || 'Could not load screenshot.'; return; }
+        holder.innerHTML = '';
+        const img = document.createElement('img');
+        img.className = 'shot';
+        img.alt = 'Report screenshot';
+        img.src = detail.screenshot;
+        holder.appendChild(img);
+    }
+
+    async function patch(id, body) {
+        const res = await fetch(`/api/admin/feedback/${encodeURIComponent(id)}`, { method: 'PATCH', headers: headers(), body: JSON.stringify(body) });
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) { alert(result.detail || 'Update failed.'); return false; }
+        return true;
+    }
+    async function save(id) {
+        const ok = await patch(id, {
+            status: document.getElementById(`status-${id}`).value,
+            creator_note: document.getElementById(`note-${id}`).value
+        });
+        if (ok) loadReports();
+    }
+    async function quick(id, status) {
+        const ok = await patch(id, { status, creator_note: document.getElementById(`note-${id}`).value });
+        if (ok) loadReports();
+    }
+
+    document.getElementById('f-group').addEventListener('change', loadReports);
+    ['f-status', 'f-priority', 'f-source', 'f-topic'].forEach(id => document.getElementById(id).addEventListener('change', loadReports));
+    init();
+</script>
+</body>
+</html>

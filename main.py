@@ -9,6 +9,9 @@ import math
 import html
 import json
 import logging
+import hashlib
+import base64
+from datetime import datetime, timedelta, timezone
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from typing import List, Optional, Dict, Any, Literal, Union
@@ -56,7 +59,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "226"
+STATIC_VERSION = "227"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -1119,6 +1122,20 @@ async def serve_teacher_dashboard(request: Request):
         name="teacher.html",
         context={
             "supabase_url": SUPABASE_URL, 
+            "supabase_key": SUPABASE_KEY,
+            "v": STATIC_VERSION,
+            "static_version": STATIC_VERSION
+        }
+    )
+
+@app.get("/admin/feedback", response_class=HTMLResponse)
+async def serve_admin_feedback(request: Request):
+    """Creator feedback triage page; the API enforces creator access."""
+    return templates.TemplateResponse(
+        request=request,
+        name="admin_feedback.html",
+        context={
+            "supabase_url": SUPABASE_URL,
             "supabase_key": SUPABASE_KEY,
             "v": STATIC_VERSION,
             "static_version": STATIC_VERSION
@@ -2193,6 +2210,304 @@ async def evaluate_conclusion(req: ConclusionEvaluationRequest):
             for part, passed in zip(("Decision & comparison", "Evidence", "Context & direction"), checks)
         ],
     }
+
+# --- FEEDBACK & ISSUE REPORTING ---
+
+FEEDBACK_PRIORITIES = ("critical", "important", "suggestion", "trivial")
+FEEDBACK_PRIORITY_RANK = {name: index for index, name in enumerate(FEEDBACK_PRIORITIES)}
+FEEDBACK_ADMIN_STATUSES = ("new", "escalated", "reviewed", "in_progress", "resolved", "dismissed")
+FEEDBACK_ACTIVE_STATUSES = ("new", "escalated", "reviewed", "in_progress")
+FEEDBACK_SOURCE_ROLES = ("teacher", "escalated_student", "guest", "unassigned")
+FEEDBACK_MAX_MESSAGE = 4000
+FEEDBACK_MAX_IMAGE_BYTES = 1_500_000
+FEEDBACK_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
+FEEDBACK_HOURLY_LIMIT_USER = 5
+FEEDBACK_HOURLY_LIMIT_GUEST = 3
+FEEDBACK_LIST_COLUMNS = (
+    "id, created_at, updated_at, source_role, teacher_id, class_id, priority, status, message, "
+    "contact_name, contact_email, topic_id, route, context, static_version, teacher_note, "
+    "creator_note, escalated_at, resolved_at, has_screenshot"
+)
+FEEDBACK_DETAIL_COLUMNS = FEEDBACK_LIST_COLUMNS + ", screenshot"
+
+class FeedbackPayload(BaseModel):
+    message: str
+    priority: str = "important"
+    screenshot: Optional[str] = None
+    contact_name: Optional[str] = None
+    contact_email: Optional[str] = None
+    context: Dict[str, Any] = Field(default_factory=dict)
+    website: Optional[str] = None  # honeypot; real users never fill this in
+
+class TeacherFeedbackActionPayload(BaseModel):
+    note: Optional[str] = None
+
+class AdminFeedbackUpdatePayload(BaseModel):
+    status: Optional[str] = None
+    creator_note: Optional[str] = None
+    priority: Optional[str] = None
+
+def get_service_supabase() -> Client:
+    """Feedback is stored without client-facing RLS policies; the API enforces access."""
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not SUPABASE_URL or not service_key:
+        raise HTTPException(status_code=503, detail="Feedback storage is not configured")
+    return create_client(SUPABASE_URL, service_key)
+
+def verify_creator_access(authorization: Optional[str]) -> Any:
+    _, user = verify_student_session(authorization)
+    allowed_ids = {v.strip() for v in os.getenv("CREATOR_USER_IDS", "").split(",") if v.strip()}
+    allowed_emails = {v.strip().lower() for v in os.getenv("CREATOR_EMAILS", "").split(",") if v.strip()}
+    email = (getattr(user, "email", "") or "").lower()
+    if user.id not in allowed_ids and email not in allowed_emails:
+        raise HTTPException(status_code=403, detail="Forbidden: Creator access required")
+    return user
+
+def _optional_feedback_user(authorization: Optional[str]) -> Any:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    try:
+        return verify_student_session(authorization)[1]
+    except HTTPException:
+        return None
+
+def _client_ip_hash(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    ip = forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+    salt = os.getenv("FEEDBACK_HASH_SALT", "qederam-feedback")
+    return hashlib.sha256(f"{salt}:{ip}".encode("utf-8")).hexdigest()[:32]
+
+def _validate_feedback_image(data_url: Optional[str]) -> Optional[str]:
+    if not data_url:
+        return None
+    match = re.match(r"^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$", data_url)
+    if not match or match.group(1) not in FEEDBACK_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Screenshot must be a PNG, JPG, or WebP image")
+    raw = match.group(2)
+    if len(raw) * 3 // 4 > FEEDBACK_MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Screenshot is too large (max 1.5 MB)")
+    try:
+        base64.b64decode(raw, validate=False)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Screenshot could not be decoded") from exc
+    return data_url
+
+def _clean_feedback_context(context: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep the snapshot small: scalar values only, with bounded lengths."""
+    cleaned: Dict[str, Any] = {}
+    for key, value in list((context or {}).items())[:30]:
+        key = str(key)[:60]
+        if isinstance(value, (int, float, bool)) or value is None:
+            cleaned[key] = value
+        else:
+            cleaned[key] = str(value)[:600]
+    return cleaned
+
+def _resolve_student_teacher(db: Client, student_id: str, preferred_class_id: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    enrollments = db.table("enrollments").select("class_id").eq("student_id", student_id).execute().data or []
+    class_ids = [row["class_id"] for row in enrollments if row.get("class_id")]
+    if not class_ids:
+        return None, None
+    classes = db.table("classes").select("id, teacher_id").in_("id", class_ids).execute().data or []
+    by_id = {row["id"]: row for row in classes if row.get("teacher_id")}
+    chosen = by_id.get(preferred_class_id) if preferred_class_id in by_id else next(iter(by_id.values()), None)
+    if not chosen:
+        return None, None
+    return chosen["teacher_id"], chosen["id"]
+
+@app.post("/api/feedback")
+async def submit_feedback(payload: FeedbackPayload, request: Request, authorization: Optional[str] = Header(None)):
+    if payload.website:
+        return {"ok": True}  # honeypot tripped: pretend success, store nothing
+
+    message = (payload.message or "").strip()
+    if len(message) < 3:
+        raise HTTPException(status_code=400, detail="Please describe the issue or idea")
+    if len(message) > FEEDBACK_MAX_MESSAGE:
+        raise HTTPException(status_code=400, detail=f"Message is too long (max {FEEDBACK_MAX_MESSAGE} characters)")
+    priority = payload.priority if payload.priority in FEEDBACK_PRIORITIES else "important"
+    screenshot = _validate_feedback_image(payload.screenshot)
+
+    db = get_service_supabase()
+    user = _optional_feedback_user(authorization)
+    ip_hash = _client_ip_hash(request)
+
+    window_start = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    rate_query = db.table("feedback_reports").select("id", count="exact").gte("created_at", window_start)
+    rate_query = rate_query.eq("user_id", user.id) if user else rate_query.eq("ip_hash", ip_hash).is_("user_id", "null")
+    recent = rate_query.execute()
+    limit = FEEDBACK_HOURLY_LIMIT_USER if user else FEEDBACK_HOURLY_LIMIT_GUEST
+    if (recent.count if recent.count is not None else len(recent.data or [])) >= limit:
+        raise HTTPException(status_code=429, detail="Too many reports this hour. Please try again later.")
+
+    context = _clean_feedback_context(payload.context)
+    teacher_id = class_id = None
+    role = "guest"
+    status = "new"
+    if user:
+        profile = db.table("profiles").select("role").eq("id", user.id).execute().data or []
+        profile_role = profile[0].get("role") if profile else None
+        if profile_role == "teacher":
+            role = "teacher"
+        else:
+            teacher_id, class_id = _resolve_student_teacher(db, user.id, str(context.get("class_id") or "") or None)
+            if teacher_id:
+                role, status = "student", "pending_teacher"
+            else:
+                role = "unassigned"
+
+    row = {
+        "user_id": user.id if user else None,
+        "source_role": role,
+        "teacher_id": teacher_id,
+        "class_id": class_id,
+        "priority": priority,
+        "status": status,
+        "message": message,
+        "screenshot": screenshot,
+        "has_screenshot": bool(screenshot),
+        "contact_name": (payload.contact_name or "").strip()[:120] or None if not user else None,
+        "contact_email": (payload.contact_email or "").strip()[:200] or None if not user else None,
+        "topic_id": str(context.get("topic_id") or "")[:120] or None,
+        "route": str(context.get("route") or "")[:300] or None,
+        "context": context,
+        "static_version": str(context.get("static_version") or STATIC_VERSION)[:20],
+        "ip_hash": ip_hash,
+    }
+    try:
+        inserted = db.table("feedback_reports").insert(row).execute()
+    except Exception as exc:
+        print(f"Error in submit_feedback: {exc}")
+        raise HTTPException(status_code=500, detail="Could not save feedback") from exc
+    destination = "your teacher" if status == "pending_teacher" else "the QEDeram creator"
+    return {"ok": True, "id": (inserted.data or [{}])[0].get("id"), "routed_to": destination}
+
+def _feedback_summary(row: Dict[str, Any], include_screenshot: bool = False) -> Dict[str, Any]:
+    item = {k: v for k, v in row.items() if k != "screenshot"}
+    if include_screenshot:
+        item["screenshot"] = row.get("screenshot")
+    return item
+
+@app.get("/api/teacher/feedback")
+async def list_teacher_feedback(status: str = "pending_teacher", authorization: Optional[str] = Header(None)):
+    access = verify_teacher_access(authorization)
+    db = get_service_supabase()
+    query = db.table("feedback_reports").select(FEEDBACK_LIST_COLUMNS).eq("teacher_id", access["user"].id)
+    if status != "all":
+        query = query.eq("status", status)
+    rows = query.order("created_at", desc=True).limit(200).execute().data or []
+    rows.sort(key=lambda r: FEEDBACK_PRIORITY_RANK.get(r.get("priority"), 9))
+    return {"reports": [_feedback_summary(r) for r in rows]}
+
+def _get_teacher_feedback_row(db: Client, report_id: str, teacher_id: str) -> Dict[str, Any]:
+    rows = (
+        db.table("feedback_reports").select(FEEDBACK_DETAIL_COLUMNS)
+        .eq("id", report_id).eq("teacher_id", teacher_id).execute().data or []
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return rows[0]
+
+@app.get("/api/teacher/feedback/{report_id}")
+async def get_teacher_feedback(report_id: str, authorization: Optional[str] = Header(None)):
+    access = verify_teacher_access(authorization)
+    row = _get_teacher_feedback_row(get_service_supabase(), report_id, access["user"].id)
+    return _feedback_summary(row, include_screenshot=True)
+
+def _teacher_feedback_transition(report_id: str, new_status: str, payload: TeacherFeedbackActionPayload, authorization: Optional[str]) -> Dict[str, Any]:
+    access = verify_teacher_access(authorization)
+    db = get_service_supabase()
+    row = _get_teacher_feedback_row(db, report_id, access["user"].id)
+    if row.get("status") != "pending_teacher":
+        raise HTTPException(status_code=409, detail="This report has already been handled")
+    now = datetime.now(timezone.utc).isoformat()
+    update: Dict[str, Any] = {
+        "status": new_status,
+        "teacher_note": (payload.note or "").strip()[:2000] or None,
+        "updated_at": now,
+    }
+    if new_status == "escalated":
+        update.update({"source_role": "escalated_student", "escalated_at": now})
+    else:
+        update["resolved_at"] = now
+    db.table("feedback_reports").update(update).eq("id", report_id).execute()
+    return {"ok": True, "status": new_status}
+
+@app.post("/api/teacher/feedback/{report_id}/resolve")
+async def resolve_teacher_feedback(report_id: str, payload: TeacherFeedbackActionPayload, authorization: Optional[str] = Header(None)):
+    return _teacher_feedback_transition(report_id, "teacher_resolved", payload, authorization)
+
+@app.post("/api/teacher/feedback/{report_id}/escalate")
+async def escalate_teacher_feedback(report_id: str, payload: TeacherFeedbackActionPayload, authorization: Optional[str] = Header(None)):
+    return _teacher_feedback_transition(report_id, "escalated", payload, authorization)
+
+@app.get("/api/admin/feedback")
+async def list_admin_feedback(
+    status: str = "active",
+    priority: Optional[str] = None,
+    source_role: Optional[str] = None,
+    topic_id: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+):
+    verify_creator_access(authorization)
+    db = get_service_supabase()
+    query = db.table("feedback_reports").select(FEEDBACK_LIST_COLUMNS)
+    if status == "active":
+        query = query.in_("status", list(FEEDBACK_ACTIVE_STATUSES))
+    elif status == "all":
+        query = query.in_("status", list(FEEDBACK_ADMIN_STATUSES))
+    elif status in FEEDBACK_ADMIN_STATUSES:
+        query = query.eq("status", status)
+    else:
+        raise HTTPException(status_code=400, detail="Unknown status filter")
+    if priority in FEEDBACK_PRIORITIES:
+        query = query.eq("priority", priority)
+    if source_role in FEEDBACK_SOURCE_ROLES:
+        query = query.eq("source_role", source_role)
+    if topic_id:
+        query = query.eq("topic_id", topic_id)
+    rows = query.order("created_at", desc=True).limit(500).execute().data or []
+    rows.sort(key=lambda r: FEEDBACK_PRIORITY_RANK.get(r.get("priority"), 9))
+
+    topic_counts: Dict[str, int] = {}
+    for row in rows:
+        if row.get("topic_id"):
+            topic_counts[row["topic_id"]] = topic_counts.get(row["topic_id"], 0) + 1
+    reports = []
+    for row in rows:
+        item = _feedback_summary(row)
+        item["topic_report_count"] = topic_counts.get(row.get("topic_id") or "", 1)
+        reports.append(item)
+    return {"reports": reports, "topics": sorted(topic_counts)}
+
+@app.get("/api/admin/feedback/{report_id}")
+async def get_admin_feedback(report_id: str, authorization: Optional[str] = Header(None)):
+    verify_creator_access(authorization)
+    rows = get_service_supabase().table("feedback_reports").select(FEEDBACK_DETAIL_COLUMNS).eq("id", report_id).execute().data or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return _feedback_summary(rows[0], include_screenshot=True)
+
+@app.patch("/api/admin/feedback/{report_id}")
+async def update_admin_feedback(report_id: str, payload: AdminFeedbackUpdatePayload, authorization: Optional[str] = Header(None)):
+    verify_creator_access(authorization)
+    update: Dict[str, Any] = {"updated_at": datetime.now(timezone.utc).isoformat()}
+    if payload.status is not None:
+        if payload.status not in FEEDBACK_ADMIN_STATUSES:
+            raise HTTPException(status_code=400, detail="Unknown status")
+        update["status"] = payload.status
+        if payload.status in ("resolved", "dismissed"):
+            update["resolved_at"] = update["updated_at"]
+    if payload.priority is not None:
+        if payload.priority not in FEEDBACK_PRIORITIES:
+            raise HTTPException(status_code=400, detail="Unknown priority")
+        update["priority"] = payload.priority
+    if payload.creator_note is not None:
+        update["creator_note"] = payload.creator_note.strip()[:4000] or None
+    result = get_service_supabase().table("feedback_reports").update(update).eq("id", report_id).execute()
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return {"ok": True}
 
 # --- ROSTER & CLASSROOM ENDPOINTS ---
 
