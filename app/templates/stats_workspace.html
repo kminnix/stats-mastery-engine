@@ -14,11 +14,24 @@
     <div class="stats-content">
         <div id="stats-storage-error" role="alert" hidden></div>
         <div class="stats-tabs" id="stats-mode-tabs">
-            <button type="button" data-mode="one">1-Variable Data</button>
-            <button type="button" data-mode="two">2-Variable &amp; Regression</button>
-            <button type="button" data-mode="categorical">Categorical</button>
-            <button type="button" data-mode="inference">Inference</button>
+            <button type="button" data-mode="one" aria-label="1-Variable Data"><span class="tab-label-full">1-Variable Data</span><span class="tab-label-short" aria-hidden="true">1-Var</span></button>
+            <button type="button" data-mode="two" aria-label="2-Variable &amp; Regression"><span class="tab-label-full">2-Variable &amp; Regression</span><span class="tab-label-short" aria-hidden="true">2-Var</span></button>
+            <button type="button" data-mode="categorical" aria-label="Categorical"><span class="tab-label-full">Categorical</span><span class="tab-label-short" aria-hidden="true">Cat</span></button>
+            <button type="button" data-mode="inference" aria-label="Inference"><span class="tab-label-full">Inference</span><span class="tab-label-short" aria-hidden="true">Inf</span></button>
+            <button type="button" data-mode="distributions" aria-label="Distributions"><span class="tab-label-full">Distributions</span><span class="tab-label-short" aria-hidden="true">Dist</span></button>
         </div>
+        <section id="stats-panel-distributions" hidden>
+            <label for="dist-kind">Calculator</label>
+            <select id="dist-kind">
+                <option value="discrete">Discrete Random Variable (E(X), Var(X), SD(X))</option>
+                <option value="binomial">Binomial (binompdf / binomcdf)</option>
+                <option value="normal">Normal (normalcdf / invNorm)</option>
+                <option value="geometric">Geometric (geometpdf / geometcdf)</option>
+            </select>
+            <div id="dist-inputs"></div>
+            <div id="dist-error" role="alert"></div>
+            <div id="dist-results" class="dist-results" aria-live="polite"></div>
+        </section>
         <section id="stats-panel-inference" hidden>
             <label for="inf-procedure">Procedure</label>
             <select id="inf-procedure">
@@ -38,12 +51,6 @@
                     <option value="chisq_ind">χ² Test for Independence</option>
                     <option value="chisq_hom">χ² Test for Homogeneity</option>
                     <option value="linreg_t_test">LinReg t-Test (Slope)</option>
-                </optgroup>
-                <optgroup label="Distributions">
-                    <option value="dist_normal">Normal (normalcdf / invNorm)</option>
-                    <option value="dist_t">t-Distribution (tcdf / invT)</option>
-                    <option value="dist_binom">Binomial (binompdf / binomcdf)</option>
-                    <option value="dist_geom">Geometric (geometpdf / geometcdf)</option>
                 </optgroup>
             </select>
             <div id="inf-inputs-container"></div>

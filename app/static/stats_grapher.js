@@ -122,7 +122,7 @@
                 categories.rows.map((__, row) => categories.counts[row][column])
             );
         }
-        if (Object.hasOwn(plots, payload.mode) || payload.mode === 'inference') state.mode = payload.mode;
+        if (Object.hasOwn(plots, payload.mode) || payload.mode === 'inference' || payload.mode === 'distributions') state.mode = payload.mode;
         for (const mode of ['one', 'two', 'categorical']) {
             if (plots[mode].some(([id]) => id === payload.plot?.[mode])) state.plot[mode] = payload.plot[mode];
         }
@@ -270,10 +270,12 @@
         state.mode = mode;
         const categorical = mode === 'categorical';
         const inference = mode === 'inference';
+        const distributions = mode === 'distributions';
         element('stats-panel-inference').hidden = !inference;
+        element('stats-panel-distributions').hidden = !distributions;
         if (inference) element('inf-results-container').replaceChildren();
         element('stats-categorical').hidden = !categorical;
-        document.querySelector('.stats-top-split').hidden = categorical || inference;
+        document.querySelector('.stats-top-split').hidden = categorical || inference || distributions;
         element('stats-var-x-1var').hidden = mode !== 'one';
         element('stats-var-x-2var').hidden = mode !== 'two';
         element('stats-mode-tabs').querySelectorAll('button').forEach(button => {
@@ -297,7 +299,7 @@
             tabs.appendChild(button);
         });
         if (categorical) renderCategories();
-        else if (!inference) renderRows();
+        else if (!inference && !distributions) renderRows();
         update();
     }
 
@@ -1697,7 +1699,7 @@
             button.classList.toggle('active', button.dataset.stems === state.stems);
         });
         element('stats-stemplot').hidden = !stemActive;
-        plot.toggleAttribute('hidden', stemActive || state.mode === 'inference');
+        plot.toggleAttribute('hidden', stemActive || state.mode === 'inference' || state.mode === 'distributions');
         element('stats-stemplot').replaceChildren();
         const output = element('stats-summary');
         output.replaceChildren();
@@ -1708,6 +1710,7 @@
         categoryControls.querySelectorAll('button').forEach(button => {
             button.classList.toggle('active', button.dataset.catBarMode === state.categories.barMode);
         });
+        if (state.mode === 'distributions') return;
         if (state.mode === 'inference') {
             refreshInferenceData();
             return;
@@ -1868,7 +1871,7 @@
         hydrateStatsState();
         element('stats-mode-tabs').addEventListener('click', event => {
             const mode = event.target.dataset.mode;
-            if (plots[mode] || mode === 'inference') setMode(mode);
+            if (plots[mode] || mode === 'inference' || mode === 'distributions') setMode(mode);
         });
         initInference();
         element('stats-clear').addEventListener('click', () => {
