@@ -683,6 +683,20 @@ header {
     font-weight: 700;
 }
 .stage-input-row { margin: 8px 0 0; }
+.attempts-badge {
+    margin-left: auto;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: #e0f2fe;
+    color: #075985;
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.attempts-badge-empty { background: #fef3c7; color: #92400e; }
+.frq-attempts-badge { grid-column: 1 / -1; justify-self: end; }
+#multi-stage-panel .inference-min-count,
+.stage-input-row input[placeholder*="success/failure"] { min-width: 260px; width: min(100%, 300px); }
 .stage-input-row input,
 .stage-input-row select {
     box-sizing: border-box;

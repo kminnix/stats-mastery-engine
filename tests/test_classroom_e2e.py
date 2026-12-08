@@ -396,6 +396,56 @@ def test_fake_supabase_crud_and_enrollment_alias():
     assert [row["id"] for row in db.rows["student_progress"]] == ["b"]
 
 
+def test_student_tasks_loads_classes_without_embedding(classroom, monkeypatch):
+    classroom.create_parent()
+    classroom.db.rows["enrollments"].append({"student_id": "student", "class_id": None})
+    classroom.db.rows["assessment_submissions"].append({
+        "assessment_id": classroom.parent["id"], "student_id": "student", "status": None,
+    })
+    classroom.db.rows["assessments"][0]["config"] = None
+    classroom.db.rows["classes"][0]["tool_policy"] = {"allow_calc": False}
+    original_select = FakeQuery.select
+    projections = []
+
+    def select_without_embedding(query, columns="*", **kwargs):
+        if query.table_name in ("enrollments", "classes"):
+            projections.append((query.table_name, columns))
+            assert "classes(" not in columns
+        return original_select(query, columns, **kwargs)
+
+    monkeypatch.setattr(FakeQuery, "select", select_without_embedding)
+    task = classroom.tasks()[0]
+    assert ("enrollments", "class_id") in projections
+    assert any(table == "classes" for table, _ in projections)
+    assert task["class_name"] == "Statistics"
+    assert task["default_notation"] == "ab"
+    assert task["tool_policy"] == {"allow_calc": False}
+    assert task["config"] == {}
+    assert task["status"] == "not_started"
+
+    classroom.db.rows["classes"].clear()
+    assert classroom.tasks()[0]["class_name"] == "Class"
+    classroom.db.rows["enrollments"].clear()
+    assert classroom.tasks() == []
+
+
+def test_student_tasks_preserves_auth_errors_and_reports_database_failure(classroom, monkeypatch, capsys):
+    url = "/api/student/tasks/student"
+    assert classroom.client.get(url).status_code == 401
+    assert classroom.client.get("/api/student/tasks/other", headers=classroom.student).status_code == 403
+
+    def fail(_table):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(classroom.db, "table", fail)
+    response = classroom.client.get(url, headers=classroom.student)
+    assert response.status_code == 500
+    assert response.json()["detail"] == "database unavailable"
+    captured = capsys.readouterr()
+    assert "Error in get_student_tasks: database unavailable" in captured.out
+    assert "RuntimeError: database unavailable" in captured.err
+
+
 def test_mixed_assessment_and_submission(classroom):
     denied = classroom.client.post("/api/classes/create", headers=classroom.student,
                                    json={"teacher_id": "student", "name": "Unauthorized"})

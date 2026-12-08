@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .confidence_intervals import generate_ci_problem
 from .hypothesis_testing import generate_ht_problem
 from .inference_drills import PROCEDURE_NAMES, procedure_name_for_topic
+from .inference_conditions import no_condition_violations
 from .chi_square import generate_chi_problem
 from .linear_regression import generate_regression_problem
 from .foundations import generate_eda_graph_compare_problem, generate_eda_graph_single_problem
@@ -77,8 +78,10 @@ def _normalize_context_text(text: Any) -> str:
 def _normalize_plan_text(text: str) -> str:
     value = _clean(text)
     value = re.sub(r"(?<=[a-z0-9])-(?=[a-z])", " ", value)
-    value = value.replace(",", "")
+    value = value.replace("×", "*").replace("·", "*")
+    value = re.sub(r"(?<=\d),(?=\d{3}\b)", "", value).replace(",", "")
     value = re.sub(r"\s*(<=|>=|<|>)\s*", r" \1 ", value)
+    value = re.sub(r"\s*\*\s*", " * ", value)
     value = re.sub(r"(?<=\d)%(?=[a-z])", "% ", value)
     return re.sub(r"\s+", " ", value).strip()
 
@@ -229,6 +232,10 @@ def _condition_numbers(topic: str, data: Dict[str, Any]) -> List[float]:
     return numbers
 
 
+def _strip_true(description: str) -> str:
+    return re.sub(r"^\s*the\s+true\s+", "", str(description), flags=re.IGNORECASE)
+
+
 def _extended_exemplar(data: Dict[str, Any]) -> Dict[str, str]:
     kind = data["frq_kind"]
     procedure = data["procedure_name"]
@@ -308,7 +315,7 @@ def _extended_exemplar(data: Dict[str, Any]) -> Dict[str, str]:
         do = f"df = {data['df']}; Interval bounds: L = {lower:.4f}, U = {upper:.4f}."
         conclude = (
             f"We are {data['conf_level']:g}% confident that the interval from "
-            f"{lower:.4f} to {upper:.4f} captures the true {description}."
+            f"{lower:.4f} to {upper:.4f} captures the true {_strip_true(description)}."
         )
     else:
         do = (
@@ -385,7 +392,7 @@ def _exemplar(topic: str, data: Dict[str, Any], procedure: str) -> Dict[str, str
         )
         conclude = (
             f"We are {confidence}% confident that the interval from {data['ci_lower']:.4f} "
-            f"to {data['ci_upper']:.4f} captures the true {context}."
+            f"to {data['ci_upper']:.4f} captures the true {_strip_true(context)}."
         )
     return {"state": state, "plan": plan, "do": do, "conclude": conclude}
 
@@ -419,11 +426,12 @@ def generate_frq_problem(topic: str, reading_difficulty: str = "standard") -> Di
         )
         analysis_topic = source_topic
     else:
-        problem = (
-            generate_ht_problem(source_topic)
-            if source_topic.startswith("ht_")
-            else generate_ci_problem(source_topic)
-        )
+        with no_condition_violations():
+            problem = (
+                generate_ht_problem(source_topic)
+                if source_topic.startswith("ht_")
+                else generate_ci_problem(source_topic)
+            )
         analysis_topic = source_topic if source_topic.startswith("ht_") else f"ci_{source_topic}"
     data = dict(problem.get("metadata") or {})
     data["topic"] = analysis_topic
@@ -694,6 +702,7 @@ def _extract_labeled_number(
     text: str,
     label_pattern: str,
     stop_label_pattern: str = "",
+    clause_only: bool = False,
 ) -> Optional[float]:
     separator = r"(?:=|≈|~|:|\bis\b)"
     p_value = r"p[ \t]*[- ]?[ \t]*value|pval"
@@ -709,6 +718,8 @@ def _extract_labeled_number(
         ):
             continue
         expression = text[match.end():]
+        if clause_only:
+            expression = re.split(r"[;\n]|\.(?:\s|$)", expression, maxsplit=1)[0]
         stop = (
             rf"|\b(?:{stop_label_pattern})[ \t]*{separator}"
             rf"|(?=\b(?:{stop_label_pattern})\b)\b(?:{p_value})[ \t]+"
@@ -728,8 +739,8 @@ def _extract_labeled_number(
 
 def _parse_interval_bounds(text: str) -> Tuple[Optional[float], Optional[float]]:
     text = _normalize_do_text(text)
-    lower = _extract_labeled_number(text, "L", r"U|df")
-    upper = _extract_labeled_number(text, "U", "df")
+    lower = _extract_labeled_number(text, "L", r"U|df", clause_only=True)
+    upper = _extract_labeled_number(text, "U", "df", clause_only=True)
     if lower is not None and upper is not None:
         return lower, upper
 
@@ -835,8 +846,19 @@ def _has_statistical_signal(text: str) -> bool:
     ))
 
 
+def _has_interval_attempt(text: str, context_words: List[str]) -> bool:
+    normalized = _clean(text)
+    has_bounds = all(bound is not None for bound in _parse_interval_bounds(normalized))
+    interprets = bool(re.search(r"\bconfiden(?:t|ce)\b", normalized)) and _interprets_interval(normalized)
+    context = _matches_context(normalized, context_words) or bool(re.search(
+        r"\b(?:true|population)\b", normalized
+    ))
+    return has_bounds and interprets and context
+
+
 def _gate_partial_credit(
-    results: Dict[str, Dict[str, str]], has_attempt: bool, submitted_text: str
+    results: Dict[str, Dict[str, str]], has_attempt: bool, submitted_text: str,
+    is_test: bool = True,
 ) -> None:
     if has_attempt:
         return
@@ -850,6 +872,9 @@ def _gate_partial_credit(
             section["feedback"] = (
                 "Show a statistical decision about H₀ or a numeric P-value-versus-α comparison, "
                 "then connect it to the scenario or statistical evidence."
+                if is_test else
+                "Show the interval bounds and interpret them with the confidence level "
+                "and the population parameter in context."
             )
 
 
@@ -878,10 +903,12 @@ def _parse_do_results(
                 )
             return result
         lower, upper = _parse_interval_bounds(do_text)
+        df_match = re.search(r"\bdf\b[^\n]*", do_text)
+        df_clause = re.split(r";|\.(?:\s|$)", df_match.group(0))[0] if df_match else ""
         return {
             "lower": lower,
             "upper": upper,
-            "df": _extract_labeled_number(do_text, "df"),
+            "df": _extract_labeled_number(df_clause, "df"),
         }
 
     if topic.startswith("ht_"):
@@ -1130,6 +1157,11 @@ def _has_number_near_marker(
     return _number_near_pattern(text, number, marker, tolerance=tolerance)
 
 
+_INDEPENDENCE_MARKER = (
+    r"(?:10\s*%|10\s*percent|0\.10?(?![\d])|10\s+times|ten\s+times|10\s*\*|\*\s*10\b|<=)"
+)
+
+
 def _ten_percent_ok(
     text: str,
     sample_sizes: List[float],
@@ -1137,11 +1169,13 @@ def _ten_percent_ok(
 ) -> bool:
     if not sample_sizes or len(sample_sizes) != len(population_sizes):
         return False
-    percent_marker = r"(?:10\s*%|10\s*percent|0\.10|10\s+times|ten\s+times)"
-    if not re.search(percent_marker, text):
+    if not re.search(_INDEPENDENCE_MARKER, text):
         return False
     return all(
-        _contains_number(text, sample_size)
+        (
+            _contains_number(text, sample_size)
+            or _contains_number(text, sample_size * 10)
+        )
         and (
             _contains_number(text, population_size)
             or _contains_number(text, population_size * 0.1)
@@ -1484,6 +1518,11 @@ def _evaluate_extended_frq(
             and abs(conclusion_lower - do_results["lower"]) <= 0.01
             and abs(conclusion_upper - do_results["upper"]) <= 0.01
         )
+        bounds_match = bounds_match or (
+            conclusion_lower is not None and conclusion_upper is not None
+            and abs(conclusion_lower - float(data["ci_lower"])) <= 0.01
+            and abs(conclusion_upper - float(data["ci_upper"])) <= 0.01
+        )
         confidence = float(data["conf_level"])
         confidence_ok = (
             _contains_number(conclude, confidence, 0.01)
@@ -1606,7 +1645,10 @@ def _evaluate_extended_frq(
     )
     submitted_text = "\n".join((state, plan, do_text, conclude, procedure))
     _gate_partial_credit(
-        results, _has_statistical_attempt(submitted_text, data, context_words), submitted_text
+        results,
+        _has_statistical_attempt(submitted_text, data, context_words)
+        if is_test else _has_interval_attempt(submitted_text, context_words),
+        submitted_text, is_test,
     )
     overall = _grade([item["score_code"] == "E" for item in results.values()])
     try:
@@ -1724,7 +1766,7 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         for size in sample_sizes
     )
     random_ok = bool(re.search(random_marker, normalized_plan)) and random_evidence
-    independence_marker = r"(?:10\s*%|10\s*percent|0\.10|10\s+times|ten\s+times)"
+    independence_marker = _INDEPENDENCE_MARKER
     independence_ok = bool(sample_sizes) and all(
         _number_near_pattern(normalized_plan, float(size), independence_marker)
         or _number_near_pattern(normalized_plan, float(size) * 10, independence_marker)
@@ -1753,9 +1795,12 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         model_ok = counts_ok
     else:
         numeric_conditions_ok = sample_numbers_ok
+        large_sample = bool(sample_sizes) and all(float(size) >= 30 for size in sample_sizes)
         model_ok = any(
             word in normalized_plan
             for word in ("normal", "clt", "central limit", "approximately bell")
+        ) or bool(re.search(r"no (?:strong )?(?:skew\w*|outliers?)", normalized_plan)) or (
+            large_sample and bool(re.search(r"\bn\d?\s*>=\s*30\b|>=\s*30\b", normalized_plan))
         )
     checks_claimed = random_ok and independence_ok and model_ok
     plan_code = _grade([procedure_ok, checks_claimed, numeric_conditions_ok])
@@ -1851,6 +1896,11 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
             and abs(conclusion_lower - entered_lower) <= 0.01
             and abs(conclusion_upper - entered_upper) <= 0.01
         )
+        bounds_match = bounds_match or (
+            conclusion_lower is not None and conclusion_upper is not None
+            and abs(conclusion_lower - float(data["ci_lower"])) <= 0.01
+            and abs(conclusion_upper - float(data["ci_upper"])) <= 0.01
+        )
         confidence_ok = _contains_number(conclude, confidence, 0.01)
         confidence_word_ok = bool(re.search(r"\bconfident\b|\bconfidence\b", conclude))
         captures = _interprets_interval(conclude)
@@ -1917,8 +1967,12 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         results, data, combined_setup_text, conclude, do_results, parameter, topic.startswith("ht_")
     )
     submitted_text = "\n".join((state, plan, do_text, conclude, procedure))
+    is_test = topic.startswith("ht_")
     _gate_partial_credit(
-        results, _has_statistical_attempt(submitted_text, data, context_words), submitted_text
+        results,
+        _has_statistical_attempt(submitted_text, data, context_words)
+        if is_test else _has_interval_attempt(submitted_text, context_words),
+        submitted_text, is_test,
     )
     overall = _grade([item["score_code"] == "E" for item in results.values()])
     try:

@@ -536,7 +536,12 @@ function getTaskTopics(task) {
 
 function updateCurrentTopicName() {
     const topicName = document.getElementById('current-skill-name');
-    const topic = getTopicEntry(state.selectedTopic);
+    const activeTopicId = [
+        state.selectedTopic !== 'random' ? state.selectedTopic : null,
+        currentProblem?.data?.topic, currentProblem?.topic_id, currentProblem?.topic
+    ].find(candidate => typeof candidate === 'string' && candidate && getTopicEntry(candidate)) ||
+        state.selectedTopic;
+    const topic = getTopicEntry(activeTopicId);
     const hasUnresolvedProcedureStep = currentProblem?.steps?.some((step, index) => {
         const stepContent = [
             step.label,
@@ -558,7 +563,7 @@ function updateCurrentTopicName() {
     });
     const title = hasUnresolvedProcedureStep
         ? 'Inference Procedure Selection'
-        : topic?.title || LEGACY_TOPIC_TITLES[state.selectedTopic] || 'All Normal Types (Mixed)';
+        : topic?.title || LEGACY_TOPIC_TITLES[activeTopicId] || LEGACY_TOPIC_TITLES[state.selectedTopic] || 'All Normal Types (Mixed)';
     if (topicName) topicName.textContent = title;
     updateActiveLevelBadge();
 }
@@ -3166,6 +3171,17 @@ function getStageControlElements(stageIndex, step) {
     return Array.from(new Set([...inStageBox, ...byDefinition].filter(Boolean)));
 }
 
+function updateAttemptsBadge(el, used, max) {
+    if (!el) return;
+    const remaining = Math.max(0, max - used);
+    el.textContent = `Attempts remaining: ${remaining} of ${max}`;
+    el.classList.toggle('attempts-badge-empty', remaining === 0);
+}
+
+function getFrqMaxAttempts() {
+    return activeTaskState.active && activeTaskState.frqRetryMode === 'one_shot' ? 1 : 2;
+}
+
 function getAllowedStepAttempts(step) {
     const configuredLimit = Number(activeTaskState.currentBlock?.max_step_attempts);
     if (Number.isInteger(configuredLimit) && configuredLimit >= 1 && configuredLimit <= 5) {
@@ -3493,6 +3509,12 @@ function renderFullFrqUI(container) {
     checklist.textContent = currentProblem.type === 'frq_eda_graphs'
         ? 'Step Blueprint: Describe shape and unusual features, center, spread, and context.'
         : 'Step Blueprint: State the parameter and question; plan the procedure and conditions; show calculations; conclude in context.';
+    const frqAttempts = document.createElement('div');
+    frqAttempts.id = 'frq-attempts-badge';
+    frqAttempts.className = 'attempts-badge frq-attempts-badge';
+    frqAttempts.setAttribute('aria-live', 'polite');
+    updateAttemptsBadge(frqAttempts, currentFrqAttemptCount, getFrqMaxAttempts());
+    container.appendChild(frqAttempts);
     container.appendChild(checklist);
     updateFrqGuidance();
     const toolbarRow = document.createElement('div');
@@ -3633,6 +3655,8 @@ async function submitFullFrqResponse() {
         if (!response.ok) throw new Error(result.detail || `FRQ evaluation failed (${response.status}).`);
         currentFrqAttemptCount += 1;
         currentFrqEvaluation = result;
+        updateAttemptsBadge(document.getElementById('frq-attempts-badge'),
+            currentFrqAttemptCount, getFrqMaxAttempts());
         updateFrqGuidance();
         feedback.replaceChildren();
         const rubric = document.createElement('div');
@@ -3783,6 +3807,13 @@ function renderMultiStageUI(topic) {
         const status = document.createElement('span');
         status.id = `stage-status-${idx}`;
         header.appendChild(status);
+        const attemptsBadge = document.createElement('span');
+        attemptsBadge.id = `stage-attempts-${idx}`;
+        attemptsBadge.className = 'attempts-badge';
+        attemptsBadge.setAttribute('aria-live', 'polite');
+        header.appendChild(attemptsBadge);
+        updateAttemptsBadge(attemptsBadge, currentStepAttemptStates[idx]?.attemptsUsed || 0,
+            currentStepAttemptStates[idx]?.maxAttempts || 1);
 
         const inputRow = document.createElement('div');
         inputRow.className = `input-row stage-input-row${step.full_width || step.input_type === 'cloze' ? ' full-width' : ''}`;
@@ -4334,6 +4365,8 @@ async function submitStage(idx) {
     if (stepState.firstAttemptCorrect === null) {
         stepState.firstAttemptCorrect = isCorrect;
     }
+    updateAttemptsBadge(document.getElementById(`stage-attempts-${idx}`),
+        stepState.attemptsUsed, stepState.maxAttempts);
     const statusEl = document.getElementById(`stage-status-${idx}`);
     const box = document.getElementById(`stage-box-${idx}`);
     const revealEl = document.getElementById(`stage-reveal-${idx}`);
@@ -4530,12 +4563,16 @@ function updateStageBlueprint(idx, topic) {
     const existingGuidance = [step.blueprint, step.formula]
         .find(value => typeof value === 'string' && value.trim());
     const topicBlueprint = stepBlueprint(modelTopic, label || '', stepMetadata);
-    const formulaText = (/eda_graph(?:s|_single|_compare)|drill_graph_|eda_variables/.test(modelTopic)
+    const isInterpretStep = /interpret/.test(`${label} ${stepMetadata}`.toLowerCase()) &&
+        /(?:^|[\s_])ci_|frq_ci_|interval/.test(modelTopic);
+    const formulaText = (isInterpretStep || /eda_graph(?:s|_single|_compare)|drill_graph_|eda_variables/.test(modelTopic)
         ? topicBlueprint : existingGuidance || topicBlueprint || step.hint) ||
         (getStageInputDefinitions(step).some(isSelectDefinition)
             ? 'Identify the choice that fits the step and the scenario.'
             : 'Identify the quantities and procedure needed for this step.');
-    const variables = stepBlueprintVariables(modelTopic, label || '', stepMetadata);
+    const variables = /interpret/.test(`${label} ${stepMetadata}`.toLowerCase())
+        ? [['C%', 'Confidence level'], ['Parameter', 'Population parameter in context'], ['(L, U)', 'Lower-to-upper interval bounds']]
+        : stepBlueprintVariables(modelTopic, label || '', stepMetadata);
     if (!formulaText && !variables.length) return;
 
     const blueprint = document.createElement('section');
@@ -4682,7 +4719,13 @@ function stepBlueprint(topic, label, stepMetadata = '') {
         return 'Large Counts: all expected counts Eᵢ ≥ 5; GOF: df = k − 1, Eᵢ = n·pᵢ; Two-Way: df = (r − 1)(c − 1), E = (Row Total × Col Total) / N; χ² = ∑(O − E)² / E.';
     }
     if (/(?:^|[\s_])(?:ci|ht)_|frq_(?:ci|ht)_/.test(topicText)) {
+        if (/interpret/.test(details)) {
+            return 'Include: Confidence level (C%), parameter in context, and lower-to-upper interval bounds — never "probability".';
+        }
         if (/conditions/.test(details)) {
+            if (isMeanProcedure(topicText)) {
+                return 'Conditions: Random sample/assignment; 10% Condition: n ≤ 0.10N; Normality: population is approximately normal, or n ≥ 30 (CLT), or no strong skewness/outliers in the sample; use df = n − 1.';
+            }
             return 'Conditions: Random sample/assignment; 10% Condition: n ≤ 0.10N; Large Counts: np ≥ 10 and n(1 − p) ≥ 10; or CLT: n ≥ 30.';
         }
         if (/hypotheses/.test(details)) {
@@ -4741,6 +4784,10 @@ function stepBlueprint(topic, label, stepMetadata = '') {
     if (/expected value|standard deviation/.test(details)) return 'μ_X = E(X) = ∑x·P(X = x); σ_X = √[∑(x − μ_X)²·P(X = x)].';
     if (/correlation|r.squared/.test(details)) return 'R² = r²; r is the correlation and R² is the proportion of response variability explained by the linear model.';
     return '';
+}
+
+function isMeanProcedure(topicText) {
+    return /mean|matched|paired|_t(?:_|$)|t_/.test(topicText) && !/prop/.test(topicText);
 }
 
 function stepBlueprintVariables(topic, label, stepMetadata = '') {
@@ -4804,7 +4851,9 @@ function stepBlueprintVariables(topic, label, stepMetadata = '') {
             return [['θ', 'Population parameter'], ['θ₀', 'Null value'], ['H₀', 'Null hypothesis']];
         }
         return /conditions/.test(details)
-            ? [['n', 'Sample size'], ['N', 'Population size'], ['p̂', 'Sample proportion']]
+            ? (isMeanProcedure(topicText)
+                ? [['n', 'Sample size'], ['N', 'Population size'], ['s / df', 'Sample standard deviation / degrees of freedom (n − 1)']]
+                : [['n', 'Sample size'], ['N', 'Population size'], ['p̂', 'Sample proportion']])
             : [['SE', 'Standard error'], ['z / t', 'Standardized statistic'], ['df', 'Degrees of freedom']];
     }
     if (/reg_/.test(topicText)) {

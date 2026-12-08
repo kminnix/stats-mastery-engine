@@ -18,14 +18,9 @@ _SMALL_NUMBERS = {
 ADVANCED_OPENERS = (
     "A prior-quarter pilot recorded 18 observations from a separate group.",
     "A regional benchmark covered 24 districts, rather than the sample described here.",
-    "Historical baselines for this outcome were recorded three years earlier.",
-    "The equipment specification lists a nominal capacity of 75 units, not a study result.",
-    "An archival record summarizes 12 earlier cases from a different collection.",
     "An earlier survey wave drew 31 responses from a separate group.",
     "A planning estimate was prepared before data collection and refers to a broader population.",
     "A nearby site reported measurements under a different protocol.",
-    "A prior-year report tracked a related outcome using another sample.",
-    "A preliminary calibration run used 10 readings before these data were recorded.",
     "A regional planning file includes figures from a separate collection period.",
     "An earlier protocol review summarized results from another study.",
 )
@@ -296,7 +291,14 @@ def apply_reading_difficulty(
                     f"{formatted_population_sizes} eligible units."
                 )
 
-    if problem_type in _MEAN_TYPES and sample_sizes and min(sample_sizes) < 30:
+    already_states_normality = re.search(
+        r"skew|outlier|no extreme|roughly symmetric|approximately normal",
+        prompt, flags=re.IGNORECASE,
+    )
+    if (
+        problem_type in _MEAN_TYPES and sample_sizes and min(sample_sizes) < 30
+        and not already_states_normality
+    ):
         if "matched_pairs" in problem_type:
             prompt += (
                 " A plot of the paired differences is roughly symmetric, with no extreme values."

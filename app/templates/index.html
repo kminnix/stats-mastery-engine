@@ -468,8 +468,12 @@
             window.currentUser?.id === userId &&
             (window.currentUserRole === 'teacher') === isTeacher &&
             (!isTeacher || (select?.value || '') === selectedClassId);
+        window.practiceTasksCache[cacheKey] = entry;
         const request = (async () => {
             try {
+                if (!window.currentSession?.access_token) {
+                    throw new Error('Your session has expired. Please sign in again.');
+                }
                 if (isTeacher) {
                     const query = selectedClassId
                         ? `?class_id=${encodeURIComponent(selectedClassId)}`
@@ -524,7 +528,6 @@
             }
         })();
         entry.pending = request;
-        window.practiceTasksCache[cacheKey] = entry;
         return request;
     }
     function onTeacherPracticeClassChanged() {
@@ -574,11 +577,11 @@
             });
             const data = await res.json();
             if (res.ok) {
+                window.practiceTasksCache = Object.create(null);
                 if (feedback) {
                     feedback.style.color = '#15803d';
                     feedback.textContent = data.message || 'You joined the class.';
                 }
-                window.practiceTasksCache = Object.create(null);
                 closeJoinModal();
                 await fetchStudentTasks(true);
             } else {

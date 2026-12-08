@@ -3,6 +3,11 @@ import random
 from statistics import mean, median, stdev
 from typing import Any, Dict, Optional
 
+MEAN_LESS = "less than the median (skewed left or low outlier)"
+MEAN_GREATER = "greater than the median (skewed right or high outlier)"
+MEAN_EQUAL = "roughly equal to the median"
+MEAN_EFFECT_CHOICES = [MEAN_LESS, MEAN_GREATER, MEAN_EQUAL]
+
 
 def _field(field_id: str, label: str, value: float,
            tolerance: float = 0.005) -> Dict[str, Any]:
@@ -202,13 +207,13 @@ def _generate_eda_graph_problem(
             first["name"] if all(first[key] > second[key] for key in ("q1", "median", "q3"))
             else second["name"]
         )
-        mean_effect = "pulled lower than the median" if first["shape"] == "Skewed left" else "pulled higher than the median"
+        mean_effect = MEAN_LESS if first["shape"] == "Skewed left" else MEAN_GREATER
         steps.append({
             "step_num": 3, "label": "Context and Outlier Effect:", "input_type": "cloze",
             "components": [
                 _select_component("eda-graph-higher-quartiles", "Higher quartiles and median", choices, higher_quartiles),
                 _select_component("eda-graph-mean-effect", "Effect on mean",
-                                  ["pulled lower than the median", "pulled higher than the median", "roughly equal to the median"], mean_effect),
+                                  MEAN_EFFECT_CHOICES, mean_effect),
                 _select_component("eda-graph-sd-effect", "SD after removing the outlier",
                                   ["decreases", "increases", "stays the same"], "decreases"),
             ],
@@ -235,15 +240,15 @@ def _generate_eda_graph_problem(
             stats_hint = "Read the median and quartiles from the plot; include any outlier when finding the range."
         steps.append(_step(2, "Read Center and Spread from the Plot:", fields, stats_hint))
         mean_effect = {
-            "Skewed right": "pulled higher than the median",
-            "Skewed left": "pulled lower than the median",
-            "Roughly symmetric": "roughly equal to the median",
+            "Skewed right": MEAN_GREATER,
+            "Skewed left": MEAN_LESS,
+            "Roughly symmetric": MEAN_EQUAL,
         }[first["shape"]]
         steps.append({
             "step_num": 3, "label": "Interpret Shape and Resistance in Context:", "input_type": "cloze",
             "components": [
                 _select_component("eda-graph-mean-effect", "Mean relative to median",
-                                  ["pulled lower than the median", "pulled higher than the median", "roughly equal to the median"], mean_effect),
+                                  MEAN_EFFECT_CHOICES, mean_effect),
                 _select_component("eda-graph-sd-effect", "SD if the outlier is removed",
                                   ["a decrease", "an increase", "no change", "not applicable: no outlier"],
                                   "a decrease" if first["outliers"] else "not applicable: no outlier"),
@@ -270,10 +275,13 @@ def _generate_eda_graph_problem(
     )
     for group in groups:
         if group["outliers"]:
-            direction = "higher" if group["shape"] == "Skewed right" else "lower"
+            if group["shape"] == "Skewed right":
+                reason = "Because the distribution is skewed right (or has a high outlier), the mean is greater than the median"
+            else:
+                reason = "Because the distribution is skewed left (or has a low outlier), the mean is less than the median"
             solution += (
-                f"<p>For {group['name']}, the outlier pulls the mean {direction} than the median; "
-                "removing it decreases the standard deviation.</p>"
+                f"<p>For {group['name']}: {reason}; "
+                "removing the outlier decreases the standard deviation.</p>"
             )
         else:
             solution += (

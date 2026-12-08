@@ -5,7 +5,7 @@ import statistics
 import unittest
 from unittest.mock import patch
 
-from app.engine.foundations import generate_foundations_problem
+from app.engine.foundations import MEAN_GREATER, MEAN_LESS, generate_foundations_problem
 from app.engine.input_types import tag_problem_input_types
 from app.engine.study_design import (
     _SCENARIOS,
@@ -84,8 +84,8 @@ class FoundationsTests(unittest.TestCase):
                             effects = {component["id"]: component["expected"][0]
                                        for component in problem["steps"][2]["components"]}
                             expected_mean = ("roughly equal to the median" if symmetric
-                                             else "pulled lower than the median" if reverse
-                                             else "pulled higher than the median")
+                                             else MEAN_LESS if reverse
+                                             else MEAN_GREATER)
                             self.assertEqual(effects["eda-graph-mean-effect"], expected_mean)
                             if single:
                                 self.assertEqual(effects["eda-graph-sd-effect"],

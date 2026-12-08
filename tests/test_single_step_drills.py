@@ -241,16 +241,36 @@ class SingleStepDrillTests(unittest.TestCase):
                     self.assertEqual([step["step_num"] for step in steps], list(range(1, len(steps) + 1)))
                     condition = steps[2 if is_test else 0]
                     self.assertEqual(condition["label"], "Check Conditions:")
-                    self.assertIn("ten times", problem["prompt"])
                     components = {component["id"]: component for component in condition["components"]}
+                    violation = problem["metadata"].get("conditions_violation")
+                    expected = components["inference-conditions"]["expected"][0]
+                    self.assertEqual(expected.startswith("Met"), violation is None)
+                    if violation is None:
+                        self.assertIn("ten times", problem["prompt"])
                     self.assertIn("procedure-name", components)
                     self.assertIn("inference-conditions", components)
                     if "prop" in topic:
                         self.assertEqual(len(components), 3)
-                        self.assertGreaterEqual(components["inference-min-count"]["expected"][0], 10)
+                        if violation is None:
+                            self.assertGreaterEqual(components["inference-min-count"]["expected"][0], 10)
+                        if violation == "counts":
+                            self.assertLess(components["inference-min-count"]["expected"][0], 10)
                     else:
                         self.assertEqual(len(components), 2)
-                        self.assertIn("approximately normal", problem["prompt"])
+                        if violation is None:
+                            self.assertIn("approximately normal", problem["prompt"])
+
+    def test_condition_checks_mix_in_not_met_scenarios(self):
+        topics = ["prop_z", "prop_z_2samp", "mean_t", "mean_t_2samp", "ht_prop_z", "ht_mean_t"]
+        for topic in topics:
+            problems = [
+                generate_ht_problem(topic) if topic.startswith("ht_") else generate_ci_problem(topic)
+                for _ in range(300)
+            ]
+            share = sum(1 for item in problems if item["metadata"].get("conditions_violation")) / 300
+            with self.subTest(topic=topic):
+                self.assertGreater(share, 0.2)
+                self.assertLess(share, 0.5)
 
     def test_specific_combined_drills(self):
         conditional = main.generate_single_step("prob_conditional")["steps"][0]

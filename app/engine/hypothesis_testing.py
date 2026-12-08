@@ -4,7 +4,10 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from scipy.stats import norm, t
-from .inference_conditions import add_inference_conditions, procedure_name_component
+from .inference_conditions import (
+    SMALL_COUNT_SAMPLE_SIZES, add_inference_conditions, choose_small_counts,
+    procedure_name_component,
+)
 from .reading_difficulty import apply_reading_difficulty
 
 
@@ -574,6 +577,10 @@ def generate_one_sample_prop_z_test() -> Dict[str, Any]:
     p0 = random.choice([0.2, 0.25, 0.4, 0.5, 0.6, 0.75])
     n = random.choice([50, 80, 100, 150, 200])
     x = random.randint(0, n)
+    if choose_small_counts():
+        n = random.choice(SMALL_COUNT_SAMPLE_SIZES)
+        p0 = random.choice([0.2, 0.25, 0.75])
+        x = random.randint(0, n)
     phat = x / n
     se0 = math.sqrt(p0 * (1 - p0) / n)
     z_stat = (phat - p0) / se0
@@ -773,6 +780,9 @@ def generate_two_sample_prop_z_test() -> Dict[str, Any]:
     n2 = random.choice([100, 150, 200, 250, 300])
     x1 = random.randint(int(0.15 * n1), int(0.85 * n1))
     x2 = random.randint(int(0.15 * n2), int(0.85 * n2))
+    if choose_small_counts():
+        n1, n2 = random.choice(SMALL_COUNT_SAMPLE_SIZES), random.choice(SMALL_COUNT_SAMPLE_SIZES)
+        x1, x2 = random.randint(3, 8), random.randint(3, 9)
     p1_hat, p2_hat = x1 / n1, x2 / n2
     pooled = (x1 + x2) / (n1 + n2)
     se = math.sqrt(pooled * (1 - pooled) * (1 / n1 + 1 / n2))

@@ -1,7 +1,9 @@
 ﻿import random
 import math
 from scipy.stats import norm, t
-from .inference_conditions import add_inference_conditions
+from .inference_conditions import (
+    SMALL_COUNT_SAMPLE_SIZES, add_inference_conditions, choose_small_counts,
+)
 from .reading_difficulty import apply_reading_difficulty
 
 
@@ -432,6 +434,9 @@ def generate_proportion_z_interval():
     scenario = random.choice(PROPORTION_SCENARIOS)
     n = random.choice([100, 150, 200, 250, 400, 500])
     p_true = random.uniform(0.25, 0.75)
+    if choose_small_counts():
+        n = random.choice(SMALL_COUNT_SAMPLE_SIZES)
+        p_true = random.choice([0.05, 0.1, 0.15, 0.85, 0.9])
     x = int(round(n * p_true))
     phat = round(x / n, 4)
     qhat = round(1.0 - phat, 4)
@@ -633,6 +638,9 @@ def generate_two_sample_prop_z_interval():
     n2 = random.choice([100, 150, 200, 250, 300])
     x1 = random.randint(int(n1 * 0.2), int(n1 * 0.8))
     x2 = random.randint(int(n2 * 0.2), int(n2 * 0.8))
+    if choose_small_counts():
+        n1, n2 = random.choice(SMALL_COUNT_SAMPLE_SIZES), random.choice(SMALL_COUNT_SAMPLE_SIZES)
+        x1, x2 = random.randint(3, 8), random.randint(3, 9)
     p1_hat = x1 / n1
     p2_hat = x2 / n2
     difference = p1_hat - p2_hat
