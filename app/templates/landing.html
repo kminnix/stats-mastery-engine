@@ -368,6 +368,19 @@
                     console.error("Profile lookup error:", error);
                 }
 
+                try {
+                    const { data: sessionData } = await supabaseClient.auth.getSession();
+                    const accessToken = sessionData?.session?.access_token;
+                    if (accessToken) {
+                        const check = await fetch('/api/admin/check', { headers: { Authorization: `Bearer ${accessToken}` } });
+                        if (check.ok && (await check.json()).is_creator === true) {
+                            document.getElementById('loading-msg').innerText = "Routing to Admin Hub...";
+                            window.location.href = '/admin';
+                            return;
+                        }
+                    }
+                } catch (_) { /* non-creators and network errors fall through to normal routing */ }
+
                 const role = data?.role;
 
                 if (role === 'teacher') {

@@ -59,7 +59,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "227"
+STATIC_VERSION = "228"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -1122,6 +1122,20 @@ async def serve_teacher_dashboard(request: Request):
         name="teacher.html",
         context={
             "supabase_url": SUPABASE_URL, 
+            "supabase_key": SUPABASE_KEY,
+            "v": STATIC_VERSION,
+            "static_version": STATIC_VERSION
+        }
+    )
+
+@app.get("/admin", response_class=HTMLResponse)
+async def serve_admin_hub(request: Request):
+    """Creator hub shell; the page and its APIs enforce creator access."""
+    return templates.TemplateResponse(
+        request=request,
+        name="admin.html",
+        context={
+            "supabase_url": SUPABASE_URL,
             "supabase_key": SUPABASE_KEY,
             "v": STATIC_VERSION,
             "static_version": STATIC_VERSION
@@ -2255,13 +2269,17 @@ def get_service_supabase() -> Client:
     return create_client(SUPABASE_URL, service_key)
 
 def verify_creator_access(authorization: Optional[str]) -> Any:
+    """Strict creator check: Bearer JWT verified by Supabase Auth, then UID allowlist (email fallback only if configured)."""
     _, user = verify_student_session(authorization)
     allowed_ids = {v.strip() for v in os.getenv("CREATOR_USER_IDS", "").split(",") if v.strip()}
     allowed_emails = {v.strip().lower() for v in os.getenv("CREATOR_EMAILS", "").split(",") if v.strip()}
-    email = (getattr(user, "email", "") or "").lower()
-    if user.id not in allowed_ids and email not in allowed_emails:
-        raise HTTPException(status_code=403, detail="Forbidden: Creator access required")
-    return user
+    user_id = str(getattr(user, "id", "") or "")
+    email = (getattr(user, "email", "") or "").strip().lower()
+    if user_id and user_id in allowed_ids:
+        return user
+    if allowed_emails and email and email in allowed_emails:
+        return user
+    raise HTTPException(status_code=403, detail="Forbidden: Creator access required")
 
 def _optional_feedback_user(authorization: Optional[str]) -> Any:
     if not authorization or not authorization.startswith("Bearer "):
@@ -2440,6 +2458,51 @@ async def resolve_teacher_feedback(report_id: str, payload: TeacherFeedbackActio
 @app.post("/api/teacher/feedback/{report_id}/escalate")
 async def escalate_teacher_feedback(report_id: str, payload: TeacherFeedbackActionPayload, authorization: Optional[str] = Header(None)):
     return _teacher_feedback_transition(report_id, "escalated", payload, authorization)
+
+@app.get("/api/admin/check")
+async def admin_check(authorization: Optional[str] = Header(None)):
+    verify_creator_access(authorization)
+    return {"is_creator": True}
+
+@app.get("/api/admin/overview")
+async def admin_overview(authorization: Optional[str] = Header(None)):
+    verify_creator_access(authorization)
+    overview: Dict[str, Any] = {
+        "has_supabase_url": bool(SUPABASE_URL),
+        "has_publishable_key": bool(SUPABASE_KEY),
+        "has_service_role_key": bool(os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")),
+        "has_creator_uid_allowlist": bool(os.getenv("CREATOR_USER_IDS", "").strip()),
+        "has_creator_email_allowlist": bool(os.getenv("CREATOR_EMAILS", "").strip()),
+        "static_version": STATIC_VERSION,
+        "server_time_utc": datetime.now(timezone.utc).isoformat(),
+        "feedback": None,
+    }
+    try:
+        rows = (
+            get_service_supabase().table("feedback_reports")
+            .select("status, priority, topic_id")
+            .limit(5000)
+            .execute().data or []
+        )
+        active = [r for r in rows if r.get("status") in FEEDBACK_ACTIVE_STATUSES]
+        topics: Dict[str, int] = {}
+        for r in active:
+            if r.get("topic_id"):
+                topics[r["topic_id"]] = topics.get(r["topic_id"], 0) + 1
+        top = sorted(topics.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+        overview["feedback"] = {
+            "total_active": len(active),
+            "critical_count": sum(1 for r in active if r.get("priority") == "critical"),
+            "important_count": sum(1 for r in active if r.get("priority") == "important"),
+            "new_count": sum(1 for r in rows if r.get("status") == "new"),
+            "escalated_count": sum(1 for r in rows if r.get("status") == "escalated"),
+            "pending_teacher_count": sum(1 for r in rows if r.get("status") == "pending_teacher"),
+            "resolved_count": sum(1 for r in rows if r.get("status") == "resolved"),
+            "top_topics": [{"topic_id": t, "count": c} for t, c in top],
+        }
+    except Exception:
+        logging.getLogger(__name__).warning("Admin overview feedback summary unavailable")
+    return overview
 
 @app.get("/api/admin/feedback")
 async def list_admin_feedback(

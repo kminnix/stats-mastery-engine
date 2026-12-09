@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Creator Admin Hub</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #f1f5f9; color: #1e293b; margin: 0; padding: 20px; }
+        .wrap { max-width: 1000px; margin: 0 auto; }
+        h1 { margin: 0 0 4px; font-size: 1.5rem; }
+        h2 { font-size: 1.05rem; margin: 0 0 10px; }
+        .sub { color: #64748b; font-size: 0.85rem; margin-bottom: 16px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 18px; }
+        .launch { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; padding: 14px; border-radius: 10px; }
+        .launch:hover { background: #1d4ed8; }
+        .card { background: #fff; border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+        .row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid #f1f5f9; font-size: 0.9rem; }
+        .ok { color: #15803d; font-weight: 600; } .bad { color: #b91c1c; font-weight: 600; }
+        .badge { background: #fff; color: #1e293b; border-radius: 999px; padding: 1px 9px; font-size: 0.78rem; }
+        .badge.crit { background: #dc2626; color: #fff; }
+        ul { margin: 0; padding-left: 20px; font-size: 0.9rem; line-height: 1.6; }
+        #msg { color: #b91c1c; }
+    </style>
+</head>
+<body>
+<div class="wrap" id="app" hidden>
+    <h1>Creator Admin Hub</h1>
+    <div class="sub">Server time (UTC): <span id="server-time">—</span> · Static v<span id="static-version">—</span></div>
+
+    <h2>Quick-Launch Workspaces</h2>
+    <div class="grid">
+        <a class="launch" href="/admin/feedback" target="_blank" rel="noopener noreferrer">
+            <span>📬 Feedback Triage Inbox</span>
+            <span><span class="badge" id="badge-active">–</span> <span class="badge crit" id="badge-critical">–</span></span>
+        </a>
+        <a class="launch" href="/teacher" target="_blank" rel="noopener noreferrer">📊 Teacher Dashboard</a>
+        <a class="launch" href="/practice" target="_blank" rel="noopener noreferrer">🎓 Student Practice</a>
+        <a class="launch" href="/teacher/assignments/new" target="_blank" rel="noopener noreferrer">📝 Assignment Builder</a>
+    </div>
+
+    <div class="card">
+        <h2>System &amp; Security Configuration</h2>
+        <div id="config"></div>
+    </div>
+
+    <div class="card">
+        <h2>Feedback &amp; Triage Overview</h2>
+        <div id="feedback"></div>
+        <h2 style="margin-top:14px;">Top reported topics</h2>
+        <div id="topics"></div>
+    </div>
+
+    <div class="card">
+        <h2>Security Hardening Reminders</h2>
+        <ul>
+            <li>Keep <code>CREATOR_USER_IDS</code> (immutable Supabase Auth UIDs) as the primary allowlist; use <code>CREATOR_EMAILS</code> only as a fallback.</li>
+            <li>Keep RLS enabled on <code>feedback_reports</code> with no client-facing policies; access only through the API.</li>
+            <li>Restrict <code>SECURITY DEFINER</code> RPC functions: revoke <code>EXECUTE</code> from <code>PUBLIC</code>/<code>anon</code> and grant only to required roles.</li>
+        </ul>
+    </div>
+</div>
+<p id="msg" role="status"></p>
+<script>
+    window.SUPABASE_URL = "{{ supabase_url }}";
+    window.SUPABASE_KEY = "{{ supabase_key }}";
+    const sb = window.supabase && window.SUPABASE_URL ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_KEY) : null;
+
+    const CONFIG_LABELS = [
+        ['has_supabase_url', 'Supabase URL configured'],
+        ['has_publishable_key', 'Publishable key configured'],
+        ['has_service_role_key', 'Service role key configured'],
+        ['has_creator_uid_allowlist', 'Creator UID allowlist configured'],
+        ['has_creator_email_allowlist', 'Creator email allowlist configured (fallback)']
+    ];
+
+    function row(label, valueHtml) {
+        const div = document.createElement('div');
+        div.className = 'row';
+        const l = document.createElement('span');
+        l.textContent = label;
+        const v = document.createElement('span');
+        v.innerHTML = valueHtml;
+        div.append(l, v);
+        return div;
+    }
+
+    function render(o) {
+        document.getElementById('server-time').textContent = o.server_time_utc || '—';
+        document.getElementById('static-version').textContent = o.static_version || '—';
+        const config = document.getElementById('config');
+        CONFIG_LABELS.forEach(([key, label]) =>
+            config.appendChild(row(label, o[key] ? '<span class="ok">✔ Yes</span>' : '<span class="bad">✘ No</span>')));
+
+        const fb = o.feedback;
+        const fbEl = document.getElementById('feedback');
+        const topicsEl = document.getElementById('topics');
+        if (!fb) {
+            fbEl.textContent = 'Feedback summary unavailable.';
+            topicsEl.textContent = '—';
+        } else {
+            document.getElementById('badge-active').textContent = `${fb.total_active} active`;
+            document.getElementById('badge-critical').textContent = `${fb.critical_count} critical`;
+            [['Total active', fb.total_active], ['Critical', fb.critical_count], ['Important', fb.important_count],
+             ['New', fb.new_count], ['Escalated', fb.escalated_count], ['Pending teacher', fb.pending_teacher_count],
+             ['Resolved', fb.resolved_count]].forEach(([label, n]) => {
+                const strong = document.createElement('strong');
+                strong.textContent = Number(n) || 0;
+                fbEl.appendChild(row(label, strong.outerHTML));
+            });
+            if (!fb.top_topics.length) topicsEl.textContent = 'No active topic reports.';
+            fb.top_topics.forEach(t => {
+                const strong = document.createElement('strong');
+                strong.textContent = Number(t.count) || 0;
+                const r = row(t.topic_id, strong.outerHTML);
+                topicsEl.appendChild(r);
+            });
+        }
+        document.getElementById('app').hidden = false;
+    }
+
+    async function init() {
+        if (!sb) { window.location.replace('/'); return; }
+        const { data } = await sb.auth.getSession();
+        if (!data.session) { window.location.replace('/'); return; }
+        let res;
+        try {
+            res = await fetch('/api/admin/overview', { headers: { Authorization: `Bearer ${data.session.access_token}` } });
+        } catch (_) {
+            document.getElementById('msg').textContent = 'Could not reach the server.';
+            return;
+        }
+        if (res.status === 401) { window.location.replace('/'); return; }
+        if (res.status === 403) { window.location.replace('/practice'); return; }
+        if (!res.ok) { document.getElementById('msg').textContent = 'Could not load overview.'; return; }
+        render(await res.json());
+    }
+    init();
+</script>
+</body>
+</html>
