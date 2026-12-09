@@ -59,7 +59,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "228"
+STATIC_VERSION = "232"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -293,10 +293,13 @@ def _coach_formula(topic: str, goal: str, scenario: str = "") -> str:
     if topic in ("between", "left_tail", "right_tail"):
         return "Standardize each boundary using z = (x − μ) / σ, then identify the relevant normal-curve area."
     if "condition" in text:
+        if "independence" in goal.lower() or "10%" in goal.lower():
+            return (
+                "For sampling without replacement, each sample must be at most 10% of its population. "
+                "If the sample size is greater than 10% of the population, the independence condition is not met."
+            )
         if "random" in goal.lower():
             return "Check whether the sampling or assignment method was random."
-        if "independence" in goal.lower() or "10%" in goal.lower():
-            return "For sampling without replacement, compare the sample size with the population size."
         if "chi" in text:
             return "Check the sampling design, independence, and expected counts for the chi-square procedure."
         if is_prop:

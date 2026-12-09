@@ -347,10 +347,16 @@ def _exemplar(topic: str, data: Dict[str, Any], procedure: str) -> Dict[str, str
     sample_sizes = data.get("sample_sizes") or []
     checks = _condition_numbers(topic, data)
     random_text = "The samples were randomly selected or randomly assigned."
-    independence = "For independence, each sample is at most 10% of its population: "
-    independence += "; ".join(
-        f"10 × {int(n)} = {int(10 * n)}" for n in sample_sizes
-    ) + "."
+    if (data.get("metadata") or {}).get("conditions_violation") == "ten_percent":
+        independence = (
+            "The independence condition is not met because the sample size is greater "
+            "than 10% of the population. "
+        )
+    else:
+        independence = "For independence, each sample is at most 10% of its population: "
+        independence += "; ".join(
+            f"10 × {int(n)} = {int(10 * n)}" for n in sample_sizes
+        ) + "."
     if "prop" in topic:
         condition_text = "The success/failure or expected-count checks are " + ", ".join(
             f"{value:g}" for value in checks[len(sample_sizes) * 2:]

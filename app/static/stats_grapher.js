@@ -223,6 +223,66 @@
             q1, q3, iqr: q1 === null ? null : q3 - q1, sorted };
     }
 
+    function parsePastedGrid(event) {
+        const text = event.clipboardData?.getData('text/plain') || '';
+        if (!/[\t,\n]|\s{2,}/.test(text)) return null;
+        const lines = text.replace(/\r\n?/g, '\n').split('\n');
+        while (lines.length && !lines[lines.length - 1]) lines.pop();
+        return lines.map(line => line.split(/\t|,| {2,}/).map(value => value.trim()));
+    }
+
+    function attachGridPaste(input, startRow, startColumn, ensureSize, writeCell, rerender, table) {
+        input.dataset.pasteRow = String(startRow);
+        input.dataset.pasteColumn = String(startColumn);
+        input.addEventListener('paste', event => {
+            const grid = parsePastedGrid(event);
+            if (!grid) return;
+            event.preventDefault();
+            let rowCount = startRow + grid.length;
+            let columnCount = startColumn + Math.max(...grid.map(row => row.length));
+            ensureSize(rowCount, columnCount);
+            let lastRow = startRow, lastColumn = startColumn;
+            grid.forEach((cells, rowOffset) => cells.forEach((value, columnOffset) => {
+                lastRow = startRow + rowOffset;
+                lastColumn = startColumn + columnOffset;
+                writeCell(lastRow, lastColumn, value);
+            }));
+            rerender();
+            update();
+            saveStatsState();
+            table.querySelector(
+                `input[data-paste-row="${lastRow}"][data-paste-column="${lastColumn}"]`
+            )?.focus();
+        });
+    }
+
+    function pasteStatsRows(event, mode, startRow, startColumn, tbody) {
+        const grid = parsePastedGrid(event);
+        if (!grid) return;
+        event.preventDefault();
+        const rows = state.rows[mode];
+        const columnCount = mode === 'one' ? 1 : 2;
+        let lastRow = startRow, lastColumn = startColumn;
+        grid.forEach((cells, rowOffset) => cells.forEach((value, columnOffset) => {
+            const row = startRow + rowOffset;
+            const column = startColumn + columnOffset;
+            if (column >= columnCount) return;
+            while (row >= rows.length) rows.push(mode === 'one' ? [''] : ['', '']);
+            rows[row][column] = value;
+            lastRow = row;
+            lastColumn = column;
+        }));
+        if (rows[rows.length - 1].some(value => value.trim())) {
+            rows.push(mode === 'one' ? [''] : ['', '']);
+        }
+        renderRows();
+        update();
+        saveStatsState();
+        tbody.querySelector(
+            `input[data-paste-row="${lastRow}"][data-paste-column="${lastColumn}"]`
+        )?.focus();
+    }
+
     function renderRows() {
         const tbody = element('stats-data-rows');
         tbody.replaceChildren();
@@ -235,7 +295,12 @@
                 input.type = 'text';
                 input.inputMode = 'decimal';
                 input.value = value;
+                input.dataset.pasteRow = String(rowIndex);
+                input.dataset.pasteColumn = String(column);
                 input.setAttribute('aria-label', `${column ? 'Y' : 'X'} row ${rowIndex + 1}`);
+                input.addEventListener('paste', event => pasteStatsRows(
+                    event, state.mode, rowIndex, column, tbody
+                ));
                 input.addEventListener('input', () => {
                     state.rows[state.mode][rowIndex][column] = input.value;
                     if (input.value.trim() && rowIndex === state.rows[state.mode].length - 1) {
@@ -516,6 +581,10 @@
         return `<label for="inf-${id}">${label}<input id="inf-${id}" type="number" step="any" value="${value}"></label>`;
     }
 
+    function infCountField(id, label) {
+        return `<label for="inf-${id}">${label}<input id="inf-${id}" type="number" step="1"><small>Enter a whole-number count of successes, not a proportion.</small></label>`;
+    }
+
     function infEscape(value) {
         return String(value).replace(/[&<>"']/g, char =>
             ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -549,10 +618,20 @@
                     if (two) fields += groupHeader(1) + infField('mean2', 'x̄₂') + infField('sd2', 's₂') + infField('n2', 'n₂');
                 }
             }
-            if (mean && two) fields += infSelect('pooled', 'Pooled', [['no', 'No (Welch)'], ['yes', 'Yes']]);
+            if (mean && two) {
+                fields += infSelect('pooled', 'Pooled', [['no', 'No (unpooled)'], ['yes', 'Yes']]);
+                fields += infSelect('df-method', 'Degrees of Freedom', [
+                    ['conservative', 'Conservative: min(n₁ - 1, n₂ - 1)'],
+                    ['welch', "Welch's Approximation"]
+                ]);
+            }
         } else if (procedure.includes('prop')) {
-            fields += (two ? groupHeader(0) : '') + infField('x1', two ? 'x₁' : 'x') + infField('n1', two ? 'n₁' : 'n');
-            if (two) fields += groupHeader(1) + infField('x2', 'x₂') + infField('n2', 'n₂');
+            fields += (two ? groupHeader(0) : '') +
+                infCountField('x1', two ? 'x₁ (Number of successes)' : 'x (Number of successes)') +
+                infField('n1', two ? 'n₁' : 'n');
+            if (two) {
+                fields += groupHeader(1) + infCountField('x2', 'x₂ (Number of successes)') + infField('n2', 'n₂');
+            }
             if (test && !two) fields += infField('null', 'p₀', '0.5');
         }
         if (interval) fields += infField('level', 'C-Level', '0.95');
@@ -598,6 +677,13 @@
                 inference.source = event.target.value;
                 renderInference();
             });
+        }
+        if (mean && two) {
+            const updateDfMethodAvailability = () => {
+                element('inf-df-method').disabled = element('inf-pooled').value === 'yes';
+            };
+            element('inf-pooled').addEventListener('change', updateDfMethodAvailability);
+            updateDfMethodAvailability();
         }
         if (procedure.startsWith('dist_') && (procedure === 'dist_normal' || procedure === 'dist_t')) {
             const renderBounds = () => {
@@ -780,7 +866,11 @@
         if (!raw && options.blank !== undefined) return options.blank;
         if (!raw || !numberPattern.test(raw) || !Number.isFinite(Number(raw))) throw new Error(`Enter a finite number for ${label}.`);
         const value = Number(raw);
-        if (options.integer && !Number.isSafeInteger(value)) throw new Error(`${label} must be a whole number.`);
+        if (options.integer && !Number.isSafeInteger(value)) {
+            throw new Error(options.count
+                ? `${label} must be a whole-number count of successes, not a proportion.`
+                : `${label} must be a whole number.`);
+        }
         if (options.min !== undefined && value < options.min) throw new Error(`${label} must be at least ${options.min}.`);
         if (options.max !== undefined && value > options.max) throw new Error(`${label} must be at most ${options.max}.`);
         if (options.positive && value <= 0) throw new Error(`${label} must be positive.`);
@@ -831,6 +921,7 @@
         const entries = [];
         let details = '';
         let heading = '';
+        let dfMethodSummary = '';
         const add = (name, value, group = null) => entries.push([name, value, group]);
         if (procedure.includes('prop') || procedure.includes('samp_t') || procedure.startsWith('linreg')) {
             const two = procedure.startsWith('2');
@@ -838,7 +929,8 @@
             if (procedure.includes('prop')) {
                 const sample = i => {
                     const n = infValue(`n${i}`, `n${i}`, { integer: true, min: 1 });
-                    const x = infValue(`x${i}`, `x${i}`, { integer: true, min: 0, max: n });
+                    const countLabel = two ? `x${i === 1 ? '₁' : '₂'}` : 'x';
+                    const x = infValue(`x${i}`, countLabel, { integer: true, count: true, min: 0, max: n });
                     return { x, n, p: x / n };
                 };
                 const a = sample(1), b = two ? sample(2) : null;
@@ -870,10 +962,17 @@
                     df = a.n + b.n - 2;
                     const variance = ((a.n - 1) * a.sd ** 2 + (b.n - 1) * b.sd ** 2) / df;
                     se = Math.sqrt(variance * (1 / a.n + 1 / b.n));
+                    dfMethodSummary = 'Pooled (equal variances; n₁ + n₂ − 2)';
                 } else {
                     const v1 = a.sd ** 2 / a.n, v2 = b.sd ** 2 / b.n;
                     se = Math.sqrt(v1 + v2);
-                    df = (v1 + v2) ** 2 / (v1 ** 2 / (a.n - 1) + v2 ** 2 / (b.n - 1));
+                    if (element('inf-df-method').value === 'conservative') {
+                        df = Math.min(a.n - 1, b.n - 1);
+                        dfMethodSummary = 'Conservative: min(n₁ − 1, n₂ − 1)';
+                    } else {
+                        df = (v1 + v2) ** 2 / (v1 ** 2 / (a.n - 1) + v2 ** 2 / (b.n - 1));
+                        dfMethodSummary = "Welch's Approximation";
+                    }
                 }
             }
             if (!Number.isFinite(estimate) || !Number.isFinite(se) || (df !== undefined && (!Number.isFinite(df) || df <= 0))) throw new Error('These inputs do not produce finite inference statistics.');
@@ -891,6 +990,7 @@
             }
             add(!interval && procedure.includes('prop') ? 'Standard error (SE₀)' : 'Standard error (SE)', se);
             if (df !== undefined) add('df', df);
+            if (dfMethodSummary) add('Degrees of freedom method', dfMethodSummary);
         } else if (procedure.startsWith('chisq_')) {
             const gof = procedure === 'chisq_gof';
             const raw = gof ? inference.gof : inference.table;
@@ -1136,13 +1236,54 @@
             button.classList.toggle('active', button.dataset.catView === data.view);
         });
 
-        const makeInput = (value, label, onInput, numeric = false) => {
+        const pasteOptions = (oneVariable, row, column) => ({
+            row,
+            column,
+            table: element(oneVariable ? 'stats-cat-one-table' : 'stats-cat-two-table'),
+            ensureSize: (rowCount, columnCount) => {
+                if (oneVariable) {
+                    while (data.one.categories.length < rowCount) {
+                        data.one.categories.push(`Category ${data.one.categories.length + 1}`);
+                        data.one.counts.push('');
+                    }
+                    return;
+                }
+                while (data.rows.length < Math.max(0, rowCount - 1)) {
+                    data.rows.push(`Response ${data.rows.length + 1}`);
+                    data.counts.push(data.columns.map(() => ''));
+                }
+                while (data.columns.length < Math.max(0, columnCount - 1)) {
+                    data.columns.push(`Group ${data.columns.length + 1}`);
+                    data.counts.forEach(values => values.push(''));
+                }
+            },
+            writeCell: (targetRow, targetColumn, value) => {
+                if (oneVariable) {
+                    if (targetColumn === 0) data.one.categories[targetRow] = value;
+                    if (targetColumn === 1) data.one.counts[targetRow] = value;
+                } else if (targetRow === 0 && targetColumn > 0) {
+                    data.columns[targetColumn - 1] = value;
+                } else if (targetRow > 0 && targetColumn === 0) {
+                    data.rows[targetRow - 1] = value;
+                } else if (targetRow > 0 && targetColumn > 0) {
+                    data.counts[targetRow - 1][targetColumn - 1] = value;
+                }
+            }
+        });
+
+        const makeInput = (value, label, onInput, numeric = false, paste = null) => {
             const input = document.createElement('input');
             input.type = 'text';
             input.value = value;
             if (numeric) input.inputMode = 'numeric';
             input.setAttribute('aria-label', label);
             input.addEventListener('input', () => { onInput(input.value); update(); });
+            if (paste) {
+                attachGridPaste(
+                    input, paste.row, paste.column, paste.ensureSize, paste.writeCell,
+                    renderCategories, paste.table
+                );
+            }
             return input;
         };
 
@@ -1156,14 +1297,17 @@
                 categoryCell.appendChild(makeInput(
                     name,
                     `Category ${index + 1} name`,
-                    value => { data.one.categories[index] = value; }
+                    value => { data.one.categories[index] = value; },
+                    false,
+                    pasteOptions(true, index, 0)
                 ));
                 const countCell = row.insertCell();
                 countCell.appendChild(makeInput(
                     data.one.counts[index],
                     `Count for category ${index + 1}`,
                     value => { data.one.counts[index] = value; },
-                    true
+                    true,
+                    pasteOptions(true, index, 1)
                 ));
                 const actionCell = row.insertCell();
                 const remove = document.createElement('button');
@@ -1190,7 +1334,13 @@
         data.columns.forEach((name, col) => {
             const cell = document.createElement('th');
             cell.scope = 'col';
-            const input = makeInput(name, `Group ${col + 1} name`, value => { data.columns[col] = value; });
+            const input = makeInput(
+                name,
+                `Group ${col + 1} name`,
+                value => { data.columns[col] = value; },
+                false,
+                pasteOptions(false, 0, col + 1)
+            );
             input.className = 'stats-var-name';
             cell.appendChild(input);
             header.appendChild(cell);
@@ -1200,7 +1350,13 @@
             const row = body.insertRow();
             const heading = document.createElement('th');
             heading.scope = 'row';
-            const input = makeInput(name, `Response ${rowIndex + 1} name`, value => { data.rows[rowIndex] = value; });
+            const input = makeInput(
+                name,
+                `Response ${rowIndex + 1} name`,
+                value => { data.rows[rowIndex] = value; },
+                false,
+                pasteOptions(false, rowIndex + 1, 0)
+            );
             input.className = 'stats-var-name';
             heading.appendChild(input);
             row.appendChild(heading);
@@ -1210,7 +1366,8 @@
                     data.counts[rowIndex][colIndex],
                     `Count for response ${rowIndex + 1}, group ${colIndex + 1}`,
                     value => { data.counts[rowIndex][colIndex] = value; },
-                    true
+                    true,
+                    pasteOptions(false, rowIndex + 1, colIndex + 1)
                 );
                 cell.appendChild(count);
                 row.appendChild(cell);

@@ -6,6 +6,9 @@ const ACTIVE_SESSION_VERSION = 1;
 const GUIDED_BLUEPRINTS_KEY = 'qederam_guided_blueprints';
 const urlParams = new URLSearchParams(window.location.search);
 const taskId = urlParams.get('task_id');
+const touchedAnswerControls = new WeakSet();
+const missingAnswerMessage =
+    'Please answer every required field (including any untouched 0 boxes) before verifying.';
 
 function evaluateMathInput(rawStringOrLatex) {
     if (!rawStringOrLatex || !rawStringOrLatex.trim()) return NaN;
@@ -284,20 +287,20 @@ const TOPIC_REGISTRY = [
     { id: 'chi_step_df', title: 'Chi-Square Degrees of Freedom (df)', topic: 'Chi-Square Tests (χ²)', notation: 'df' },
     { id: 'chi_step_stat_pval', title: 'χ² Test Statistic & P-Value', topic: 'Chi-Square Tests (χ²)', notation: 'χ², P-value' },
     { id: 'chi_step_conc', title: 'Chi-Square Decision & Conclusion', topic: 'Chi-Square Tests (χ²)', notation: 'P-value, α' },
-    { id: 'reg_lsrl', title: 'Least-Squares Regression Line (LSRL)', topic: 'Linear Regression Analysis', notation: 'ŷ = b₀ + b₁x' },
-    { id: 'reg_pred_res', title: 'Predictions & Residual Analysis', topic: 'Linear Regression Analysis', notation: 'e = y - ŷ' },
+    { id: 'reg_lsrl', title: 'Least-Squares Regression Line (LSRL)', topic: 'Linear Regression Analysis', notation: 'contextual regression equation' },
+    { id: 'reg_pred_res', title: 'Predictions & Residual Analysis', topic: 'Linear Regression Analysis', notation: 'observed response − predicted response' },
     { id: 'reg_comp_output', title: 'Reading Regression Computer Output', topic: 'Linear Regression Analysis', notation: 'Coef, SE Coef, T, P' },
     { id: 'reg_raw_data', title: 'Regression from Raw Data Table', topic: 'Linear Regression Analysis', notation: 'Data Table → LSRL' },
-    { id: 'reg_slope_ci', title: 'Confidence Interval for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'b₁ ± t*SE_b₁' },
+    { id: 'reg_slope_ci', title: 'Confidence Interval for Population Regression Slope', topic: 'Linear Regression Analysis', notation: 'estimated slope ± t*SE' },
     { id: 'drill_proc_slope', title: 'Naming the Procedure (Regression Slope)', topic: 'Linear Regression Analysis', notation: 'Regression t' },
-    { id: 'reg_slope_test', title: 'Significance Test for Slope (β₁)', topic: 'Linear Regression Analysis', notation: 'H₀: β₁ = 0' },
+    { id: 'reg_slope_test', title: 'Significance Test for Population Regression Slope', topic: 'Linear Regression Analysis', notation: 'H₀: population slope = 0' },
     { id: 'reg_correlation_influence', title: 'Correlation r, Leverage & Influential Points', topic: 'Linear Regression Analysis', notation: 'r, b, s', has_levels: true },
     { id: 'reg_corr_estimate', title: 'Correlation r: Estimation & Properties', topic: 'Linear Regression Analysis', notation: 'r', has_levels: true },
     { id: 'reg_influence_line', title: 'Outlier Impact on Slope (b) & y-Intercept (a)', topic: 'Linear Regression Analysis', notation: 'b, a', has_levels: true },
     { id: 'reg_influence_fit', title: 'Outlier Impact on Correlation (r) & Residual SD (s)', topic: 'Linear Regression Analysis', notation: '|r|, s', has_levels: true },
-    { id: 'reg_step_slope_int', title: 'Calculating Slope & y-Intercept', topic: 'Linear Regression Analysis', notation: 'b₀, b₁' },
-    { id: 'reg_step_equation', title: 'Writing the LSRL Equation', topic: 'Linear Regression Analysis', notation: 'ŷ = b₀ + b₁x' },
-    { id: 'reg_step_pred_res', title: 'Calculating Predicted Value (ŷ) & Residual', topic: 'Linear Regression Analysis', notation: 'ŷ, e' },
+    { id: 'reg_step_slope_int', title: 'Calculating Sample Slope & Intercept', topic: 'Linear Regression Analysis', notation: 'sample slope and intercept' },
+    { id: 'reg_step_equation', title: 'Writing the LSRL Equation', topic: 'Linear Regression Analysis', notation: 'contextual regression equation' },
+    { id: 'reg_step_pred_res', title: 'Calculating Predicted Value & Residual', topic: 'Linear Regression Analysis', notation: 'contextual prediction and residual' },
     { id: 'reg_step_slope_stat', title: 'Slope Hypotheses & t-Statistic', topic: 'Linear Regression Analysis', notation: 'H₀, t' },
     { id: 'reg_step_slope_conc', title: 'Slope CI Bounds & Test Conclusion', topic: 'Linear Regression Analysis', notation: 'P-value, α' }
 ];
@@ -389,6 +392,22 @@ function getActiveLsrlNotation() {
     return blockNotation || classNotation || state.lsrlNotationStyle;
 }
 window.getActiveLsrlNotation = getActiveLsrlNotation;
+
+function getRegressionNotationSymbols() {
+    return getActiveLsrlNotation() === 'b0b1'
+        ? {
+            sampleIntercept: 'b₀',
+            sampleSlope: 'b₁',
+            populationIntercept: 'β₀',
+            populationSlope: 'β₁'
+        }
+        : {
+            sampleIntercept: 'a',
+            sampleSlope: 'b',
+            populationIntercept: 'α',
+            populationSlope: 'β'
+        };
+}
 
 function getActiveReadingDifficulty() {
     if (!activeTaskState.active) return state.readingDifficulty;
@@ -2853,6 +2872,74 @@ function mountProbabilityTreeBuilder(step, stepIndex) {
     return true;
 }
 
+function installProblemTableCopyButtons(root) {
+    if (!root) return;
+    const tables = root.matches?.('table') ? [root] : Array.from(root.querySelectorAll('table'));
+    tables.forEach(table => {
+        if (table.dataset.copyDataButton === 'true') return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'problem-copy-data-button';
+        button.textContent = 'Copy Data';
+        button.addEventListener('click', async () => {
+            const text = Array.from(table.rows, row =>
+                Array.from(row.cells, cell => cell.textContent.trim()).join('\t')
+            ).join('\n');
+            try {
+                if (navigator.clipboard?.writeText) {
+                    try {
+                        await navigator.clipboard.writeText(text);
+                    } catch {
+                        copyTextWithSelectionFallback(text);
+                    }
+                } else {
+                    copyTextWithSelectionFallback(text);
+                }
+                button.textContent = 'Copied!';
+            } catch (error) {
+                console.error('Unable to copy problem table data.', error);
+                button.textContent = 'Copy failed';
+            }
+            window.clearTimeout(Number(button.dataset.copyResetTimer));
+            button.dataset.copyResetTimer = String(window.setTimeout(() => {
+                button.textContent = 'Copy Data';
+                delete button.dataset.copyResetTimer;
+            }, 1500));
+        });
+        table.parentNode.insertBefore(button, table);
+        table.dataset.copyDataButton = 'true';
+    });
+}
+
+function copyTextWithSelectionFallback(text) {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    let copied = false;
+    try {
+        textarea.select();
+        copied = document.execCommand('copy');
+    } finally {
+        textarea.remove();
+    }
+    if (!copied) throw new Error('Clipboard copy was not available.');
+}
+
+function observeProblemTableCopyButtons(root) {
+    if (!root || root.dataset.copyTablesObserved === 'true') return;
+    installProblemTableCopyButtons(root);
+    const observer = new MutationObserver(records => {
+        records.forEach(record => record.addedNodes.forEach(node => {
+            if (node.nodeType === Node.ELEMENT_NODE) installProblemTableCopyButtons(node);
+        }));
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    root.dataset.copyTablesObserved = 'true';
+}
+
 function renderProblemPrompt(promptEl, problem) {
     const promptTemplate = document.createElement('template');
     promptTemplate.innerHTML = problem.prompt || '';
@@ -2911,6 +2998,7 @@ function renderProblemPrompt(promptEl, problem) {
         });
         promptContent.appendChild(table);
     }
+    observeProblemTableCopyButtons(promptEl.closest('#problem-scenario-box') || promptEl);
     triggerKaTeX(promptEl);
     triggerKaTeX(stepBox);
 }
@@ -3038,6 +3126,8 @@ async function loadProblem(problemToRender = null) {
         document.getElementById('submit-btn').style.display = 'inline-block';
         
         const input = document.getElementById('answer-input');
+        trackAnswerControl(input);
+        resetAnswerControlState(input);
         input.disabled = false;
         input.value = '';
 
@@ -3214,6 +3304,51 @@ function getStageControlValue(control) {
     return control.matches('math-field') ? control.getValue() : control.value;
 }
 
+function markAnswerControlTouched(control) {
+    touchedAnswerControls.add(control);
+    control.classList.remove('answer-field-missing');
+    control.removeAttribute('aria-invalid');
+}
+
+function resetAnswerControlState(control) {
+    touchedAnswerControls.delete(control);
+    control.classList.remove('answer-field-missing');
+    control.removeAttribute('aria-invalid');
+}
+
+function trackAnswerControl(control) {
+    if (!control || control.dataset.answerGuardTracked === 'true') return;
+    control.dataset.answerGuardTracked = 'true';
+    control.addEventListener('input', () => markAnswerControlTouched(control));
+    control.addEventListener('change', () => markAnswerControlTouched(control));
+    control.addEventListener('focus', () => {
+        if (getStageControlValue(control).trim()) markAnswerControlTouched(control);
+    });
+}
+
+function isUnansweredRequiredControl(control) {
+    if (!control) return true;
+    const value = getStageControlValue(control).trim();
+    return !value || (!touchedAnswerControls.has(control) && evaluateMathInput(value) === 0);
+}
+
+function showMissingAnswerWarning(controls, feedback, stageIndex = null) {
+    controls.forEach(control => {
+        if (!control) return;
+        control.classList.add('answer-field-missing');
+        control.setAttribute('aria-invalid', 'true');
+    });
+    if (stageIndex !== null) {
+        showStageInputWarning(stageIndex, missingAnswerMessage);
+        return;
+    }
+    if (!feedback) return;
+    feedback.replaceChildren();
+    feedback.className = 'banner missing-answer-warning';
+    feedback.textContent = missingAnswerMessage;
+    feedback.style.display = 'block';
+}
+
 function setStageControlDisabled(control, disabled) {
     if (control.matches('math-field')) control.readOnly = disabled;
     else control.disabled = disabled;
@@ -3278,8 +3413,13 @@ async function submitFrqConclusion(idx, regrade = false) {
     currentStageIdx = idx;
     const stepState = currentStepAttemptStates[idx];
     const textarea = document.getElementById('frq-conclusion-input');
+    trackAnswerControl(textarea);
     const text = textarea.value.trim();
-    if (!text || (stepState.resolved && !regrade) || activeTaskState.isVerifying) return false;
+    if ((stepState.resolved && !regrade) || activeTaskState.isVerifying) return false;
+    if (isUnansweredRequiredControl(textarea)) {
+        showMissingAnswerWarning([textarea], null, idx);
+        return false;
+    }
     const metadata = currentProblem.metadata;
     const studentPVal = getStudentPValue(idx);
     const ignored = new Set(['the', 'true', 'population', 'proportion', 'proportions', 'mean', 'difference',
@@ -3361,9 +3501,11 @@ async function submitFrqConclusion(idx, regrade = false) {
 function replaceFrqShorthand(input) {
     if (!input) return;
     const prefix = input.value.slice(0, input.selectionStart || 0);
+    const regressionSymbols = getRegressionNotationSymbols();
     const replacements = [
         [/\bmudiff\b/gi, 'μ_diff'], [/\bxbardiff\b/gi, 'x̄_diff'],
-        [/\b(?:chi2|chisq)\b/gi, 'χ²'], [/\bbeta1\b/gi, 'β₁'],
+        [/\b(?:chi2|chisq)\b/gi, 'χ²'], [/\bbeta0\b/gi, regressionSymbols.populationIntercept],
+        [/\bbeta1\b/gi, regressionSymbols.populationSlope],
         [/\b(?:h0|ho)(?=\s*:|\b)/gi, 'H₀'], [/\bha(?=\s*:|\b)/gi, 'Hₐ'], [/\bphat\b/gi, 'p̂'],
         [/\bxbar\b/gi, 'x̄'], [/\bmu\b/gi, 'μ'], [/\balpha\b/gi, 'α'],
         [/\bsqrt\s*\(/gi, '√('], [/\+\-/g, '±'], [/\^2(?!\d)/g, '²'], [/\^3(?!\d)/g, '³'],
@@ -3521,7 +3663,12 @@ function renderFullFrqUI(container) {
     toolbarRow.className = 'frq-notation-toolbar';
     const symbolBar = document.createElement('div');
     symbolBar.className = 'frq-symbol-bar';
-    ['p', 'p̂', 'μ', 'x̄', 'μ_diff', 'x̄_diff', 'p₁ - p₂', 'μ₁ - μ₂', 'β₁', 'χ²', 'H₀', 'Hₐ', 'α', '≠', '≤', '≥', '≈'].forEach(symbol => {
+    const regressionSymbols = getRegressionNotationSymbols();
+    new Set([
+        'p', 'p̂', 'μ', 'x̄', 'μ_diff', 'x̄_diff', 'p₁ - p₂', 'μ₁ - μ₂',
+        regressionSymbols.populationSlope, regressionSymbols.populationIntercept,
+        'χ²', 'H₀', 'Hₐ', 'α', '≠', '≤', '≥', '≈'
+    ]).forEach(symbol => {
         const pill = document.createElement('button');
         pill.type = 'button';
         pill.className = 'frq-symbol-pill';
@@ -3541,6 +3688,7 @@ function renderFullFrqUI(container) {
     const mathfield = document.createElement('math-field');
     mathfield.id = 'frq-mathfield';
     mathfield.className = 'question-mathfield frq-equation-mathfield';
+    trackAnswerControl(mathfield);
     mathfield.setAttribute('virtual-keyboard-mode', 'manual');
     mathfield.setAttribute('aria-label', 'Enter a mathematical expression');
     const equationStatus = document.createElement('span');
@@ -3590,6 +3738,7 @@ function renderFullFrqUI(container) {
     responseInput.id = 'frq-response-input';
     responseInput.className = 'frq-text-input frq-do-input';
     responseInput.rows = 16;
+    trackAnswerControl(responseInput);
     responseInput.addEventListener('keydown', event => {
         if (event.key === '=' && insertFrqInlineCalculation(responseInput)) {
             event.preventDefault();
@@ -3631,7 +3780,17 @@ async function submitFullFrqResponse() {
     const panel = document.getElementById('multi-stage-panel');
     const feedback = document.getElementById('frq-full-feedback');
     const submit = document.getElementById('frq-submit-full');
-    const responseText = document.getElementById('frq-response-input').value;
+    const responseInput = document.getElementById('frq-response-input');
+    trackAnswerControl(responseInput);
+    if (isUnansweredRequiredControl(responseInput)) {
+        showMissingAnswerWarning([responseInput], feedback);
+        return;
+    }
+    if (feedback.classList.contains('missing-answer-warning')) {
+        feedback.className = '';
+        feedback.textContent = '';
+    }
+    const responseText = responseInput.value;
     const payload = {
         topic: currentProblem.data?.topic,
         problem: currentProblem,
@@ -3874,6 +4033,7 @@ function renderMultiStageUI(topic) {
                     control.style.textAlign = 'center';
                 }
             }
+            trackAnswerControl(control);
             return control;
         };
         const appendControl = (parent, definition) => {
@@ -4105,6 +4265,7 @@ function renderMultiStageUI(topic) {
             inputRow.hidden = stepState.frqEnabled;
             const textarea = document.createElement('textarea');
             textarea.id = 'frq-conclusion-input';
+            trackAnswerControl(textarea);
             textarea.rows = 3;
             textarea.placeholder = showHints
                 ? 'Write your conclusion in context (compare P-value to α, state decision on H₀, and state evidence in context)...'
@@ -4207,6 +4368,22 @@ async function submitTestQuestion() {
     for (const [stepIndex, step] of currentProblem.steps.entries()) {
         if (!validateProbabilityTreeInputs(step, stepIndex)) return;
     }
+    let hasMissingAnswer = false;
+    for (const [stepIndex, step] of currentProblem.steps.entries()) {
+        const controls = getStageInputDefinitions(step).map(definition =>
+            document.getElementById(getStageControlId(stepIndex, definition))
+        );
+        controls.forEach(trackAnswerControl);
+        const missing = controls.filter(isUnansweredRequiredControl);
+        if (missing.length) {
+            showMissingAnswerWarning(missing, null, stepIndex);
+            hasMissingAnswer = true;
+        } else {
+            showStageInputWarning(stepIndex, '');
+        }
+    }
+    if (hasMissingAnswer) return;
+
     const submittedAnswers = [];
     let firstAttemptCorrectCount = 0;
     currentProblem.steps.forEach((step, stepIndex) => {
@@ -4306,8 +4483,15 @@ async function submitStage(idx) {
         definition,
         control: document.getElementById(getStageControlId(idx, definition))
     }));
+    controls.forEach(({ control }) => trackAnswerControl(control));
+    const missing = controls
+        .map(({ control }) => control)
+        .filter(isUnansweredRequiredControl);
+    if (missing.length) {
+        showMissingAnswerWarning(missing, null, idx);
+        return;
+    }
     const answers = controls.map(({ control }) => getStageControlValue(control).trim());
-    if (answers.some(answer => !answer)) return;
     const numericValues = controls.map(({ definition }, index) =>
         isSelectDefinition(definition) ? null : evaluateMathInput(answers[index])
     );
@@ -4437,6 +4621,7 @@ function showStageInputWarning(idx, message) {
     const warning = document.getElementById(`stage-input-warning-${idx}`);
     if (!warning) return;
     warning.textContent = message;
+    warning.classList.toggle('missing-answer-warning', message === missingAnswerMessage);
     warning.style.display = message ? 'block' : 'none';
 }
 
@@ -4470,8 +4655,18 @@ function unlockNextStage(idx) {
 
 async function submitSingleAnswer() {
     const input = document.getElementById('answer-input');
+    trackAnswerControl(input);
+    const feedback = document.getElementById('feedback-banner');
+    if (isUnansweredRequiredControl(input)) {
+        showMissingAnswerWarning([input], feedback);
+        return;
+    }
+    if (feedback.classList.contains('missing-answer-warning')) {
+        feedback.className = 'banner';
+        feedback.textContent = '';
+        feedback.style.display = 'none';
+    }
     const rawVal = input.value.trim();
-    if (!rawVal) return;
 
     const userVal = evaluateMathInput(rawVal);
     if (!Number.isFinite(userVal)) {
@@ -4732,18 +4927,39 @@ function stepBlueprint(topic, label, stepMetadata = '') {
         if (/interpret/.test(details)) {
             return 'Include: Confidence level (C%), parameter in context, and lower-to-upper interval bounds — never "probability".';
         }
-        if (/conditions/.test(details)) {
-            if (isMeanProcedure(topicText)) {
-                return 'Conditions: Random sample/assignment; 10% Condition: n ≤ 0.10N; Normality: population is approximately normal, or n ≥ 30 (CLT), or no strong skewness/outliers in the sample; use df = n − 1.';
+        if (/condition/.test(details)) {
+            if (/randomization|random sample|random assignment/.test(details)) {
+                return 'Randomization condition: verify that data came from a random sample or a randomized experiment.';
             }
-            return 'Conditions: Random sample/assignment; 10% Condition: n ≤ 0.10N; Large Counts: np ≥ 10 and n(1 − p) ≥ 10; or CLT: n ≥ 30.';
+            if (/independence|10%/.test(details)) {
+                return 'Independence condition: for sampling without replacement, n must be at most 10% of N. If n > 0.10N, independence is not met because the sample is greater than 10% of the population.';
+            }
+            if (/normality/.test(details)) {
+                return 'Normality condition: the population should be approximately normal, or n ≥ 30; for a smaller sample, check for strong skewness or outliers.';
+            }
+            if (isMeanProcedure(topicText)) {
+                return 'Conditions: Random sample/assignment; Independence: each sample must be at most 10% of its population. If n > 0.10N, independence is not met because the sample is greater than 10% of the population. Normality: use a normal population, n ≥ 30 (CLT), or for a smaller sample, no strong skewness or outliers.';
+            }
+            if (/prop/.test(topicText)) {
+                const isTwoSample = /2samp|two.sample/.test(topicText);
+                const isTest = /(?:ht_|test)/.test(`${topicText} ${details}`);
+                const largeCounts = isTest
+                    ? isTwoSample
+                        ? 'Large Counts: for a two-proportion test, use the pooled sample proportion to check expected successes and failures in both groups.'
+                        : 'Large Counts: for a one-proportion test, check np₀ and n(1 − p₀).'
+                    : isTwoSample
+                        ? 'Large Counts: for a two-proportion interval, check successes and failures in each sample.'
+                        : 'Large Counts: for a one-proportion interval, check x and n − x.';
+                return `Conditions: Random sample/assignment; Independence: each sample must be at most 10% of its population. If n > 0.10N, independence is not met because the sample is greater than 10% of the population. ${largeCounts}`;
+            }
+            return 'Conditions: check randomization, independence, and the model-specific distribution requirements.';
         }
         if (/hypotheses/.test(details)) {
             return 'H₀: θ = θ₀; Hₐ: θ [<, >, ≠] θ₀. θ is the population parameter; θ₀ is its null value.';
         }
         if (/degrees of freedom/.test(details)) {
             return /2samp/.test(topicText)
-                ? 'Two-sample t procedures use df based on both sample sizes; conservative df = min(n₁ − 1, n₂ − 1).'
+                ? 'For two-sample t procedures, use the selected df method: conservative min(n₁ − 1, n₂ − 1) or Welch’s approximation.'
                 : 'One-sample t procedures use df = n − 1.';
         }
         if (/critical value/.test(details)) {
@@ -4755,7 +4971,10 @@ function stepBlueprint(topic, label, stepMetadata = '') {
         if (/test statistic|standard error|sample statistic and se/.test(details)) {
             return 'Test Statistic = (Statistic − Null) / SE; for a proportion, SE = √[p₀(1 − p₀) / n]; for a mean, SE = s / √n.';
         }
-        if (/p-value|conclusion/.test(details)) {
+        if (/decision|conclusion/.test(details)) {
+            return 'Compare the P-value with α, state whether to reject H₀, and give the evidence and conclusion in the scenario’s context.';
+        }
+        if (/p-value/.test(details)) {
             return 'P-value = probability, under H₀, of a result at least as extreme as the observed result; compare it with α.';
         }
         if (/point estimate/.test(details)) {
@@ -4764,7 +4983,68 @@ function stepBlueprint(topic, label, stepMetadata = '') {
         return 'Identify the population parameter, null value, and sampling distribution for this inference procedure.';
     }
     if (/reg_/.test(topicText)) {
-        return 'LSRL: ŷ = a + bx, b = r·(s_y / s_x), a = ȳ − b·x̄; Residual: e = y − ŷ; Slope Inference: df = n − 2.';
+        const { sampleIntercept, sampleSlope, populationSlope } = getRegressionNotationSymbols();
+        if (/condition/.test(details)) {
+            return 'Regression conditions: check a linear pattern, random/independent observations (and the 10% condition when sampling without replacement), approximately normal residuals, and roughly constant residual spread.';
+        }
+        if (/procedure/.test(details) && /degrees of freedom/.test(details)) {
+            return 'Name the regression t-procedure and use df = n − 2 for inference about the population slope.';
+        }
+        if (/parameter/.test(details)) {
+            return `Define the true population slope (${populationSlope}) for the contextual response and explanatory variables.`;
+        }
+        if (/hypotheses/.test(details)) {
+            return `Slope hypotheses use the population parameter: H₀: ${populationSlope} = 0; Hₐ: ${populationSlope} [<, >, ≠] 0.`;
+        }
+        if (/degrees of freedom/.test(details) && /test statistic/.test(details)) {
+            return `For regression slope, df = n − 2 and t = (${sampleSlope} − null slope) / SE(${sampleSlope}); under H₀ the null slope is 0.`;
+        }
+        if (/degrees of freedom/.test(details)) {
+            return 'For inference about a regression slope, use df = n − 2.';
+        }
+        if (/critical value/.test(details)) {
+            return 'Use the t distribution with df = n − 2 and the requested confidence level to find t*.';
+        }
+        if (/margin of error|interval bounds|confidence interval/.test(details)) {
+            return 'Slope confidence interval: estimated slope ± t* · SE; then report the lower and upper bounds in context.';
+        }
+        if (/slope/.test(details) && /intercept/.test(details) && /equation|lsrl/.test(details)) {
+            return `Calculate ${sampleSlope} = r · (s_y / s_x) and ${sampleIntercept} = ȳ − ${sampleSlope} · x̄, then write the equation with the contextual response and explanatory variables.`;
+        }
+        if (/slope/.test(details) && /intercept/.test(details)) {
+            return `Calculate ${sampleSlope} = r · (s_y / s_x), then ${sampleIntercept} = ȳ − ${sampleSlope} · x̄.`;
+        }
+        if (/test statistic|standard error/.test(details)) {
+            return `For a slope test, t = (${sampleSlope} − null slope) / SE(${sampleSlope}); under H₀ the null slope is 0.`;
+        }
+        if (/equation|lsrl|regression line/.test(details)) {
+            return `Write ŷ for the contextual response as ${sampleIntercept} + ${sampleSlope} times the contextual explanatory variable.`;
+        }
+        if (/prediction/.test(details) && /residual/.test(details)) {
+            return 'Substitute the contextual explanatory-variable value into the LSRL, then calculate residual = observed response − predicted response (ŷ).';
+        }
+        if (/prediction/.test(details)) {
+            return 'Substitute the contextual explanatory-variable value into the LSRL and report the predicted contextual response (ŷ).';
+        }
+        if (/residual/.test(details)) {
+            return 'Residual = observed contextual response − predicted contextual response (ŷ).';
+        }
+        if (/r.?squared|r-sq/.test(details)) {
+            return 'Interpret R² as the percent of variation in the contextual response explained by its linear relationship with the contextual explanatory variable.';
+        }
+        if (/p-value/.test(details)) {
+            return 'Find the P-value from the t distribution with df = n − 2, then compare it with α.';
+        }
+        if (/decision|conclusion/.test(details)) {
+            return 'Compare the P-value with α, state the decision about H₀, and conclude in context about the population slope.';
+        }
+        if (/slope/.test(details)) {
+            return `${sampleSlope} = r · (s_y / s_x); preserve the sign of r.`;
+        }
+        if (/intercept/.test(details)) {
+            return `${sampleIntercept} = ȳ − ${sampleSlope} · x̄.`;
+        }
+        return `Use the contextual regression model; sample coefficients are ${sampleIntercept} and ${sampleSlope}, and slope inference uses df = n − 2.`;
     }
     if (/study_/.test(topicText)) {
         return 'Random sampling supports generalization to a population; random assignment supports cause-and-effect conclusions.';
@@ -4774,7 +5054,18 @@ function stepBlueprint(topic, label, stepMetadata = '') {
     }
     if (/hypotheses/.test(details)) return 'H₀: θ = θ₀; Hₐ: θ [<, >, ≠] θ₀. θ is the population parameter; θ₀ is its null value.';
     if (/parameter/.test(details)) return 'θ is the population quantity in context; it describes the population, not the sample.';
-    if (/conditions/.test(details)) return 'Conditions: randomization, the 10% condition when sampling without replacement, and the model-specific Large Counts or Normality condition.';
+    if (/condition/.test(details)) {
+        if (/independence|10%/.test(details)) {
+            return 'Independence condition: for sampling without replacement, n must be at most 10% of N. If n > 0.10N, independence is not met because the sample is greater than 10% of the population.';
+        }
+        if (/randomization|random sample|random assignment/.test(details)) {
+            return 'Randomization condition: verify that data came from a random sample or a randomized experiment.';
+        }
+        if (/normality/.test(details)) {
+            return 'Normality condition: use a normal population or n ≥ 30; for a smaller sample, check for strong skewness or outliers.';
+        }
+        return 'Conditions: check randomization, independence (including the 10% condition when sampling without replacement), and the model-specific Large Counts or Normality requirement.';
+    }
     if (/degrees of freedom/.test(details)) return 'Degrees of freedom depend on the procedure: use n − 1 for a one-sample t procedure, n − 2 for regression slope, and (r − 1)(c − 1) for a two-way chi-square test.';
     if (/critical value/.test(details)) return 'A critical value is the appropriate quantile of the standard normal or t distribution for the confidence level and degrees of freedom.';
     if (/lower bound|upper bound|interval bounds/.test(details)) return 'Lower Bound = Estimate − Margin of Error; Upper Bound = Estimate + Margin of Error.';
@@ -4788,8 +5079,16 @@ function stepBlueprint(topic, label, stepMetadata = '') {
     if (/sample statistics/.test(details)) return 'x̄ = ∑xᵢ/n; s_x = √[∑(xᵢ − x̄)²/(n − 1)].';
     if (/transformation/.test(details)) return 'For W = a + bX: μ_W = a + b·μ_X and σ_W = |b|·σ_X.';
     if (/combining variables/.test(details)) return 'For independent X and Y: μ_(X±Y) = μ_X ± μ_Y and σ_(X±Y) = √(σ_X² + σ_Y²).';
-    if (/residual|prediction/.test(details)) return 'Predicted response: ŷ = a + bx; residual: e = y − ŷ.';
-    if (/slope|intercept|regression equation/.test(details)) return 'ŷ = a + bx; b = r·(s_y/s_x); a = ȳ − b·x̄.';
+    if (/residual|prediction/.test(details)) {
+        const { sampleIntercept, sampleSlope } = getRegressionNotationSymbols();
+        return `Predicted response: ŷ_response = ${sampleIntercept} + ${sampleSlope}·(contextual explanatory variable); ` +
+            'residual: e = observed response − ŷ_response.';
+    }
+    if (/slope|intercept|regression equation/.test(details)) {
+        const { sampleIntercept, sampleSlope } = getRegressionNotationSymbols();
+        return `LSRL: ŷ_response = ${sampleIntercept} + ${sampleSlope}·(contextual explanatory variable); ` +
+            `${sampleSlope} = r·(s_y/s_x); ${sampleIntercept} = ȳ − ${sampleSlope}·x̄.`;
+    }
     if (/missing probability/.test(details)) return 'The probabilities of all possible values sum to one: P(missing value) = 1 − ∑P(known values).';
     if (/expected value|standard deviation/.test(details)) return 'μ_X = E(X) = ∑x·P(X = x); σ_X = √[∑(x − μ_X)²·P(X = x)].';
     if (/correlation|r.squared/.test(details)) return 'R² = r²; r is the correlation and R² is the proportion of response variability explained by the linear model.';

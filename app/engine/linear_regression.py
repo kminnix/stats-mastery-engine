@@ -26,6 +26,14 @@ def _sample_statistics(
     return x_mean, x_sd, y_mean, y_sd, correlation
 
 
+def _population_regression_symbols(notation: str) -> Tuple[str, str, str, str]:
+    if notation == "ab":
+        return "β", "α", r"\beta", r"\alpha"
+    if notation == "b0b1":
+        return "β₁", "β₀", r"\beta_1", r"\beta_0"
+    raise ValueError(f"Unknown LSRL notation style: {notation}")
+
+
 def _solution_paragraphs(*paragraphs: str) -> str:
     return "".join(f"<p>{paragraph}</p>" for paragraph in paragraphs)
 
@@ -78,6 +86,23 @@ def _slope_table(
     }
 
 
+def _contextual_equation_options(
+    explanatory: str, response: str
+) -> Tuple[str, str, List[Dict[str, str]], List[Dict[str, str]]]:
+    response_hat = f"ŷ_{response}"
+    response_options = [
+        {"value": response_hat, "label": response_hat},
+        {"value": f"ŷ_{explanatory}", "label": f"ŷ_{explanatory}"},
+        {"value": f"y_{response}", "label": f"y_{response} (observed, not predicted)"},
+    ]
+    explanatory_options = [
+        {"value": explanatory, "label": explanatory},
+        {"value": response, "label": response},
+        {"value": "x", "label": "generic x (not a contextual variable)"},
+    ]
+    return response_hat, explanatory, response_options, explanatory_options
+
+
 def generate_lsrl_equation_problem(notation: str = "ab", reading_difficulty: str = "standard") -> Dict[str, Any]:
     if notation not in {"ab", "b0b1"}:
         raise ValueError(f"Unknown LSRL notation style: {notation}")
@@ -97,6 +122,12 @@ def generate_lsrl_equation_problem(notation: str = "ab", reading_difficulty: str
     correlation = round(direction * random.uniform(0.5, 0.94), 3)
     slope = correlation * y_sd / x_sd
     intercept = y_mean - slope * x_mean
+    _, _, population_slope_latex, population_intercept_latex = (
+        _population_regression_symbols(notation)
+    )
+    response_hat, contextual_explanatory, response_options, explanatory_options = (
+        _contextual_equation_options(x_variable, y_variable)
+    )
     intercept_symbol, slope_symbol = ("a", "b") if notation == "ab" else ("b_0", "b_1")
     intercept_placeholder, slope_placeholder = ("a", "b") if notation == "ab" else ("b₀", "b₁")
     operator = "+" if slope >= 0 else "-"
@@ -121,9 +152,21 @@ def generate_lsrl_equation_problem(notation: str = "ab", reading_difficulty: str
         )
     equation_step = {
         "step_num": 3,
-        "label": "Form the Least-Squares Regression Equation:",
+        "label": f"Form the LSRL for predicting {y_name}:",
         "input_type": "cloze",
         "components": [
+            {
+                "id": "lsrl-response-variable",
+                "type": "select",
+                "options": response_options,
+                "expected": [response_hat],
+            },
+            {
+                "id": "lsrl-explanatory-variable",
+                "type": "select",
+                "options": explanatory_options,
+                "expected": [contextual_explanatory],
+            },
             {
                 "id": "lsrl-intercept",
                 "type": "number",
@@ -151,16 +194,22 @@ def generate_lsrl_equation_problem(notation: str = "ab", reading_difficulty: str
             },
         ],
         "parts": [
-            rf"\(\widehat{{\text{{{y_variable}}}}}={intercept_symbol}+{slope_symbol}"
-            rf"(\text{{{x_variable}}})=\)",
+            {"component": "lsrl-response-variable"},
+            f" = {intercept_symbol} + {slope_symbol}(",
+            {"component": "lsrl-explanatory-variable"},
+            ") = ",
             {"component": "lsrl-intercept"},
             " ",
             {"component": "lsrl-slope-sign"},
             " ",
             {"component": "lsrl-slope-magnitude"},
-            rf"\((\text{{{x_variable}}})\)",
+            f"({x_variable})",
         ],
-        "hint": rf"Write \(\widehat{{\text{{{y_variable}}}}}={intercept_symbol}+{slope_symbol}(\text{{{x_variable}}})\), using the slope's sign and magnitude.",
+        "hint": (
+            f"Choose {response_hat} as the predicted response and {contextual_explanatory} "
+            f"as the explanatory variable. Then write {intercept_symbol} + "
+            f"{slope_symbol}({contextual_explanatory}) using the slope's sign and magnitude."
+        ),
     }
     return {
         "type": "reg_lsrl",
@@ -190,6 +239,9 @@ def generate_lsrl_equation_problem(notation: str = "ab", reading_difficulty: str
             equation_step,
         ],
         "solution": _solution_paragraphs(
+            rf"The population regression model has slope \({population_slope_latex}\) and "
+            rf"intercept \({population_intercept_latex}\); the sample LSRL uses "
+            rf"\({slope_symbol}\) and \({intercept_symbol}\) to estimate them.",
             rf"Slope \({slope_symbol}\): \({slope_symbol}=r\frac{{s_y}}{{s_x}}=({correlation:.3f})"
             rf"\frac{{{y_sd:.2f}}}{{{x_sd:.2f}}}={slope:.4f}\).",
             rf"Intercept \({intercept_symbol}\): \({intercept_symbol}=\bar{{y}}-{slope_symbol}\bar{{x}}={y_mean:.2f}"
@@ -213,6 +265,9 @@ def generate_prediction_residual_problem(notation: str = "ab", reading_difficult
     x_name, y_name, direction = random.choice(scenarios)
     x_variable = x_name.split(" (")[0]
     y_variable = y_name.split(" (")[0]
+    response_hat, contextual_explanatory, response_options, explanatory_options = (
+        _contextual_equation_options(x_variable, y_variable)
+    )
     slope = round(direction * random.uniform(1.2, 5.0), 2)
     intercept = round(random.uniform(15.0, 60.0), 2)
     x_observed = random.randint(3, 18)
@@ -230,7 +285,10 @@ def generate_prediction_residual_problem(notation: str = "ab", reading_difficult
         + (
             f"For an observation with {x_name} of {x_observed} and {y_name} of {y_observed:.2f}, "
             if reading_difficulty == "advanced"
-            else f"For the observed pair \\((x_{{obs}}, y_{{obs}})=({x_observed}, {y_observed:.2f})\\), "
+            else (
+                f"For the observed pair \\((\\text{{{x_variable}}}_{{obs}}, "
+                f"\\text{{{y_variable}}}_{{obs}})=({x_observed}, {y_observed:.2f})\\), "
+            )
         )
         + "calculate the predicted response and residual, then determine whether "
         "the model overestimated or underestimated the actual value."
@@ -242,23 +300,56 @@ def generate_prediction_residual_problem(notation: str = "ab", reading_difficult
         "steps": [
             {
                 "step_num": 1,
-                "label": f"Predicted {y_name} at x = {x_observed}:",
-                "input_type": "math",
-                "math_symbols": ["frac", "parens"],
-                "placeholder": "ŷ",
-                "expected": [y_hat_observed],
-                "tolerance": 0.05,
-                "hint": rf"Substitute \(x_{{obs}}={x_observed}\) into the given regression equation.",
+                "label": f"Predict {y_name} when {x_name} = {x_observed}:",
+                "input_type": "cloze",
+                "components": [
+                    {
+                        "id": "prediction-response-variable",
+                        "type": "select",
+                        "options": response_options,
+                        "expected": [response_hat],
+                    },
+                    {
+                        "id": "prediction-explanatory-variable",
+                        "type": "select",
+                        "options": explanatory_options,
+                        "expected": [contextual_explanatory],
+                    },
+                    {
+                        "id": "predicted-response-value",
+                        "type": "number",
+                        "input_type": "math",
+                        "math_symbols": ["frac", "parens"],
+                        "placeholder": response_hat,
+                        "expected": [y_hat_observed],
+                        "tolerance": 0.05,
+                    },
+                ],
+                "parts": [
+                    "Predict ",
+                    {"component": "prediction-response-variable"},
+                    " when ",
+                    {"component": "prediction-explanatory-variable"},
+                    f" = {x_observed}: ",
+                    {"component": "predicted-response-value"},
+                ],
+                "hint": (
+                    f"Use {contextual_explanatory} = {x_observed} in the given line and "
+                    f"report the prediction as {response_hat}."
+                ),
             },
             {
                 "step_num": 2,
-                "label": "Residual for the Observed Point:",
+                "label": f"Residual for the Observed {y_name}:",
                 "input_type": "math",
                 "math_symbols": ["frac", "parens"],
-                "placeholder": "e = y − ŷ",
+                "placeholder": f"e = {y_variable} − {response_hat}",
                 "expected": [residual],
                 "tolerance": 0.05,
-                "hint": rf"Use \(e=y_{{obs}}-\hat{{y}}_{{obs}}={y_observed:.2f}-\hat{{y}}_{{obs}}\).",
+                "hint": (
+                    f"Use the observed {y_name} minus the predicted {y_name}: "
+                    f"e = {y_observed:.2f} − {response_hat}."
+                ),
             },
             {
                 "step_num": 3,
@@ -284,10 +375,12 @@ def generate_prediction_residual_problem(notation: str = "ab", reading_difficult
             },
         ],
         "solution": _solution_paragraphs(
-            rf"For \(x_{{obs}}={x_observed}\), \(\hat{{y}}_{{obs}}={intercept:.2f}"
+            rf"For \(\text{{{x_variable}}}_{{obs}}={x_observed}\), "
+            rf"\(\widehat{{\text{{{y_variable}}}}}_{{obs}}={intercept:.2f}"
             rf"{'+' if slope >= 0 else '-'}{abs(slope):.2f}({x_observed})"
             rf"={y_hat_observed:.2f}\).",
-            rf"The residual is \(e=y_{{obs}}-\hat{{y}}_{{obs}}="
+            rf"The residual is \(e=y_{{\text{{{y_variable}}},obs}}-"
+            rf"\widehat{{\text{{{y_variable}}}}}_{{obs}}="
             rf"{y_observed:.2f}-{y_hat_observed:.2f}={residual:.2f}\), "
             f"so the model {direction_answer} the response.",
         ),
@@ -304,6 +397,9 @@ def generate_computer_output_problem(notation: str = "ab") -> Dict[str, Any]:
         ("work experience (years)", "annual salary", "thousands of dollars"),
     ]
     explanatory, response, response_units = random.choice(scenarios)
+    response_hat, contextual_explanatory, response_options, explanatory_options = (
+        _contextual_equation_options(explanatory, response)
+    )
     n = random.randint(12, 35)
     df = n - 2
     slope = round(random.choice([-1, 1]) * random.uniform(0.7, 3.8), 3)
@@ -378,6 +474,18 @@ def generate_computer_output_problem(notation: str = "ab") -> Dict[str, Any]:
                 "input_type": "cloze",
                 "components": [
                     {
+                        "id": "computer-output-equation-response",
+                        "type": "select",
+                        "options": response_options,
+                        "expected": [response_hat],
+                    },
+                    {
+                        "id": "computer-output-equation-explanatory",
+                        "type": "select",
+                        "options": explanatory_options,
+                        "expected": [contextual_explanatory],
+                    },
+                    {
                         "id": "computer-output-equation-intercept",
                         "type": "number",
                         "input_type": "number",
@@ -395,13 +503,21 @@ def generate_computer_output_problem(notation: str = "ab") -> Dict[str, Any]:
                     },
                 ],
                 "parts": [
-                    r"\(\hat{y}=\)",
+                    {"component": "computer-output-equation-response"},
+                    f" = {intercept_symbol} + {slope_symbol}(",
+                    {"component": "computer-output-equation-explanatory"},
+                    ") = ",
                     {"component": "computer-output-equation-intercept"},
                     f" {slope_sign} ",
                     {"component": "computer-output-equation-slope"},
-                    "(x)",
+                    f"({contextual_explanatory})",
                 ],
-                "hint": rf"Use \(\hat{{y}}={intercept_symbol}+{slope_symbol}x\), preserving the coefficient's sign.",
+                "hint": (
+                    f"Choose {response_hat} for the predicted response and "
+                    f"{contextual_explanatory} for the explanatory variable. Then write "
+                    f"{intercept_symbol} + {slope_symbol}({contextual_explanatory}), "
+                    "preserving the coefficient's sign."
+                ),
             },
             {
                 "step_num": 3,
@@ -458,7 +574,9 @@ def generate_computer_output_problem(notation: str = "ab") -> Dict[str, Any]:
         "solution": _solution_paragraphs(
             rf"The Constant coefficient gives \({intercept_symbol}={intercept:.3f}\), while the "
             rf"{explanatory} coefficient gives \({slope_symbol}={slope:.3f}\).",
-            rf"The regression equation is \(\hat{{y}}={intercept:.3f}{slope_sign}{slope_magnitude:.3f}x\). "
+            rf"The regression equation is \(\widehat{{\text{{{response}}}}}="
+            rf"{intercept:.3f}{slope_sign}{slope_magnitude:.3f}"
+            rf"(\text{{{contextual_explanatory}}})\). "
             rf"The slope test statistic is \(t={slope:.3f}/{slope_se:.3f}={slope_t:.3f}\) with \(df={df}\).",
             f"About {r_squared_percent:.1f}% of the variation in {response} is explained by "
             f"the linear relationship between {explanatory} and {response}.",
@@ -515,6 +633,11 @@ def generate_raw_data_regression_problem(notation: str = "ab", reading_difficult
         ("years of experience", "salary (thousands of dollars)"),
     ]
     x_name, y_name = random.choice(scenarios)
+    x_variable = x_name.split(" (")[0]
+    y_variable = y_name.split(" (")[0]
+    response_hat, contextual_explanatory, response_options, explanatory_options = (
+        _contextual_equation_options(x_variable, y_variable)
+    )
     x_values, y_values, _ = _raw_data_values()
     y_values = [round(value, 2) for value in y_values]
     x_mean, x_sd, y_mean, y_sd, correlation = _sample_statistics(x_values, y_values)
@@ -575,7 +698,7 @@ def generate_raw_data_regression_problem(notation: str = "ab", reading_difficult
         },
         {
             "step_num": 2,
-            "label": "LSRL Slope and y-Intercept:",
+            "label": "LSRL Slope, y-Intercept, and Contextual Equation:",
             "input_type": "cloze",
             "components": [
                 {
@@ -596,6 +719,18 @@ def generate_raw_data_regression_problem(notation: str = "ab", reading_difficult
                     "expected": [intercept],
                     "tolerance": 0.05,
                 },
+                {
+                    "id": "raw-equation-response-variable",
+                    "type": "select",
+                    "options": response_options,
+                    "expected": [response_hat],
+                },
+                {
+                    "id": "raw-equation-explanatory-variable",
+                    "type": "select",
+                    "options": explanatory_options,
+                    "expected": [contextual_explanatory],
+                },
             ],
             "parts": [
                 rf"\({slope_symbol}=\)",
@@ -603,20 +738,41 @@ def generate_raw_data_regression_problem(notation: str = "ab", reading_difficult
                 "<br>",
                 rf"\({intercept_symbol}=\)",
                 {"component": "raw-intercept"},
+                "<br>LSRL: ",
+                {"component": "raw-equation-response-variable"},
+                f" = {intercept:.4f} {'+' if slope >= 0 else '-'}{abs(slope):.4f}(",
+                {"component": "raw-equation-explanatory-variable"},
+                ")",
             ],
-            "hint": rf"Calculate \({slope_symbol}=r\frac{{s_y}}{{s_x}}\), then \({intercept_symbol}=\bar{{y}}-{slope_symbol}\bar{{x}}\).",
+            "hint": (
+                rf"Calculate \({slope_symbol}=r\frac{{s_y}}{{s_x}}\), then "
+                rf"\({intercept_symbol}=\bar{{y}}-{slope_symbol}\bar{{x}}\). "
+                f"Choose {response_hat} and {contextual_explanatory} for the contextual LSRL."
+            ),
         },
         {
             "step_num": 3,
-            "label": f"Prediction and Residual for ({x_obs:g}, {y_obs:.2f}):",
+            "label": f"Prediction and Residual for {y_name} using {x_name}:",
             "input_type": "cloze",
             "components": [
+                {
+                    "id": "raw-prediction-response-variable",
+                    "type": "select",
+                    "options": response_options,
+                    "expected": [response_hat],
+                },
+                {
+                    "id": "raw-prediction-explanatory-variable",
+                    "type": "select",
+                    "options": explanatory_options,
+                    "expected": [contextual_explanatory],
+                },
                 {
                     "id": "raw-prediction",
                     "type": "number",
                     "input_type": "math",
                     "math_symbols": ["frac", "parens"],
-                    "placeholder": "ŷ",
+                    "placeholder": response_hat,
                     "expected": [predicted_obs],
                     "tolerance": 0.05,
                 },
@@ -625,19 +781,26 @@ def generate_raw_data_regression_problem(notation: str = "ab", reading_difficult
                     "type": "number",
                     "input_type": "math",
                     "math_symbols": ["frac", "parens"],
-                    "placeholder": "e = y − ŷ",
+                    "placeholder": f"e = {y_variable} − {response_hat}",
                     "expected": [residual],
                     "tolerance": 0.05,
                 },
             ],
             "parts": [
-                r"\(\hat{y}=\)",
+                "Using ",
+                {"component": "raw-prediction-explanatory-variable"},
+                f" = {x_obs:g}, predict ",
+                {"component": "raw-prediction-response-variable"},
+                " = ",
                 {"component": "raw-prediction"},
                 "<br>",
-                r"\(e=y-\hat{y}=\)",
+                f"Residual for {y_name}: e = {y_obs:.2f} − ",
                 {"component": "raw-residual"},
             ],
-            "hint": r"Use the fitted line to predict at \(x\), then calculate \(e=y-\hat{y}\).",
+            "hint": (
+                f"Use the fitted line for {y_name} from {x_name}, then calculate "
+                f"e = observed {y_name} − predicted {y_name}."
+            ),
         },
     ]
     return {
@@ -646,10 +809,9 @@ def generate_raw_data_regression_problem(notation: str = "ab", reading_difficult
         "prompt": (
             f"Use the data on {x_name} and {y_name} to analyze the linear relationship."
             f"<br><br>{data_table}<br><br>Calculate the correlation and regression line. "
-            f"Then predict {y_name} "
-            + (f"when {x_name} is {x_obs:g}" if reading_difficulty == "advanced" else f"at x = {x_obs:g}")
-            + f" and find the residual for ({x_obs:g}, {y_obs:.2f}). "
-            rf"Use \(\hat{{y}}={intercept_symbol}+{slope_symbol}x\), where "
+            f"Then predict {y_name} when {x_name} is {x_obs:g} and find its residual. "
+            rf"Use \(\widehat{{\text{{{y_variable}}}}}={intercept_symbol}+{slope_symbol}"
+            rf"(\text{{{x_variable}}})\), where "
             rf"\({intercept_symbol}\) is the intercept and \({slope_symbol}\) is the slope."
         ),
         "steps": steps,
@@ -658,9 +820,10 @@ def generate_raw_data_regression_problem(notation: str = "ab", reading_difficult
             rf"\(\bar{{y}}={y_mean:.3f}\), \(s_y={y_sd:.3f}\), and \(r={correlation:.4f}\).",
             rf"The slope is \({slope_symbol}=r\frac{{s_y}}{{s_x}}={slope:.4f}\), and the "
             rf"intercept is \({intercept_symbol}=\bar{{y}}-{slope_symbol}\bar{{x}}={intercept:.4f}\).",
-            rf"The fitted line is \(\hat{{y}}={intercept_symbol}+{slope_symbol}x\). At \(x={x_obs:g}\), "
-            rf"\(\hat{{y}}={predicted_obs:.2f}\). "
-            rf"For the identified point, \(e={y_obs:.2f}"
+            rf"The fitted line is \(\widehat{{\text{{{y_variable}}}}}={intercept_symbol}+"
+            rf"{slope_symbol}(\text{{{x_variable}}})\). At {x_name} = {x_obs:g}, "
+            rf"\(\widehat{{\text{{{y_variable}}}}}={predicted_obs:.2f}\). "
+            rf"For the identified {y_name}, \(e={y_obs:.2f}"
             rf"-{predicted_obs:.2f}={residual:.2f}\).",
         ),
     }
@@ -670,6 +833,9 @@ def generate_slope_confidence_interval(
     notation: str = "ab", reading_difficulty: str = "standard"
 ) -> Dict[str, Any]:
     _, slope_symbol = _notation_symbols(notation)
+    population_slope_symbol, _, population_slope_latex, _ = (
+        _population_regression_symbols(notation)
+    )
     contexts = [
         ("weekly study time and exam score", "points per additional study hour", 1),
         ("car weight and fuel economy", "mpg per additional 1000 lb", -1),
@@ -699,7 +865,7 @@ def generate_slope_confidence_interval(
             f"A random sample of {n} observations from a population of {population_size:,} "
             f"is used to study {context}. The data are shown in the table. "
             f"Construct a {100 * confidence_level:g}% confidence interval "
-            "for the population slope \\(\\beta_1\\)."
+            f"for the population slope \\({population_slope_latex}\\)."
         )
     else:
         prompt = (
@@ -710,7 +876,7 @@ def generate_slope_confidence_interval(
             f"\\({slope_symbol}={slope:.3f}\\) {slope_units}, with "
             f"standard error \\(SE_{{{slope_symbol}}}={standard_error:.3f}\\). Construct a "
             f"{100 * confidence_level:g}% confidence interval for the population slope "
-            "\\(\\beta_1\\)."
+            f"\\({population_slope_latex}\\)."
         )
     procedure_component = procedure_name_component("reg_slope_ci")
     procedure_step = {
@@ -736,7 +902,7 @@ def generate_slope_confidence_interval(
     }
     return {
         "type": "reg_slope_ci",
-        "title": "Confidence Interval for Slope (β₁)",
+        "title": f"Confidence Interval for Slope ({population_slope_symbol})",
         "prompt": prompt,
         **(
             {"table_data": _slope_table(*context.split(" and "), x_values, y_values)}
@@ -798,6 +964,8 @@ def generate_slope_confidence_interval(
             },
         ],
         "solution": _solution_paragraphs(
+            rf"The interval estimates the population slope \({population_slope_latex}\) "
+            rf"relating {context}.",
             rf"Degrees of freedom: \(df=n-2={n}-2={df}\). The critical value is "
             rf"\(t^*={critical_t:.3f}\).",
             rf"The margin of error is \(MOE=t^*SE_{{{slope_symbol}}}="
@@ -819,7 +987,7 @@ def generate_slope_confidence_interval(
             "lower": lower,
             "upper": upper,
             "parameter_description": (
-                f"the true slope of the population regression line relating {context}"
+                f"the true population slope ({population_slope_symbol}) of the regression line relating {context}"
             ),
             "context_keywords": context.replace(" and ", " ").split(),
             **(
@@ -835,6 +1003,10 @@ def generate_slope_significance_test(
     notation: str = "ab", reading_difficulty: str = "standard"
 ) -> Dict[str, Any]:
     _, slope_symbol = _notation_symbols(notation)
+    population_slope_symbol, population_intercept_symbol, population_slope_latex, _ = (
+        _population_regression_symbols(notation)
+    )
+    sample_slope_symbol = "b" if notation == "ab" else "b₁"
     contexts = {
         ">": [
             ("work experience", "salary", "thousands of dollars per additional year"),
@@ -853,6 +1025,39 @@ def generate_slope_significance_test(
     alternative_symbol = {"!=": r"\ne"}.get(direction, direction)
     explanatory, response, slope_units = random.choice(contexts[direction])
     context = f"{explanatory} and {response}"
+    parameter_context = (
+        f"The true slope of the population regression line relating {explanatory} to "
+        f"{response} ({population_slope_symbol})"
+    )
+    sample_slope_context = (
+        f"The sample slope ({sample_slope_symbol}) relating {explanatory} to {response}"
+    )
+    parameter_context_options = [
+        {"value": parameter_context, "label": parameter_context},
+        {
+            "value": sample_slope_context,
+            "label": sample_slope_context,
+        },
+        {
+            "value": f"The sample mean of {explanatory} (x̄)",
+            "label": f"The sample mean of {explanatory} (x̄)",
+        },
+        {
+            "value": f"The sample proportion of subjects with {response} (p̂)",
+            "label": f"The sample proportion of subjects with {response} (p̂)",
+        },
+        {
+            "value": f"The true y-intercept ({population_intercept_symbol}) when {explanatory} is zero",
+            "label": f"The true y-intercept ({population_intercept_symbol}) when {explanatory} is zero",
+        },
+    ]
+    hypothesis_symbol_options = [
+        {"value": population_slope_symbol, "label": population_slope_symbol},
+        {"value": sample_slope_symbol, "label": sample_slope_symbol},
+        {"value": "x̄", "label": "x̄"},
+        {"value": "p̂", "label": "p̂"},
+        {"value": population_intercept_symbol, "label": population_intercept_symbol},
+    ]
     claim_by_direction = {
         ">": f"the true slope relating {explanatory} to {response} is positive",
         "<": f"the true slope relating {explanatory} to {response} is negative",
@@ -937,7 +1142,7 @@ def generate_slope_significance_test(
         "alpha": alpha,
         "null_value": 0,
         "parameter_description": (
-            f"the true slope of the population regression line relating {explanatory} to {response}"
+            f"the true population slope ({population_slope_symbol}) of the regression line relating {explanatory} to {response}"
         ),
         "context_keywords": [explanatory, response],
         **(
@@ -951,14 +1156,14 @@ def generate_slope_significance_test(
             else {}
         ),
         "alternative_statement": (
-            f"the true slope relating {explanatory} to {response} "
+            f"the true population slope ({population_slope_symbol}) relating {explanatory} to {response} "
             + {">": "is greater than 0", "<": "is less than 0", "!=": "differs from 0"}[direction]
         ),
     }
     procedure_component = procedure_name_component("reg_slope_test")
     return {
         "type": "reg_slope_test",
-        "title": "Significance Test for Slope (β₁)",
+        "title": f"Significance Test for Slope ({population_slope_symbol})",
         "prompt": prompt,
         **(
             {"table_data": _slope_table(explanatory, response, x_values, y_values)}
@@ -973,40 +1178,21 @@ def generate_slope_significance_test(
                     {
                         "id": "parameter-symbol",
                         "type": "select",
-                        "options": [
-                            {"value": "β₁", "label": "β₁"},
-                            {"value": "β", "label": "β"},
-                        ],
-                        "expected": ["β₁"],
+                        "options": hypothesis_symbol_options,
+                        "expected": [population_slope_symbol],
                     },
                     {
                         "id": "parameter-context",
                         "type": "select",
-                        "options": [
-                            {
-                                "value": f"The true slope of the population regression line relating {explanatory} to {response} (β₁)",
-                                "label": f"The true slope of the population regression line relating {explanatory} to {response} (β₁)",
-                            },
-                            {
-                                "value": f"The true sample slope (b₁) observed between {explanatory} and {response} in the sample",
-                                "label": f"The true sample slope (b₁) observed between {explanatory} and {response} in the sample",
-                            },
-                            {
-                                "value": f"The true mean response (μ) across all subjects in the population",
-                                "label": f"The true mean response (μ) across all subjects in the population",
-                            },
-                            {
-                                "value": f"The true y-intercept (β₀) when {explanatory} is zero",
-                                "label": f"The true y-intercept (β₀) when {explanatory} is zero",
-                            },
-                        ],
-                        "expected": [
-                            f"The true slope of the population regression line relating {explanatory} to {response} (β₁)"
-                        ],
+                        "options": parameter_context_options,
+                        "expected": [parameter_context],
                     },
                     procedure_component,
                 ],
-                "hint": "Choose the population slope parameter, not a sample statistic or response mean.",
+                "hint": (
+                    f"Choose the population slope parameter {population_slope_symbol}, "
+                    "not a sample statistic such as b, x̄, or p̂."
+                ),
             },
             {
                 "step_num": 2,
@@ -1016,24 +1202,14 @@ def generate_slope_significance_test(
                     {
                         "id": "slope-test-h0-symbol",
                         "type": "select",
-                        "options": [
-                            {"value": "β₁", "label": "β₁"},
-                            {"value": "b₁", "label": "b₁"},
-                            {"value": "μ", "label": "μ"},
-                            {"value": "p", "label": "p"},
-                        ],
-                        "expected": ["β₁"],
+                        "options": hypothesis_symbol_options,
+                        "expected": [population_slope_symbol],
                     },
                     {
                         "id": "slope-test-ha-symbol",
                         "type": "select",
-                        "options": [
-                            {"value": "β₁", "label": "β₁"},
-                            {"value": "b₁", "label": "b₁"},
-                            {"value": "μ", "label": "μ"},
-                            {"value": "p", "label": "p"},
-                        ],
-                        "expected": ["β₁"],
+                        "options": hypothesis_symbol_options,
+                        "expected": [population_slope_symbol],
                     },
                     {
                         "id": "slope-test-ha-direction",
@@ -1076,7 +1252,10 @@ def generate_slope_significance_test(
                         "value": "slope-test-ha-value",
                     },
                 ],
-                "hint": rf"The null is \(H_0:\beta_1=0\); use the research direction \(H_a:\beta_1{alternative_symbol}0\).",
+                "hint": (
+                    rf"The null is \(H_0:{population_slope_latex}=0\); use the research "
+                    rf"direction \(H_a:{population_slope_latex}{alternative_symbol}0\)."
+                ),
             },
             {
                 "step_num": 3,
@@ -1296,8 +1475,10 @@ def generate_slope_significance_test(
             },
         ],
         "solution": _solution_paragraphs(
-            rf"Let \(\beta_1\) be the true slope relating {explanatory} to {response}. "
-            rf"State \(H_0:\beta_1=0\) and \(H_a:\beta_1{alternative_symbol}0\). "
+            rf"Let \({population_slope_latex}\) be the true population slope relating "
+            rf"{explanatory} to {response}. "
+            rf"State \(H_0:{population_slope_latex}=0\) and "
+            rf"\(H_a:{population_slope_latex}{alternative_symbol}0\). "
             rf"The regression conditions are met, and \(df=n-2={n}-2={df}\).",
             rf"The test statistic is \(t=\frac{{{slope_symbol}}}{{SE_{{{slope_symbol}}}}}="
             rf"\frac{{{slope:.3f}}}{{{standard_error:.3f}}}={test_statistic:.3f}\). "

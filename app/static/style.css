@@ -208,6 +208,18 @@ body.coach-open .coach-drawer {
     clear: both;
     min-height: 0;
 }
+.problem-copy-data-button {
+    display: block;
+    margin: 8px 0 4px;
+    padding: 3px 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    background: #f8fafc;
+    color: #334155;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+.problem-copy-data-button:hover { background: #e2e8f0; }
 #problem-step-box:not([hidden]) {
     display: block;
     margin-top: 12px;
@@ -633,6 +645,21 @@ header {
 }
 .banner.correct { background: #dcfce7; color: #166534; }
 .banner.incorrect { background: #fee2e2; color: #991b1b; }
+.banner.missing-answer-warning,
+.stage-hint.missing-answer-warning {
+    border: 1px solid #fdba74;
+    border-radius: 6px;
+    background: #fff7ed;
+    color: #9a3412;
+}
+.stage-hint.missing-answer-warning { padding: 8px 10px; }
+.answer-field-missing,
+.stage-input-row [aria-invalid="true"],
+#problem-prompt [aria-invalid="true"] {
+    border: 2px solid #dc2626 !important;
+    background-color: #fef2f2 !important;
+    box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.12);
+}
 
 .multi-stage-panel {
     display: flex;

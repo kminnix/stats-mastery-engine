@@ -26,7 +26,7 @@ def choose_small_counts() -> bool:
 
 
 NOT_MET_RANDOM = "Not met — the sample is a voluntary-response/convenience sample, not a random sample"
-NOT_MET_TEN_PERCENT = "Not met — the 10% condition fails because n is more than 10% of the population"
+NOT_MET_TEN_PERCENT = "Not met — the independence condition is not met since the sample size is greater than 10% of the population"
 NOT_MET_COUNTS = "Not met — Large Counts fails because a success or failure count is less than 10"
 NOT_MET_NORMAL = "Not met — n < 30 and the sample shows strong skewness or outliers, so normality is not reasonable"
 
