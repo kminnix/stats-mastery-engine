@@ -13,12 +13,12 @@
     </div>
     <div class="stats-content">
         <div id="stats-storage-error" role="alert" hidden></div>
-        <div class="stats-tabs" id="stats-mode-tabs">
-            <button type="button" data-mode="one" aria-label="1-Variable Data"><span class="tab-label-full">1-Variable Data</span><span class="tab-label-short" aria-hidden="true">1-Var</span></button>
-            <button type="button" data-mode="two" aria-label="2-Variable &amp; Regression"><span class="tab-label-full">2-Variable &amp; Regression</span><span class="tab-label-short" aria-hidden="true">2-Var</span></button>
-            <button type="button" data-mode="categorical" aria-label="Categorical"><span class="tab-label-full">Categorical</span><span class="tab-label-short" aria-hidden="true">Cat</span></button>
-            <button type="button" data-mode="inference" aria-label="Inference"><span class="tab-label-full">Inference</span><span class="tab-label-short" aria-hidden="true">Inf</span></button>
-            <button type="button" data-mode="distributions" aria-label="Distributions"><span class="tab-label-full">Distributions</span><span class="tab-label-short" aria-hidden="true">Dist</span></button>
+        <div class="stats-tabs" id="stats-mode-tabs" role="group" aria-label="Stats and Graphing modes">
+            <button type="button" class="stats-mode-tab active" data-mode="one" aria-label="1-Variable Data" aria-pressed="true"><span class="tab-label-full">1-Variable Data</span><span class="tab-label-short" aria-hidden="true">1-Var</span></button>
+            <button type="button" class="stats-mode-tab" data-mode="two" aria-label="2-Variable &amp; Regression" aria-pressed="false"><span class="tab-label-full">2-Variable &amp; Regression</span><span class="tab-label-short" aria-hidden="true">2-Var</span></button>
+            <button type="button" class="stats-mode-tab" data-mode="categorical" aria-label="Categorical" aria-pressed="false"><span class="tab-label-full">Categorical</span><span class="tab-label-short" aria-hidden="true">Cat</span></button>
+            <button type="button" class="stats-mode-tab" data-mode="inference" aria-label="Inference" aria-pressed="false"><span class="tab-label-full">Inference</span><span class="tab-label-short" aria-hidden="true">Inf</span></button>
+            <button type="button" class="stats-mode-tab" data-mode="distributions" aria-label="Distributions" aria-pressed="false"><span class="tab-label-full">Distributions</span><span class="tab-label-short" aria-hidden="true">Dist</span></button>
         </div>
         <section id="stats-panel-distributions" hidden>
             <label for="dist-kind">Calculator</label>
@@ -26,9 +26,13 @@
                 <option value="discrete">Discrete Random Variable (E(X), Var(X), SD(X))</option>
                 <option value="binomial">Binomial (binompdf / binomcdf)</option>
                 <option value="normal">Normal (normalcdf / invNorm)</option>
+                <option value="t">t-Distribution (tcdf / invT)</option>
                 <option value="geometric">Geometric (geometpdf / geometcdf)</option>
             </select>
             <div id="dist-inputs"></div>
+            <div id="dist-curve-wrap" hidden>
+                <svg id="dist-curve" viewBox="0 0 640 250" role="img" aria-label="Distribution curve with shaded probability region"></svg>
+            </div>
             <div id="dist-error" role="alert"></div>
             <div id="dist-results" class="dist-results" aria-live="polite"></div>
         </section>
@@ -72,6 +76,8 @@
                         <tbody id="stats-data-rows"></tbody>
                     </table>
                 </div>
+                <p class="stats-list-entry-help">Enter or paste comma- or space-separated values in a cell to fill down that column. Use tabs or newlines for table-shaped data.</p>
+                <button type="button" class="btn-secondary stats-import-button" id="stats-import-data">Import Data from Question</button>
                 <button type="button" class="btn-secondary" id="stats-clear">Clear</button>
             </div>
             <div id="stats-summary" class="stats-vertical-grid" aria-live="polite"></div>
@@ -93,6 +99,7 @@
                         </table>
                     </div>
                     <div class="stats-categorical-actions">
+                        <button type="button" class="btn-secondary" id="stats-cat-import-one">Import Data from Question</button>
                         <button type="button" class="btn-secondary" id="stats-cat-add">+ Category</button>
                         <button type="button" class="btn-secondary" id="stats-cat-clear-one">Clear</button>
                     </div>
@@ -104,6 +111,7 @@
                     <table id="stats-cat-two-table" class="stats-data-table"></table>
                 </div>
                 <div class="stats-categorical-actions">
+                    <button type="button" class="btn-secondary" id="stats-cat-import-two">Import Data from Question</button>
                     <button type="button" class="btn-secondary" id="stats-add-row">+ Row</button>
                     <button type="button" class="btn-secondary" id="stats-remove-row">- Row</button>
                     <button type="button" class="btn-secondary" id="stats-add-col">+ Col</button>

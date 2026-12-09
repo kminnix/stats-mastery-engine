@@ -231,6 +231,217 @@
         return lines.map(line => line.split(/\t|,| {2,}/).map(value => value.trim()));
     }
 
+    function parseSingleLineValues(text) {
+        const value = String(text).trim();
+        if (!value || /[\r\n\t]/.test(value) || !/[,\s]/.test(value)) return null;
+        const values = value.split(/[,\s]+/).filter(Boolean);
+        return values.length > 1 ? values : null;
+    }
+
+    function numericCellValue(value) {
+        const normalized = String(value).trim().replace(/\u2212/g, '-');
+        if (!numberPattern.test(normalized)) return null;
+        const number = Number(normalized);
+        return Number.isFinite(number) ? number : null;
+    }
+
+    function stripLeadingHeaderValues(values) {
+        const firstNumber = values.findIndex(value => numericCellValue(value) !== null);
+        return firstNumber > 0 ? values.slice(firstNumber) : values;
+    }
+
+    function stripLeadingHeaderRows(grid, mode) {
+        const firstDataRow = grid.findIndex(row => mode === 'one'
+            ? numericCellValue(row[0]) !== null
+            : row.length === 1
+                ? numericCellValue(row[0]) !== null
+                : numericCellValue(row[0]) !== null && numericCellValue(row[1]) !== null);
+        return firstDataRow > 0 ? grid.slice(firstDataRow) : grid;
+    }
+
+    function questionTableData() {
+        const prompt = document.getElementById('problem-prompt');
+        const promptContent = prompt?.querySelector('.problem-prompt-content');
+        const roots = [promptContent, prompt, document.getElementById('problem-scenario-box')].filter(Boolean);
+        const table = roots.flatMap(root => Array.from(root.querySelectorAll('table')))
+            .find(candidate => candidate.rows.length > 0);
+        if (!table) return null;
+        const tableRows = Array.from(table.rows);
+        if (!tableRows.length) return null;
+        const values = tableRows.map(row => Array.from(row.cells, cell => {
+            const field = cell.querySelector('input, textarea, select');
+            return String(field ? field.value : cell.textContent).replace(/\s+/g, ' ').trim();
+        }));
+        const firstRow = tableRows[0];
+        const firstIsHeader = firstRow.parentElement?.tagName === 'THEAD'
+            || Array.from(firstRow.cells).some(cell => cell.tagName === 'TH' && cell.scope !== 'row');
+        const inferredHeader = !firstIsHeader && values.length > 1 && values[0].length > 0
+            && values[0].every(value => value && numericCellValue(value) === null)
+            && values.slice(1).some(row => row.some(value => numericCellValue(value) !== null));
+        const hasHeader = firstIsHeader || inferredHeader;
+        return {
+            headers: hasHeader ? values[0] : [],
+            rows: hasHeader ? values.slice(1) : values
+        };
+    }
+
+    function importQuestionNumericData(mode) {
+        const table = questionTableData();
+        if (!table) {
+            element('stats-error').textContent = 'There is no data table in the active question to import.';
+            return;
+        }
+        const width = Math.max(0, ...table.rows.map(row => row.length));
+        const numericColumns = Array.from({ length: width }, (_, column) => ({
+            column,
+            count: table.rows.reduce((count, row) =>
+                count + (numericCellValue(row[column] || '') !== null ? 1 : 0), 0)
+        })).filter(item => item.count > 0);
+        numericColumns.sort((a, b) => b.count - a.count || a.column - b.column);
+        const selected = mode === 'one'
+            ? numericColumns.slice(0, 1)
+            : numericColumns.slice(0, 2).sort((a, b) => a.column - b.column);
+        if (!selected.length || (mode === 'two' && selected.length < 2)) {
+            element('stats-error').textContent = mode === 'two'
+                ? 'The question table needs two numeric columns to import 2-variable data.'
+                : 'The question table does not contain a numeric data column.';
+            return;
+        }
+        const imported = table.rows.flatMap(row => {
+            const values = selected.map(item => numericCellValue(row[item.column] || ''));
+            if (values.some(value => value === null)) return [];
+            return [values.map(String)];
+        });
+        if (!imported.length) {
+            element('stats-error').textContent = 'No complete numeric rows were found in the question table.';
+            return;
+        }
+        state.rows[mode] = imported.concat([mode === 'one' ? [''] : ['', '']]);
+        const nameInputIds = mode === 'one'
+            ? ['stats-var-x-1var']
+            : ['stats-var-x-2var', 'stats-var-y-2var'];
+        selected.forEach((item, index) => {
+            const name = table.headers[item.column];
+            if (name) element(nameInputIds[index]).value = name;
+        });
+        setMode(mode);
+        saveStatsState();
+    }
+
+    function importQuestionCategoricalOne() {
+        const table = questionTableData();
+        if (!table) {
+            element('stats-error').textContent = 'There is no data table in the active question to import.';
+            return;
+        }
+        const width = Math.max(0, ...table.rows.map(row => row.length));
+        const numberColumns = Array.from({ length: width }, (_, column) => ({
+            column,
+            count: table.rows.reduce((count, row) =>
+                count + (numericCellValue(row[column] || '') !== null ? 1 : 0), 0)
+        })).filter(item => item.count > 0);
+        const countHeader = table.headers.findIndex(header => /\b(count|frequency|freq|number|n)\b/i.test(header));
+        let categories = [];
+        let counts = [];
+        let variableName = '';
+        const matrixLike = table.headers.length >= 3 && table.rows.length > 0
+            && table.rows.some(row => row.length >= 3 && row.slice(1).some(value => numericCellValue(value) !== null));
+        if (matrixLike) {
+            const matrixRows = table.rows.filter(row => row[0]
+                && row.slice(1, table.headers.length).length >= 2
+                && row.slice(1, table.headers.length).every(value => {
+                    const count = numericCellValue(value);
+                    return count !== null && Number.isSafeInteger(count) && count >= 0;
+                }));
+            categories = matrixRows.map(row => row[0]);
+            counts = matrixRows.map(row => String(row.slice(1, table.headers.length)
+                .reduce((sum, value) => sum + numericCellValue(value), 0)));
+            variableName = table.headers[0] || '';
+            if (!categories.length) {
+                element('stats-error').textContent = 'No complete count rows were found in the question table.';
+                return;
+            }
+        } else if (numberColumns.length && width > 1) {
+            let countColumn = countHeader >= 0 && numberColumns.some(item => item.column === countHeader)
+                ? countHeader
+                : numberColumns.sort((a, b) => b.column - a.column)[0].column;
+            let categoryColumn = Array.from({ length: width }, (_, column) => column)
+                .find(column => column !== countColumn && table.rows.some(row => row[column]));
+            if (categoryColumn !== undefined) {
+                const pairs = table.rows.flatMap(row => {
+                    const category = String(row[categoryColumn] || '').trim();
+                    const count = numericCellValue(row[countColumn] || '');
+                    if (!category || count === null || !Number.isSafeInteger(count) || count < 0) return [];
+                    return [[category, String(count)]];
+                });
+                categories = pairs.map(([category]) => category);
+                counts = pairs.map(([, count]) => count);
+                variableName = table.headers[categoryColumn] || '';
+                if (!categories.length) {
+                    element('stats-error').textContent = 'The question table has no valid category and whole-number count pairs.';
+                    return;
+                }
+            }
+        }
+        if (!categories.length) {
+            const rawColumn = Array.from({ length: width }, (_, column) => column)
+                .find(column => table.rows.some(row => row[column]));
+            if (rawColumn !== undefined) {
+                const frequencies = new Map();
+                table.rows.forEach(row => {
+                    const value = String(row[rawColumn] || '').trim();
+                    if (value) frequencies.set(value, (frequencies.get(value) || 0) + 1);
+                });
+                categories = Array.from(frequencies.keys());
+                counts = Array.from(frequencies.values(), String);
+                variableName = table.headers[rawColumn] || '';
+            }
+        }
+        if (!categories.length) {
+            element('stats-error').textContent = 'No categorical values or category counts were found in the question table.';
+            return;
+        }
+        while (categories.length < 2) {
+            categories.push(`Category ${categories.length + 1}`);
+            counts.push('');
+        }
+        state.categories.one = { categories, counts };
+        if (variableName) state.categories.variableName = variableName;
+        state.categories.view = 'one';
+        setMode('categorical');
+        saveStatsState();
+    }
+
+    function importQuestionCategoricalTwo() {
+        const table = questionTableData();
+        if (!table) {
+            element('stats-error').textContent = 'There is no data table in the active question to import.';
+            return;
+        }
+        const width = table.headers.length;
+        if (width < 3) {
+            element('stats-error').textContent = 'The question table needs a row label and at least two column labels for a two-way table.';
+            return;
+        }
+        const rows = table.rows.flatMap(row => {
+            if (!row[0] || row.length < width) return [];
+            const counts = row.slice(1, width).map(numericCellValue);
+            if (counts.some(count => count === null || !Number.isSafeInteger(count) || count < 0)) return [];
+            return [[row[0], counts.map(String)]];
+        });
+        if (rows.length < 2) {
+            element('stats-error').textContent = 'No complete two-way count rows were found in the question table.';
+            return;
+        }
+        state.categories.rows = rows.map(([name]) => name);
+        state.categories.columns = table.headers.slice(1).map((name, index) => name || `Group ${index + 1}`);
+        state.categories.counts = rows.map(([, counts]) => counts);
+        if (table.headers[0]) state.categories.variableName = table.headers[0];
+        state.categories.view = 'two';
+        setMode('categorical');
+        saveStatsState();
+    }
+
     function attachGridPaste(input, startRow, startColumn, ensureSize, writeCell, rerender, table) {
         input.dataset.pasteRow = String(startRow);
         input.dataset.pasteColumn = String(startColumn);
@@ -257,13 +468,20 @@
     }
 
     function pasteStatsRows(event, mode, startRow, startColumn, tbody) {
+        const list = parseSingleLineValues(event.clipboardData?.getData('text/plain') || '');
+        if (list) {
+            event.preventDefault();
+            writeSingleLineValues(mode, startRow, startColumn, list, tbody, true);
+            return;
+        }
         const grid = parsePastedGrid(event);
         if (!grid) return;
         event.preventDefault();
+        const cleanGrid = stripLeadingHeaderRows(grid, mode);
         const rows = state.rows[mode];
         const columnCount = mode === 'one' ? 1 : 2;
         let lastRow = startRow, lastColumn = startColumn;
-        grid.forEach((cells, rowOffset) => cells.forEach((value, columnOffset) => {
+        cleanGrid.forEach((cells, rowOffset) => cells.forEach((value, columnOffset) => {
             const row = startRow + rowOffset;
             const column = startColumn + columnOffset;
             if (column >= columnCount) return;
@@ -281,6 +499,31 @@
         tbody.querySelector(
             `input[data-paste-row="${lastRow}"][data-paste-column="${lastColumn}"]`
         )?.focus();
+    }
+
+    function writeSingleLineValues(mode, startRow, column, values, tbody, focusNext) {
+        values = stripLeadingHeaderValues(values);
+        const rows = state.rows[mode];
+        values.forEach((value, offset) => {
+            const row = startRow + offset;
+            while (row >= rows.length) rows.push(mode === 'one' ? [''] : ['', '']);
+            rows[row][column] = value;
+        });
+        if (rows[rows.length - 1].some(value => value.trim())) {
+            rows.push(mode === 'one' ? [''] : ['', '']);
+        }
+        const nextRow = startRow + values.length;
+        while (focusNext && nextRow >= rows.length) {
+            rows.push(mode === 'one' ? [''] : ['', '']);
+        }
+        renderRows();
+        update();
+        saveStatsState();
+        if (focusNext) {
+            tbody.querySelector(
+                `input[data-paste-row="${nextRow}"][data-paste-column="${column}"]`
+            )?.focus();
+        }
     }
 
     function renderRows() {
@@ -313,7 +556,19 @@
                     }
                     update();
                 });
+                input.addEventListener('change', () => {
+                    const values = parseSingleLineValues(input.value);
+                    if (values) writeSingleLineValues(state.mode, rowIndex, column, values, tbody, false);
+                });
                 input.addEventListener('keydown', event => {
+                    if (event.key === 'Enter') {
+                        const values = parseSingleLineValues(input.value);
+                        if (values) {
+                            event.preventDefault();
+                            writeSingleLineValues(state.mode, rowIndex, column, values, tbody, true);
+                            return;
+                        }
+                    }
                     if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
                     event.preventDefault();
                     const target = rowIndex + (event.key === 'ArrowUp' ? -1 : 1);
@@ -345,6 +600,7 @@
         element('stats-var-x-2var').hidden = mode !== 'two';
         element('stats-mode-tabs').querySelectorAll('button').forEach(button => {
             button.classList.toggle('active', button.dataset.mode === mode);
+            button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
         });
         const tabs = element('stats-plot-tabs');
         tabs.replaceChildren();
@@ -1329,7 +1585,8 @@
         const header = head.insertRow();
         const responseHeading = document.createElement('th');
         responseHeading.scope = 'col';
-        responseHeading.textContent = 'Response';
+        responseHeading.textContent = data.variableName && data.variableName !== 'Category'
+            ? data.variableName : 'Response';
         header.appendChild(responseHeading);
         data.columns.forEach((name, col) => {
             const cell = document.createElement('th');
@@ -2026,9 +2283,16 @@
             state.rows[mode] = Array.from({ length: 6 }, () => mode === 'one' ? [''] : ['', '']);
         }
         hydrateStatsState();
-        element('stats-mode-tabs').addEventListener('click', event => {
-            const mode = event.target.dataset.mode;
-            if (plots[mode] || mode === 'inference' || mode === 'distributions') setMode(mode);
+        element('stats-import-data').addEventListener('click', () => {
+            if (state.mode === 'one' || state.mode === 'two') importQuestionNumericData(state.mode);
+        });
+        element('stats-cat-import-one').addEventListener('click', importQuestionCategoricalOne);
+        element('stats-cat-import-two').addEventListener('click', importQuestionCategoricalTwo);
+        element('stats-mode-tabs').querySelectorAll('button[data-mode]').forEach(button => {
+            button.addEventListener('click', event => {
+                const mode = event.currentTarget.dataset.mode;
+                if (plots[mode] || mode === 'inference' || mode === 'distributions') setMode(mode);
+            });
         });
         initInference();
         element('stats-clear').addEventListener('click', () => {

@@ -3,6 +3,12 @@
     const rows = [['1', '0.2'], ['2', '0.3'], ['3', '0.5']];
     let kind = 'discrete';
     let normalMode = 'left';
+    let normalInverseRegion = 'left';
+    let tOperation = 'tcdf';
+    let tTail = 'left';
+    let tInverseTail = 'left';
+    const tValues = { df: '10', area: '0.95', x: '1', lower: '-1', upper: '1' };
+    const normalValues = { mu: '0', sigma: '1', x: '1', lower: '-1', upper: '1', area: '0.95' };
 
     function erfc(x) {
         if (x >= 3) return erfcFraction(x);
@@ -69,6 +75,85 @@
         return Math.min(1, total);
     }
 
+    function betaFraction(a, b, x) {
+        const tiny = 1e-300;
+        let c = 1;
+        let d = 1 - (a + b) * x / (a + 1);
+        if (Math.abs(d) < tiny) d = tiny;
+        d = 1 / d;
+        let h = d;
+        for (let m = 1; m <= 10000; m++) {
+            const m2 = 2 * m;
+            let term = m * (b - m) * x / ((a + m2 - 1) * (a + m2));
+            d = 1 + term * d;
+            if (Math.abs(d) < tiny) d = tiny;
+            c = 1 + term / c;
+            if (Math.abs(c) < tiny) c = tiny;
+            d = 1 / d;
+            h *= d * c;
+            term = -(a + m) * (a + b + m) * x / ((a + m2) * (a + m2 + 1));
+            d = 1 + term * d;
+            if (Math.abs(d) < tiny) d = tiny;
+            c = 1 + term / c;
+            if (Math.abs(c) < tiny) c = tiny;
+            d = 1 / d;
+            const delta = d * c;
+            h *= delta;
+            if (Math.abs(delta - 1) < 1e-14) return h;
+        }
+        return NaN;
+    }
+
+    function regularizedBeta(x, a, b) {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        const factor = Math.exp(logGamma(a + b) - logGamma(a) - logGamma(b)
+            + a * Math.log(x) + b * Math.log1p(-x));
+        const value = x < (a + 1) / (a + b + 2)
+            ? factor * betaFraction(a, b, x) / a
+            : 1 - factor * betaFraction(b, a, 1 - x) / b;
+        return Math.max(0, Math.min(1, value));
+    }
+
+    function tCdf(value, df) {
+        if (value === 0) return 0.5;
+        const tail = regularizedBeta(df / (df + value * value), df / 2, 0.5) / 2;
+        return value < 0 ? tail : 1 - tail;
+    }
+
+    function inverseTCdf(area, df) {
+        if (area === 0.5) return 0;
+        const cdf = value => tCdf(value, df);
+        let low, high;
+        if (area < 0.5) {
+            high = 0;
+            low = -1;
+            let probability = cdf(low);
+            while (Number.isFinite(probability) && probability > area && low > -1e15) {
+                low *= 2;
+                probability = cdf(low);
+            }
+            if (!Number.isFinite(probability) || probability > area) return NaN;
+        } else {
+            low = 0;
+            high = 1;
+            let probability = cdf(high);
+            while (Number.isFinite(probability) && probability < area && high < 1e15) {
+                high *= 2;
+                probability = cdf(high);
+            }
+            if (!Number.isFinite(probability) || probability < area) return NaN;
+        }
+        for (let i = 0; i < 160; i++) {
+            const mid = (low + high) / 2;
+            const probability = cdf(mid);
+            if (!Number.isFinite(probability)) return NaN;
+            if (probability < area) low = mid;
+            else high = mid;
+        }
+        return (low + high) / 2;
+    }
+
     function parseNumber(text) {
         const value = String(text).trim();
         const fraction = /^([+-]?\d*\.?\d+)\s*\/\s*([+-]?\d*\.?\d+)$/.exec(value);
@@ -123,6 +208,23 @@
         grid.className = 'inf-fields';
         defs.forEach(([id, label, value]) => grid.appendChild(field(id, label, value)));
         return grid;
+    }
+
+    function selectField(id, label, options, selectedValue, onChange) {
+        const wrapper = document.createElement('label');
+        wrapper.textContent = label;
+        const select = document.createElement('select');
+        select.id = id;
+        options.forEach(([value, name]) => {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = name;
+            option.selected = value === selectedValue;
+            select.appendChild(option);
+        });
+        select.addEventListener('change', () => onChange(select.value));
+        wrapper.appendChild(select);
+        return wrapper;
     }
 
     function read(id) {
@@ -269,7 +371,9 @@
     function calcNormal() {
         const mu = read('dist-mu');
         const sigma = read('dist-sigma');
-        if (!Number.isFinite(mu) || !(sigma > 0)) return fail('Enter a mean μ and a positive standard deviation σ.');
+        if (!Number.isFinite(mu) || !Number.isFinite(sigma) || !(sigma > 0)) {
+            return fail('Enter a finite mean μ and a finite positive standard deviation σ.');
+        }
         const z = value => (value - mu) / sigma;
         const cards = [];
         if (normalMode === 'left' || normalMode === 'right') {
@@ -294,8 +398,28 @@
         } else {
             const area = read('dist-area');
             if (!(area > 0 && area < 1)) return fail('The area must be strictly between 0 and 1.');
-            const zValue = invStandardNormal(area);
-            cards.push(card('z-score', zValue), card(`x with area ${area} to the left  invNorm`, mu + zValue * sigma));
+            if (normalInverseRegion === 'left' || normalInverseRegion === 'right') {
+                const leftArea = normalInverseRegion === 'left' ? area : 1 - area;
+                const zValue = invStandardNormal(leftArea);
+                cards.push(
+                    card(normalInverseRegion === 'left' ? 'Area to the left' : 'Area to the right', area),
+                    card('z-score', zValue),
+                    card('Cutoff x  invNorm', mu + zValue * sigma),
+                );
+            } else {
+                const central = normalInverseRegion === 'between';
+                const zValue = invStandardNormal(central ? (1 + area) / 2 : 1 - area / 2);
+                const lowerX = mu - zValue * sigma;
+                const upperX = mu + zValue * sigma;
+                cards.push(
+                    card(central ? 'Central area' : 'Combined tail area', area),
+                    ...(!central ? [card('Area in each tail', area / 2)] : []),
+                    card('Lower z-score', -zValue),
+                    card('Upper z-score', zValue),
+                    card('Lower cutoff x₁  invNorm', lowerX),
+                    card('Upper cutoff x₂  invNorm', upperX),
+                );
+            }
         }
         return show(cards);
     }
@@ -318,12 +442,264 @@
         return show(cards);
     }
 
+    function calcT() {
+        const df = read('dist-t-df');
+        if (!(Number.isFinite(df) && df > 0)) return fail('Degrees of freedom df must be a finite number greater than 0.');
+        if (tOperation === 'invT') {
+            const area = read('dist-t-area');
+            if (!(area > 0 && area < 1)) return fail('Tail area must be strictly between 0 and 1.');
+            const cumulativeArea = tInverseTail === 'left' ? area : 1 - area;
+            const value = inverseTCdf(cumulativeArea, df);
+            if (!Number.isFinite(value)) return fail('The requested t quantile is outside the supported numeric range.');
+            return show([
+                card('Degrees of freedom (df)', df),
+                card('Tail', tInverseTail === 'left' ? 'Left' : 'Right'),
+                card('Area in selected tail', area),
+                card('t*  invT', value),
+            ]);
+        }
+        let probability;
+        let label;
+        if (tTail === 'between') {
+            const lower = read('dist-t-lower');
+            const upper = read('dist-t-upper');
+            if (!Number.isFinite(lower) || !Number.isFinite(upper)) return fail('Enter finite values for both t bounds.');
+            if (lower > upper) return fail('Lower t bound a must not exceed upper bound b.');
+            probability = tCdf(upper, df) - tCdf(lower, df);
+            label = `P(${lower} ≤ T ≤ ${upper})  tcdf`;
+        } else {
+            const x = read('dist-t-x');
+            if (!Number.isFinite(x)) return fail('Enter a finite t value x.');
+            if (tTail === 'left') {
+                probability = tCdf(x, df);
+                label = `P(T ≤ ${x})  tcdf`;
+            } else if (tTail === 'right') {
+                probability = tCdf(-x, df);
+                label = `P(T ≥ ${x})  tcdf`;
+            } else {
+                probability = 2 * tCdf(-Math.abs(x), df);
+                label = `P(|T| ≥ |${x}|)  tcdf`;
+            }
+        }
+        if (!Number.isFinite(probability)) return fail('Could not compute the t-distribution probability for these inputs.');
+        return show([
+            card('Degrees of freedom (df)', df),
+            card(label, Math.max(0, Math.min(1, probability))),
+        ]);
+    }
+
+    function curveElement(name, attributes = {}, text = '') {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+        Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, String(value)));
+        if (text) node.textContent = text;
+        return node;
+    }
+
+    function drawCurve() {
+        const wrap = $('dist-curve-wrap');
+        const chart = $('dist-curve');
+        if (!wrap || !chart) return;
+        if (kind !== 'normal' && kind !== 't') {
+            wrap.hidden = true;
+            return;
+        }
+        wrap.hidden = false;
+        chart.replaceChildren();
+        const regions = [];
+        const marks = [];
+        let centerLabel = 'Center';
+        let distributionLabel = 'Distribution';
+        let density = value => Math.exp(-0.5 * value * value);
+        let extent = 4;
+        if (kind === 'normal') {
+            distributionLabel = 'Normal distribution';
+            const mu = read('dist-mu');
+            const sigma = read('dist-sigma');
+            centerLabel = Number.isFinite(mu) ? `μ = ${fmt(mu)}` : 'μ';
+            const validScale = Number.isFinite(mu) && Number.isFinite(sigma) && sigma > 0;
+            const addCutoff = (value, label) => {
+                if (!Number.isFinite(value)) return;
+                marks.push({ value, label });
+                extent = Math.max(extent, Math.abs(value) + 0.5);
+            };
+            if (validScale && (normalMode === 'left' || normalMode === 'right')) {
+                const x = read('dist-x');
+                if (Number.isFinite(x)) {
+                    const cutoff = (x - mu) / sigma;
+                    regions.push(normalMode === 'left' ? [-Infinity, cutoff] : [cutoff, Infinity]);
+                    addCutoff(cutoff, `x = ${fmt(x)}`);
+                }
+            } else if (validScale && normalMode === 'between') {
+                const lower = read('dist-lower');
+                const upper = read('dist-upper');
+                if (Number.isFinite(lower) && Number.isFinite(upper) && lower <= upper) {
+                    const lowZ = (lower - mu) / sigma;
+                    const highZ = (upper - mu) / sigma;
+                    regions.push([lowZ, highZ]);
+                    addCutoff(lowZ, `x₁ = ${fmt(lower)}`);
+                    addCutoff(highZ, `x₂ = ${fmt(upper)}`);
+                }
+            } else if (validScale && normalMode === 'inverse') {
+                const area = read('dist-area');
+                if (area > 0 && area < 1) {
+                    if (normalInverseRegion === 'left' || normalInverseRegion === 'right') {
+                        const z = invStandardNormal(normalInverseRegion === 'left' ? area : 1 - area);
+                        const x = mu + z * sigma;
+                        regions.push(normalInverseRegion === 'left' ? [-Infinity, z] : [z, Infinity]);
+                        addCutoff(z, `x = ${fmt(x)}`);
+                    } else {
+                        const central = normalInverseRegion === 'between';
+                        const z = invStandardNormal(central ? (1 + area) / 2 : 1 - area / 2);
+                        const lower = -z, upper = z;
+                        if (central) regions.push([lower, upper]);
+                        else regions.push([-Infinity, lower], [upper, Infinity]);
+                        addCutoff(lower, `x₁ = ${fmt(mu + lower * sigma)}`);
+                        addCutoff(upper, `x₂ = ${fmt(mu + upper * sigma)}`);
+                    }
+                }
+            }
+        } else {
+            distributionLabel = 't-distribution';
+            const rawDf = read('dist-t-df');
+            const df = Number.isFinite(rawDf) && rawDf > 0 ? Math.min(rawDf, 1000000) : 10;
+            centerLabel = 't = 0';
+            density = value => Math.exp(logGamma((df + 1) / 2) - logGamma(df / 2))
+                / Math.sqrt(df * Math.PI) * (1 + value * value / df) ** (-(df + 1) / 2);
+            const addCutoff = (value, label) => {
+                if (!Number.isFinite(value)) return;
+                marks.push({ value, label });
+                extent = Math.max(extent, Math.abs(value) + 0.5);
+            };
+            if (tOperation === 'invT') {
+                const area = read('dist-t-area');
+                if (area > 0 && area < 1) {
+                    const value = inverseTCdf(tInverseTail === 'left' ? area : 1 - area, df);
+                    if (Number.isFinite(value)) {
+                        regions.push(tInverseTail === 'left' ? [-Infinity, value] : [value, Infinity]);
+                        addCutoff(value, `t* = ${fmt(value)}`);
+                    }
+                }
+            } else if (tTail === 'between') {
+                const lower = read('dist-t-lower');
+                const upper = read('dist-t-upper');
+                if (Number.isFinite(lower) && Number.isFinite(upper) && lower <= upper) {
+                    regions.push([lower, upper]);
+                    addCutoff(lower, `a = ${fmt(lower)}`);
+                    addCutoff(upper, `b = ${fmt(upper)}`);
+                }
+            } else {
+                const value = read('dist-t-x');
+                if (Number.isFinite(value)) {
+                    if (tTail === 'left') {
+                        regions.push([-Infinity, value]);
+                        addCutoff(value, `x = ${fmt(value)}`);
+                    } else if (tTail === 'right') {
+                        regions.push([value, Infinity]);
+                        addCutoff(value, `x = ${fmt(value)}`);
+                    } else {
+                        const cutoff = Math.abs(value);
+                        regions.push([-Infinity, -cutoff], [cutoff, Infinity]);
+                        addCutoff(-cutoff, `−${fmt(cutoff)}`);
+                        addCutoff(cutoff, fmt(cutoff));
+                    }
+                }
+            }
+        }
+        extent = Math.min(kind === 'normal' ? 8 : 16, extent);
+        const left = 44, right = 596, baseline = 188, curveHeight = 142;
+        const mapX = value => left + (value + extent) / (2 * extent) * (right - left);
+        const peak = Math.max(...Array.from({ length: 161 }, (_, index) =>
+            density(-extent + index * 2 * extent / 160)));
+        const mapY = value => baseline - (peak > 0 ? density(value) / peak : 0) * curveHeight;
+        chart.appendChild(curveElement('text', { x: 320, y: 20, 'text-anchor': 'middle', class: 'dist-curve-title' }, distributionLabel));
+        regions.forEach(([low, high]) => {
+            const from = Math.max(-extent, low), to = Math.min(extent, high);
+            if (!(from < to)) return;
+            const points = Array.from({ length: 61 }, (_, index) => {
+                const value = from + (to - from) * index / 60;
+                return `${index ? 'L' : 'M'} ${mapX(value)} ${mapY(density(value))}`;
+            }).join(' ');
+            chart.appendChild(curveElement('path', {
+                d: `${points} L ${mapX(to)} ${baseline} L ${mapX(from)} ${baseline} Z`,
+                fill: '#e5b842', opacity: '0.52'
+            }));
+        });
+        const curve = Array.from({ length: 181 }, (_, index) => {
+            const value = -extent + index * 2 * extent / 180;
+            return `${index ? 'L' : 'M'} ${mapX(value)} ${mapY(density(value))}`;
+        }).join(' ');
+        chart.appendChild(curveElement('line', { x1: left, y1: baseline, x2: right, y2: baseline, stroke: '#64748b' }));
+        chart.appendChild(curveElement('path', {
+            d: curve, fill: 'none', stroke: '#1e4d3b', 'stroke-width': '3'
+        }));
+        const centerX = mapX(0);
+        chart.appendChild(curveElement('line', {
+            x1: centerX, y1: baseline, x2: centerX, y2: baseline + 8, stroke: '#334155'
+        }));
+        chart.appendChild(curveElement('text', {
+            x: centerX, y: 239, 'text-anchor': 'middle'
+        }, centerLabel));
+        marks.forEach(mark => {
+            const x = Math.max(left, Math.min(right, mapX(mark.value)));
+            chart.appendChild(curveElement('line', {
+                x1: x, y1: mapY(density(Math.max(-extent, Math.min(extent, mark.value)))),
+                x2: x, y2: baseline + 5, stroke: '#936037', 'stroke-dasharray': '4 3'
+            }));
+            chart.appendChild(curveElement('text', {
+                x, y: 218, 'text-anchor': 'middle'
+            }, mark.label));
+        });
+    }
+
     function calculate() {
-        ({ discrete: calcDiscrete, binomial: calcBinomial, normal: calcNormal, geometric: calcGeometric })[kind]();
+        const calculators = {
+            discrete: calcDiscrete,
+            binomial: calcBinomial,
+            normal: calcNormal,
+            geometric: calcGeometric,
+            t: calcT
+        };
+        const calculator = calculators[kind];
+        if (!calculator) {
+            fail('Select a supported distribution calculator.');
+            drawCurve();
+            return;
+        }
+        calculator();
+        drawCurve();
     }
 
     function renderInputs() {
         const container = $('dist-inputs');
+        const previousValues = {};
+        const normalInputKeys = {
+            'dist-mu': 'mu',
+            'dist-sigma': 'sigma',
+            'dist-x': 'x',
+            'dist-lower': 'lower',
+            'dist-upper': 'upper',
+            'dist-area': 'area',
+        };
+        Object.entries(normalInputKeys).forEach(([id, key]) => {
+            const input = $(id);
+            if (input) normalValues[key] = input.value;
+        });
+        const tInputKeys = {
+            'dist-t-df': 'df',
+            'dist-t-area': 'area',
+            'dist-t-x': 'x',
+            'dist-t-lower': 'lower',
+            'dist-t-upper': 'upper',
+        };
+        Object.entries(tInputKeys).forEach(([id, key]) => {
+            const input = $(id);
+            if (input) {
+                previousValues[id] = input.value;
+                tValues[key] = input.value;
+            }
+        });
+        const previousNormalValue = id => normalValues[normalInputKeys[id]];
+        const previousValue = id => previousValues[id] ?? tValues[tInputKeys[id]];
         container.replaceChildren();
         if (kind === 'discrete') {
             renderDiscrete(container);
@@ -336,7 +712,7 @@
             const select = document.createElement('select');
             select.id = 'dist-normal-mode';
             [['left', 'Left tail P(X ≤ x)'], ['right', 'Right tail P(X ≥ x)'],
-                ['between', 'Between a and b'], ['inverse', 'invNorm (area to the left → x)']].forEach(([value, label]) => {
+                ['between', 'Between a and b'], ['inverse', 'invNorm (cutoff value(s))']].forEach(([value, label]) => {
                 const option = document.createElement('option');
                 option.value = value;
                 option.textContent = label;
@@ -347,15 +723,89 @@
                 normalMode = select.value;
                 renderInputs();
             });
+            let inverseRegionSelect = null;
+            if (normalMode === 'inverse') {
+                inverseRegionSelect = selectField('dist-invnorm-region', 'Area region', [
+                    ['left', 'Area to the left → cutoff x'],
+                    ['right', 'Area to the right → cutoff x'],
+                    ['between', 'Central area between symmetric cutoffs'],
+                    ['tails', 'Combined outer-tail area'],
+                ], normalInverseRegion, value => {
+                    normalInverseRegion = value;
+                    renderInputs();
+                });
+            }
             const extra = {
-                left: [['dist-x', 'x', '1']],
-                right: [['dist-x', 'x', '1']],
-                between: [['dist-lower', 'Lower bound', '-1'], ['dist-upper', 'Upper bound', '1']],
-                inverse: [['dist-area', 'Area to the left', '0.95']],
+                left: [['dist-x', 'x', previousNormalValue('dist-x') || '1']],
+                right: [['dist-x', 'x', previousNormalValue('dist-x') || '1']],
+                between: [
+                    ['dist-lower', 'Lower bound', previousNormalValue('dist-lower') || '-1'],
+                    ['dist-upper', 'Upper bound', previousNormalValue('dist-upper') || '1']
+                ],
+                inverse: [['dist-area', ({
+                    left: 'Area to the left (0 < area < 1)',
+                    right: 'Area to the right (0 < area < 1)',
+                    between: 'Central area (0 < area < 1)',
+                    tails: 'Combined area in both tails (0 < area < 1)',
+                })[normalInverseRegion], previousNormalValue('dist-area') || '0.95']],
             }[normalMode];
-            container.append(select, fields([['dist-mu', 'Mean μ', '0'], ['dist-sigma', 'Standard deviation σ', '1'], ...extra]));
-        } else {
+            container.append(select);
+            if (inverseRegionSelect) container.appendChild(inverseRegionSelect);
+            container.appendChild(fields([
+                ['dist-mu', 'Mean μ', previousNormalValue('dist-mu') || '0'],
+                ['dist-sigma', 'Standard deviation σ', previousNormalValue('dist-sigma') || '1'],
+                ...extra
+            ]));
+        } else if (kind === 't') {
+            const operation = selectField('dist-t-operation', 'Operation', [
+                ['tcdf', 'tcdf (probability)'],
+                ['invT', 'invT (critical value)'],
+            ], tOperation, value => {
+                tOperation = value;
+                renderInputs();
+            });
+            if (tOperation === 'invT') {
+                const tail = selectField('dist-t-inv-tail', 'Tail', [
+                    ['left', 'Left tail (area to the left)'],
+                    ['right', 'Right tail (area to the right)'],
+                ], tInverseTail, value => {
+                    tInverseTail = value;
+                    renderInputs();
+                });
+                container.append(
+                    operation,
+                    tail,
+                    fields([
+                        ['dist-t-df', 'Degrees of freedom (df > 0)', previousValue('dist-t-df') ?? '10'],
+                        ['dist-t-area', 'Area in selected tail (0 < area < 1)', previousValue('dist-t-area') ?? '0.95'],
+                    ])
+                );
+            } else {
+                const tail = selectField('dist-t-tail', 'Tail / interval', [
+                    ['left', 'Left tail: t ≤ x'],
+                    ['right', 'Right tail: t ≥ x'],
+                    ['between', 'Between a and b'],
+                    ['two', 'Two-tail: |t| ≥ |x|'],
+                ], tTail, value => {
+                    tTail = value;
+                    renderInputs();
+                });
+                const defs = tTail === 'between'
+                    ? [
+                        ['dist-t-df', 'Degrees of freedom (df > 0)', previousValue('dist-t-df') ?? '10'],
+                        ['dist-t-lower', 'Lower bound a', previousValue('dist-t-lower') ?? '-1'],
+                        ['dist-t-upper', 'Upper bound b', previousValue('dist-t-upper') ?? '1'],
+                    ]
+                    : [
+                        ['dist-t-df', 'Degrees of freedom (df > 0)', previousValue('dist-t-df') ?? '10'],
+                        ['dist-t-x', 't value x', previousValue('dist-t-x') ?? '1'],
+                    ];
+                container.append(operation, tail, fields(defs));
+            }
+        } else if (kind === 'geometric') {
             container.appendChild(fields([['dist-p', 'Success probability p', '0.25'], ['dist-k', 'k (first success on trial k)', '4']]));
+        } else {
+            fail('Select a supported distribution calculator.');
         }
         calculate();
     }
@@ -363,6 +813,7 @@
     document.addEventListener('DOMContentLoaded', () => {
         const select = $('dist-kind');
         if (!select) return;
+        kind = select.value;
         select.addEventListener('change', () => {
             kind = select.value;
             renderInputs();

@@ -364,8 +364,8 @@
         return headers;
     }
 
-    function switchStudentTab(tab, skipHistoryPush = false) {
-        switchPracticeView(tab, skipHistoryPush);
+    function switchStudentTab(tab, skipHistoryPush = false, shouldPersist = true) {
+        switchPracticeView(tab, skipHistoryPush, shouldPersist);
     }
 
     function renderStudentTasks(tasks) {

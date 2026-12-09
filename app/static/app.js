@@ -2,10 +2,11 @@
 
 const STORAGE_KEY = 'qederam_state_v1';
 const ACTIVE_SESSION_KEY = 'qederam_active_session_v1';
-const ACTIVE_SESSION_VERSION = 1;
+const ACTIVE_SESSION_VERSION = 2;
+const TASK_PROBLEM_CONTEXT_VERSION = 2;
 const GUIDED_BLUEPRINTS_KEY = 'qederam_guided_blueprints';
 const urlParams = new URLSearchParams(window.location.search);
-const taskId = urlParams.get('task_id');
+let taskId = urlParams.get('task_id');
 const touchedAnswerControls = new WeakSet();
 const missingAnswerMessage =
     'Please answer every required field (including any untouched 0 boxes) before verifying.';
@@ -115,6 +116,7 @@ function requestFinalAnswer(button, returnFocusEl) {
 }
 
 let currentProblem = null;
+let currentProblemContext = null;
 let problemLoadSequence = 0;
 let isMultiStage = false;
 let isFrqMode = false;
@@ -169,6 +171,104 @@ let activeTaskState = {
     submitted: false,
     isPreview: false
 };
+
+function getTaskProblemContext(taskState = activeTaskState, questionIndex = taskState.currentIndex) {
+    if (!taskState.active || !taskState.taskId || !Number.isInteger(questionIndex)) return null;
+    const queuedQuestion = taskState.questionQueue?.[questionIndex - 1];
+    if (!queuedQuestion?.topic) return null;
+    return {
+        taskId: String(taskState.taskId),
+        questionIndex,
+        topic: queuedQuestion.topic,
+        blockId: queuedQuestion.blockId ? String(queuedQuestion.blockId) : null,
+        blockIndex: Number.isInteger(queuedQuestion.blockIndex) ? queuedQuestion.blockIndex : null
+    };
+}
+
+function sameTaskProblemContext(context, expected) {
+    return Boolean(context && expected
+        && String(context.taskId) === expected.taskId
+        && context.questionIndex === expected.questionIndex
+        && context.topic === expected.topic
+        && (context.blockId ? String(context.blockId) : null) === expected.blockId
+        && (Number.isInteger(context.blockIndex) ? context.blockIndex : null) === expected.blockIndex);
+}
+
+function isTaskProblemContextValid(problem, context, taskState = activeTaskState, questionIndex = taskState.currentIndex) {
+    const expected = getTaskProblemContext(taskState, questionIndex);
+    return Boolean(problem && sameTaskProblemContext(context, expected)
+        && (!problem.topic_id || problem.topic_id === expected.topic));
+}
+
+function isSavedTaskQuestionStateValid(questionState, taskState, questionIndex) {
+    if (!questionState?.problem) return true;
+    return isTaskProblemContextValid(questionState.problem, questionState.problemContext, taskState, questionIndex);
+}
+
+function isSavedTaskSessionProblemValid(saved) {
+    const taskState = saved?.activeTaskState;
+    if (!taskState?.active) return true;
+    const questionIndex = taskState.currentIndex;
+    if (!Array.isArray(taskState.questionQueue) ||
+        !Array.isArray(taskState.questionsState) ||
+        taskState.questionsState.length !== taskState.questionQueue.length ||
+        !Array.isArray(taskState.blockStates)) return false;
+    const currentQuestion = taskState.questionsState?.[questionIndex - 1];
+    if (taskState.problemContextVersion !== TASK_PROBLEM_CONTEXT_VERSION
+        || !Number.isInteger(questionIndex)
+        || !isTaskProblemContextValid(saved.currentProblem, saved.currentProblemContext, taskState, questionIndex)
+        || !isSavedTaskQuestionStateValid(currentQuestion, taskState, questionIndex)
+        || !sameTaskProblemContext(saved.currentProblemContext, currentQuestion?.problemContext)) {
+        return false;
+    }
+    return taskState.questionsState.every((question, index) =>
+        isSavedTaskQuestionStateValid(question, taskState, index + 1))
+        && taskState.blockStates.every((blockState, blockIndex) => {
+            if (!blockState?.cachedProblem) return true;
+            const cachedContext = blockState.cachedProblemContext;
+            return Number.isInteger(cachedContext?.questionIndex)
+                && cachedContext.blockIndex === blockIndex
+                && isTaskProblemContextValid(
+                    blockState.cachedProblem,
+                    cachedContext,
+                    taskState,
+                    cachedContext.questionIndex
+                );
+        });
+}
+
+function resetCurrentProblemState() {
+    currentProblem = null;
+    currentProblemContext = null;
+    currentQuestionAnswers = [];
+    currentStepAttemptStates = [];
+    currentStageIdx = 0;
+    hadStageMistake = false;
+    currentFrqAttemptCount = 0;
+    currentFrqEvaluation = null;
+    pendingActiveSessionRestore = null;
+    const answerInput = document.getElementById('answer-input');
+    if (answerInput) {
+        answerInput.value = '';
+        answerInput.disabled = false;
+        resetAnswerControlState(answerInput);
+    }
+    document.getElementById('problem-prompt')?.replaceChildren();
+    const stepBox = document.getElementById('problem-step-box');
+    if (stepBox) {
+        stepBox.replaceChildren();
+        stepBox.hidden = true;
+    }
+    const multiStagePanel = document.getElementById('multi-stage-panel');
+    if (multiStagePanel) {
+        multiStagePanel.replaceChildren();
+        multiStagePanel.style.display = 'none';
+    }
+    const feedbackBanner = document.getElementById('feedback-banner');
+    const solutionCard = document.getElementById('solution-card');
+    if (feedbackBanner) feedbackBanner.style.display = 'none';
+    if (solutionCard) solutionCard.style.display = 'none';
+}
 
 if (window.SUPABASE_URL && window.SUPABASE_KEY && window.supabase) {
     try {
@@ -975,12 +1075,17 @@ function renderTaskNavigationChips() {
 function captureTaskQuestionState() {
     if (!activeTaskState.active || !currentProblem) return;
     const index = activeTaskState.currentIndex - 1;
+    const context = getTaskProblemContext();
+    if (!isTaskProblemContextValid(currentProblem, currentProblemContext)
+        || !sameTaskProblemContext(currentProblemContext, context)) return;
     const existing = activeTaskState.questionsState[index] || {};
     const captured = captureCurrentQuestionState(existing);
+    captured.problemContext = currentProblemContext;
     activeTaskState.questionsState[index] = captured;
     const blockState = activeTaskState.blockStates[activeTaskState.currentBlockIndex];
     if (blockState) {
         blockState.cachedProblem = currentProblem;
+        blockState.cachedProblemContext = currentProblemContext;
         blockState.cachedInputs = {
             answer: captured.answer || '',
             stageInputs: currentQuestionAnswers.slice()
@@ -1177,13 +1282,19 @@ async function loadTaskQuestion(targetIndex) {
     updateTaskRunnerUI();
     renderTaskNavigationChips();
     const cachedQuestion = activeTaskState.questionsState[targetIndex - 1];
+    const expectedContext = getTaskProblemContext();
     activeTaskState.isLoadingQuestion = true;
     try {
-        if (cachedQuestion?.problem) {
+        if (cachedQuestion?.problem
+            && isTaskProblemContextValid(cachedQuestion.problem, cachedQuestion.problemContext)) {
             currentProblem = cachedQuestion.problem;
-            await loadProblem(currentProblem);
+            currentProblemContext = cachedQuestion.problemContext;
+            await loadProblem(currentProblem, currentProblemContext);
         } else {
-            await loadProblem();
+            if (cachedQuestion?.problem) activeTaskState.questionsState[targetIndex - 1] = null;
+            currentProblem = null;
+            currentProblemContext = null;
+            await loadProblem(null, expectedContext);
         }
     } finally {
         activeTaskState.isLoadingQuestion = false;
@@ -1308,6 +1419,14 @@ function removeTaskIdFromUrl() {
     const url = new URL(window.location.href);
     url.searchParams.delete('task_id');
     window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    taskId = null;
+}
+
+function setTaskIdInUrl(assignedTaskId) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('task_id', String(assignedTaskId));
+    window.history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    taskId = String(assignedTaskId);
 }
 
 async function fetchAssignedTask(assignedTaskId) {
@@ -1375,7 +1494,8 @@ async function submitTestPin(event) {
             await completeStudentTask();
         } else if (pending.savedSession &&
             (pending.savedSession.activeTaskState.resetVersion || null) === (task.config?._submission_reset_version || null)) {
-            await restoreActiveSession(pending.savedSession);
+            const restored = await restoreActiveSession(pending.savedSession);
+            if (!restored) await startStudentTask(task);
         } else {
             await startStudentTask(task);
         }
@@ -1400,6 +1520,8 @@ async function startStudentTask(task) {
     const taskType = task.task_type === 'test' || task.type === 'test'
         ? 'test'
         : task.task_type || task.type || 'assignment';
+    const requestedTaskId = task.id || task.assessment_id;
+    if (requestedTaskId) setTaskIdInUrl(requestedTaskId);
     const isTest = taskType === 'test';
     if (isTest && task.status !== 'preview') {
         const testId = String(task.assessment_id);
@@ -1556,8 +1678,11 @@ async function startStudentTask(task) {
     }
     const selectedTopic = questionQueue[0]?.topic || assignedTopic || topics[0] || 'random';
     const previousTaskState = activeTaskState;
+    clearActiveSession();
+    resetCurrentProblemState();
     activeTaskState = {
         active: true,
+        problemContextVersion: TASK_PROBLEM_CONTEXT_VERSION,
         defaultNotation: task.default_notation,
         taskId: task.id || task.assessment_id,
         taskTitle: task.title || 'Assigned Task',
@@ -1628,8 +1753,26 @@ async function startStudentTask(task) {
                         !Number.isInteger(saved.currentIndex) || saved.currentIndex < 1 || saved.currentIndex > saved.questionQueue.length) {
                         throw new Error('Invalid incomplete test data');
                     }
-                    activeTaskState = { ...saved, active: true, isSubmitting: false, isVerifying: false, examCompleted: false,
-                        defaultNotation: task.default_notation, isPreview: task.status === 'preview' };
+                    const validQuestionContexts = saved.problemContextVersion === TASK_PROBLEM_CONTEXT_VERSION
+                        && saved.questionsState.every((question, index) =>
+                            isSavedTaskQuestionStateValid(question, saved, index + 1))
+                        && saved.blockStates.every((blockState, blockIndex) =>
+                            !blockState?.cachedProblem || (
+                                blockState.cachedProblemContext?.blockIndex === blockIndex
+                                && isTaskProblemContextValid(
+                                    blockState.cachedProblem,
+                                    blockState.cachedProblemContext,
+                                    saved,
+                                    blockState.cachedProblemContext?.questionIndex
+                                )
+                            ));
+                    if (!validQuestionContexts) {
+                        localStorage.removeItem(key);
+                        console.warn('Discarded incomplete test state without valid task-question context.');
+                    } else {
+                        activeTaskState = { ...saved, active: true, isSubmitting: false, isVerifying: false, examCompleted: false,
+                            defaultNotation: task.default_notation, isPreview: task.status === 'preview' };
+                    }
                 }
             }
         }
@@ -1662,7 +1805,7 @@ async function startStudentTask(task) {
     document.getElementById('completion-subtitle').textContent = activeTaskState.isPreview
         ? 'Preview complete. No student submission was recorded.'
         : 'Here is how you performed:';
-    if (typeof switchStudentTab === 'function') switchStudentTab('practice');
+    if (typeof switchStudentTab === 'function') switchStudentTab('practice', false, false);
     const navBar = document.getElementById('task-nav-bar');
     if (navBar) navBar.style.display = 'flex';
     renderTaskNavigationChips();
@@ -1705,6 +1848,7 @@ function exitActiveTask() {
     }
     clearActiveSession();
     const previousTopic = activeTaskState.previousTopic;
+    resetCurrentProblemState();
     activeTaskState = {
         active: false,
         taskId: null,
@@ -1896,7 +2040,10 @@ async function completeStudentTask() {
 }
 
 function finishStudentTask() {
-    state.selectedTopic = activeTaskState.previousTopic || 'random';
+    const previousTopic = activeTaskState.previousTopic;
+    clearActiveSession();
+    resetCurrentProblemState();
+    state.selectedTopic = previousTopic || 'random';
     updateCurrentTopicName();
     saveState();
     activeTaskState = {
@@ -2068,13 +2215,13 @@ function captureActiveSession() {
                 : {}
         )
         : null;
-    const formValues = Array.from(document.querySelectorAll(
+    const formValues = currentProblem ? Array.from(document.querySelectorAll(
         '#practice-view #answer-input, #practice-view .frq-text-input, #practice-view [data-frq-number], #practice-view #frq-mathfield'
     )).filter(control => control.id).map(control => ({
         id: control.id,
         value: control.matches('math-field') ? control.getValue() : control.value,
         disabled: control.matches('math-field') ? control.readOnly : control.disabled
-    }));
+    })) : [];
     return {
         version: ACTIVE_SESSION_VERSION,
         view: activeView,
@@ -2084,6 +2231,7 @@ function captureActiveSession() {
         readingDifficulty: state.readingDifficulty,
         isFrqMode,
         currentProblem,
+        currentProblemContext,
         currentStageIdx,
         hadStageMistake,
         currentFrqAttemptCount,
@@ -2129,7 +2277,8 @@ function readActiveSession() {
         const validProblemTopic = validProblem &&
             (!saved.currentProblem.topic_id || saved.currentProblem.topic_id === saved.selectedTopic);
         if (saved?.version !== ACTIVE_SESSION_VERSION || !validView ||
-            ((saved.view === 'practice' || saved.activeTaskState?.active) && !validProblemTopic)) {
+            ((saved.view === 'practice' || saved.activeTaskState?.active) && !validProblemTopic) ||
+            !isSavedTaskSessionProblemValid(saved)) {
             clearActiveSession();
             return null;
         }
@@ -2147,6 +2296,17 @@ function readActiveSession() {
 }
 
 async function restoreActiveSession(saved) {
+    const validProblem = saved?.currentProblem &&
+        (typeof saved.currentProblem.prompt === 'string' || Array.isArray(saved.currentProblem.steps));
+    const validProblemTopic = validProblem &&
+        (!saved.currentProblem.topic_id || saved.currentProblem.topic_id === saved.selectedTopic);
+    if (saved?.version !== ACTIVE_SESSION_VERSION || !validProblemTopic
+        || !isSavedTaskSessionProblemValid(saved)
+        || (taskId && (!saved.activeTaskState?.active
+            || String(saved.activeTaskState.taskId) !== String(taskId)))) {
+        clearActiveSession();
+        return false;
+    }
     state.selectedTopic = saved.selectedTopic || 'random';
     state.readingDifficulty = saved.readingDifficulty === 'advanced' ? 'advanced' : 'standard';
     state.previousView = ['tasks', 'catalog'].includes(saved.previousView) ? saved.previousView : 'catalog';
@@ -2169,11 +2329,12 @@ async function restoreActiveSession(saved) {
     }
     switchPracticeView('practice', true, false);
     state.previousView = ['tasks', 'catalog'].includes(saved.previousView) ? saved.previousView : 'catalog';
-    await loadProblem(saved.currentProblem);
+    await loadProblem(saved.currentProblem, saved.currentProblemContext);
     if (saved.activeTaskState?.active && saved.view !== 'practice' &&
         !(activeTaskState.taskType === 'test' && !activeTaskState.examCompleted)) {
         switchPracticeView(saved.view, true, false);
     }
+    return true;
 }
 
 function onTopicChange() {
@@ -3018,7 +3179,7 @@ function showKeepPracticingButton(afterElement) {
     afterElement.insertAdjacentElement('afterend', button);
 }
 
-async function loadProblem(problemToRender = null) {
+async function loadProblem(problemToRender = null, expectedProblemContext = null) {
     const loadSequence = ++problemLoadSequence;
     coachProblemReady = false;
     resetCoachConversation();
@@ -3051,6 +3212,13 @@ async function loadProblem(problemToRender = null) {
     }
     const taskId = activeTaskState.active ? activeTaskState.taskId : null;
     const taskIndex = activeTaskState.active ? activeTaskState.currentIndex : null;
+    const problemContext = activeTaskState.active
+        ? expectedProblemContext || getTaskProblemContext()
+        : null;
+    if (activeTaskState.active && problemToRender &&
+        !isTaskProblemContextValid(problemToRender, problemContext)) {
+        throw new Error('The saved problem does not belong to the active task question.');
+    }
     const isCurrentLoad = () => loadSequence === problemLoadSequence
         && (state.selectedTopic || 'random') === topic
         && (taskId === null
@@ -3065,6 +3233,7 @@ async function loadProblem(problemToRender = null) {
         topic.startsWith('eda_') || topic.startsWith('rv_') || topic.startsWith('study_') ||
         topic === 'empirical_rule' || topic === 'type_errors';
     currentProblem = problemToRender;
+    currentProblemContext = currentProblem ? problemContext : null;
     if (currentProblem?.topic_id && currentProblem.topic_id !== topic) {
         throw new Error(`The requested ${topic} drill returned content for ${currentProblem.topic_id}.`);
     }
@@ -3115,8 +3284,15 @@ async function loadProblem(problemToRender = null) {
             const fetchedProblem = await res.json();
             if (!isCurrentLoad()) return;
             currentProblem = fetchedProblem;
+            currentProblemContext = null;
             if (currentProblem.topic_id && currentProblem.topic_id !== topic) {
                 throw new Error(`The requested ${topic} drill returned content for ${currentProblem.topic_id}.`);
+            }
+            if (activeTaskState.active) {
+                if (!isTaskProblemContextValid(currentProblem, problemContext)) {
+                    throw new Error('The generated problem does not match the active task question.');
+                }
+                currentProblemContext = problemContext;
             }
         }
         renderMultiStageUI(topic);
@@ -3138,6 +3314,13 @@ async function loadProblem(problemToRender = null) {
             const fetchedProblem = await res.json();
             if (!isCurrentLoad()) return;
             currentProblem = fetchedProblem;
+            currentProblemContext = null;
+            if (activeTaskState.active) {
+                if (!isTaskProblemContextValid(currentProblem, problemContext)) {
+                    throw new Error('The generated problem does not match the active task question.');
+                }
+                currentProblemContext = problemContext;
+            }
         }
 
         document.getElementById('input-label').innerText = currentProblem.input_label || "Answer:";
@@ -3156,6 +3339,7 @@ async function loadProblem(problemToRender = null) {
         } else {
             activeTaskState.questionsState[index] = {
                 problem: currentProblem,
+                problemContext: currentProblemContext,
                 attempted: false,
                 completed: false,
                 correct: null,
@@ -5549,8 +5733,8 @@ async function initApp() {
                 return;
             }
         }
-        await restoreActiveSession(savedSession);
-        return;
+        if (await restoreActiveSession(savedSession)) return;
+        savedSession = null;
     }
     if (taskId) {
         try {
