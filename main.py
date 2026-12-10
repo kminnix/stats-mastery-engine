@@ -59,7 +59,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "238"
+STATIC_VERSION = "241"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -2276,6 +2276,12 @@ class FeedbackPayload(BaseModel):
 class TeacherFeedbackActionPayload(BaseModel):
     note: Optional[str] = None
 
+
+class TeacherFrqReviewReplyPayload(BaseModel):
+    teacher_response: str = Field(min_length=1, max_length=2000)
+    score_override: Optional[float] = Field(default=None, ge=0, le=4)
+
+
 class AdminFeedbackUpdatePayload(BaseModel):
     status: Optional[str] = None
     creator_note: Optional[str] = None
@@ -2495,6 +2501,56 @@ async def resolve_teacher_feedback(report_id: str, payload: TeacherFeedbackActio
 @app.post("/api/teacher/feedback/{report_id}/escalate")
 async def escalate_teacher_feedback(report_id: str, payload: TeacherFeedbackActionPayload, authorization: Optional[str] = Header(None)):
     return _teacher_feedback_transition(report_id, "escalated", payload, authorization)
+
+
+@app.post("/api/teacher/feedback/{report_id}/reply")
+async def reply_to_frq_review(
+    report_id: str,
+    payload: TeacherFrqReviewReplyPayload,
+    authorization: Optional[str] = Header(None),
+):
+    access = verify_teacher_access(authorization)
+    db = get_service_supabase()
+    row = _get_teacher_feedback_row(db, report_id, access["user"].id)
+    if row.get("status") != "pending_teacher":
+        raise HTTPException(status_code=409, detail="This report has already been handled")
+
+    note = payload.teacher_response.strip()
+    if not note:
+        raise HTTPException(status_code=422, detail="Teacher feedback cannot be blank")
+    context = dict(row.get("context") or {})
+    frq_review = context.get("frq_review")
+    if not isinstance(frq_review, dict):
+        raise HTTPException(status_code=400, detail="This report is not an FRQ review request")
+
+    reviewed_at = datetime.now(timezone.utc).isoformat()
+    frq_review = dict(frq_review)
+    frq_review.update({
+        "teacher_response": note,
+        "reviewed_at": reviewed_at,
+        "reviewed_by": str(access["user"].id),
+        "score_override": payload.score_override,
+    })
+    context["frq_review"] = frq_review
+    result = (
+        db.table("feedback_reports")
+        .update({
+            "status": "reviewed",
+            "teacher_note": note,
+            "updated_at": reviewed_at,
+            "resolved_at": reviewed_at,
+            "context": context,
+        })
+        .eq("id", report_id)
+        .eq("teacher_id", access["user"].id)
+        .eq("status", "pending_teacher")
+        .select("id")
+        .execute()
+    )
+    if not result.data:
+        raise HTTPException(status_code=409, detail="This report has already been handled")
+    return {"ok": True, "status": "reviewed", "reviewed_at": reviewed_at}
+
 
 @app.get("/api/admin/check")
 async def admin_check(authorization: Optional[str] = Header(None)):
@@ -3730,6 +3786,49 @@ async def unlock_student_test(
     if result.data != "unlocked":
         raise HTTPException(status_code=500, detail="Could not verify the test access code.")
     return {"unlocked": True}
+
+
+@app.get("/api/student/frq-reviews")
+async def get_student_frq_reviews(authorization: Optional[str] = Header(None)):
+    _, user = verify_student_session(authorization)
+    rows = (
+        get_service_supabase()
+        .table("feedback_reports")
+        .select("id, updated_at, resolved_at, status, topic_id, context, teacher_note")
+        .eq("user_id", user.id)
+        .in_("status", ["reviewed", "teacher_resolved", "resolved"])
+        .order("updated_at", desc=True)
+        .limit(100)
+        .execute()
+        .data or []
+    )
+    reviews = []
+    for row in rows:
+        context = row.get("context") or {}
+        frq_review = context.get("frq_review") if isinstance(context, dict) else None
+        if not isinstance(frq_review, dict):
+            continue
+        teacher_response = frq_review.get("teacher_response") or row.get("teacher_note")
+        if not teacher_response:
+            continue
+        reviews.append({
+            "id": row["id"],
+            "topic": frq_review.get("topic") or row.get("topic_id") or "",
+            "title": frq_review.get("title") or "",
+            "question": frq_review.get("question") or "",
+            "response": frq_review.get("response") or "",
+            "sections": frq_review.get("sections") or {},
+            "score_code": frq_review.get("score_code") or "",
+            "score_override": frq_review.get("score_override"),
+            "teacher_response": teacher_response,
+            "reviewed_at": (
+                frq_review.get("reviewed_at")
+                or row.get("resolved_at")
+                or row.get("updated_at")
+            ),
+            "status": row.get("status") or "",
+        })
+    return {"reviews": reviews}
 
 
 @app.get("/api/student/tasks/{student_id}")

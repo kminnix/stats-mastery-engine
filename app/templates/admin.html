@@ -7,8 +7,9 @@
     <title>Creator Admin Hub</title>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
-        body { font-family: system-ui, sans-serif; background: #f1f5f9; color: #1e293b; margin: 0; padding: 20px; }
-        .wrap { max-width: 1000px; margin: 0 auto; }
+        body { font-family: system-ui, sans-serif; background: #f1f5f9; color: #1e293b; margin: 0; }
+        .wrap { width: 100%; max-width: none; margin: 0; padding: 20px 28px; box-sizing: border-box; }
+        @media (max-width: 800px) { .wrap { padding: 16px; } }
         h1 { margin: 0 0 4px; font-size: 1.5rem; }
         h2 { font-size: 1.05rem; margin: 0 0 10px; }
         .sub { color: #64748b; font-size: 0.85rem; margin-bottom: 16px; }
@@ -21,7 +22,7 @@
         .badge { background: #fff; color: #1e293b; border-radius: 999px; padding: 1px 9px; font-size: 0.78rem; }
         .badge.crit { background: #dc2626; color: #fff; }
         ul { margin: 0; padding-left: 20px; font-size: 0.9rem; line-height: 1.6; }
-        #msg { color: #b91c1c; }
+        #msg { color: #b91c1c; margin: 0 28px; }
     </style>
 </head>
 <body>

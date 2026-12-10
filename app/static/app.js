@@ -2150,6 +2150,172 @@ async function initAuth() {
     });
 }
 
+function renderStudentFrqReviews(reviews, errorMessage = '') {
+    const tasksView = document.getElementById('tasks-view');
+    const tasksList = document.getElementById('tasks-list');
+    const tasksNav = document.getElementById('nav-tasks-btn');
+    if (!tasksView) return;
+
+    let panel = document.getElementById('student-frq-reviews');
+    if (!panel) {
+        panel = document.createElement('section');
+        panel.id = 'student-frq-reviews';
+        panel.className = 'student-frq-reviews';
+        if (tasksList?.parentNode === tasksView) tasksView.insertBefore(panel, tasksList);
+        else tasksView.appendChild(panel);
+    }
+
+    let navBadge = document.getElementById('frq-reviewed-count-badge');
+    if (!navBadge && tasksNav) {
+        navBadge = document.createElement('span');
+        navBadge.id = 'frq-reviewed-count-badge';
+        navBadge.className = 'frq-reviewed-nav-badge';
+        tasksNav.appendChild(navBadge);
+    }
+    if (tasksNav && tasksNav.dataset.frqReviewsRefreshBound !== 'true') {
+        tasksNav.dataset.frqReviewsRefreshBound = 'true';
+        tasksNav.addEventListener('click', () => {
+            if (currentUser && window.currentUserRole === 'student') loadStudentFrqReviews();
+        });
+    }
+    if (navBadge) {
+        navBadge.hidden = !reviews.length;
+        navBadge.textContent = reviews.length ? `Reviewed FRQ · ${reviews.length}` : '';
+    }
+
+    panel.hidden = !reviews.length && !errorMessage;
+    panel.replaceChildren();
+    if (panel.hidden) return;
+
+    const header = document.createElement('div');
+    header.className = 'student-frq-reviews-header';
+    const badge = document.createElement('span');
+    badge.className = 'student-frq-reviewed-badge';
+    badge.textContent = errorMessage
+        ? 'Reviewed FRQs unavailable'
+        : reviews.length === 1
+            ? 'Teacher Reviewed FRQ'
+            : `Teacher Reviewed FRQs (${reviews.length})`;
+    header.appendChild(badge);
+
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.className = 'btn-secondary student-frq-reviews-refresh';
+    refresh.textContent = 'Refresh';
+    refresh.addEventListener('click', () => loadStudentFrqReviews());
+    header.appendChild(refresh);
+
+    const feedbackList = document.createElement('div');
+    feedbackList.className = 'student-frq-review-list';
+    feedbackList.hidden = true;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'btn-secondary student-frq-reviews-toggle';
+    toggle.textContent = `View feedback (${reviews.length})`;
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.hidden = !reviews.length;
+    toggle.addEventListener('click', () => {
+        feedbackList.hidden = !feedbackList.hidden;
+        toggle.setAttribute('aria-expanded', String(!feedbackList.hidden));
+        toggle.textContent = feedbackList.hidden
+            ? `View feedback (${reviews.length})`
+            : 'Hide reviewed FRQs';
+    });
+    header.appendChild(toggle);
+    panel.append(header);
+
+    if (errorMessage) {
+        const error = document.createElement('p');
+        error.className = 'student-frq-reviews-error';
+        error.setAttribute('role', 'status');
+        error.textContent = errorMessage;
+        panel.appendChild(error);
+    }
+
+    const scoreStatus = { E: 'Full Credit', P: 'Partial Credit', I: 'Needs Revision' };
+    reviews.forEach(review => {
+        const item = document.createElement('article');
+        item.className = 'student-frq-review-item';
+        const title = document.createElement('h3');
+        title.textContent = review.title || review.topic || 'Free Response';
+        item.appendChild(title);
+
+        const question = document.createElement('p');
+        question.className = 'student-frq-review-question';
+        question.textContent = review.question || 'Question prompt unavailable.';
+        item.appendChild(question);
+
+        const originalScore = document.createElement('p');
+        originalScore.className = 'student-frq-review-score';
+        originalScore.textContent = `Rubric result: ${scoreStatus[review.score_code] || review.score_code || 'Reviewed'}`;
+        item.appendChild(originalScore);
+
+        const sections = Object.entries(review.sections || {});
+        if (sections.length) {
+            const rubric = document.createElement('ul');
+            rubric.className = 'student-frq-review-rubric';
+            sections.forEach(([name, section]) => {
+                const row = document.createElement('li');
+                const status = scoreStatus[section.score_code] || section.score_code || 'Reviewed';
+                row.textContent = `${name}: ${status}`;
+                rubric.appendChild(row);
+            });
+            item.appendChild(rubric);
+        }
+
+        if (review.score_override !== null && review.score_override !== undefined) {
+            const override = document.createElement('p');
+            override.className = 'student-frq-review-override';
+            override.textContent = `Teacher-updated credit: ${review.score_override} / 4`;
+            item.appendChild(override);
+        }
+
+        const responseLabel = document.createElement('strong');
+        responseLabel.textContent = 'Your submitted response';
+        const response = document.createElement('pre');
+        response.className = 'student-frq-review-response';
+        response.textContent = review.response || 'Submitted response unavailable.';
+        item.append(responseLabel, response);
+
+        const teacherLabel = document.createElement('strong');
+        teacherLabel.textContent = "Teacher's Feedback";
+        const teacherResponse = document.createElement('p');
+        teacherResponse.className = 'student-frq-review-teacher-response';
+        teacherResponse.textContent = review.teacher_response || '';
+        item.append(teacherLabel, teacherResponse);
+        if (review.reviewed_at) {
+            const reviewedAt = document.createElement('time');
+            reviewedAt.className = 'student-frq-review-date';
+            reviewedAt.dateTime = review.reviewed_at;
+            reviewedAt.textContent = `Reviewed ${new Date(review.reviewed_at).toLocaleDateString()}`;
+            item.appendChild(reviewedAt);
+        }
+        feedbackList.appendChild(item);
+    });
+    panel.appendChild(feedbackList);
+}
+
+async function loadStudentFrqReviews() {
+    if (!currentUser || window.currentUserRole !== 'student' || !currentSession?.access_token) {
+        renderStudentFrqReviews([]);
+        return;
+    }
+    const userId = currentUser.id;
+    try {
+        const response = await fetch('/api/student/frq-reviews', {
+            headers: { Authorization: `Bearer ${currentSession.access_token}` },
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Could not load reviewed FRQs.');
+        if (currentUser?.id !== userId || window.currentUserRole !== 'student') return;
+        renderStudentFrqReviews(Array.isArray(result.reviews) ? result.reviews : []);
+    } catch (error) {
+        if (currentUser?.id !== userId) return;
+        console.error('Could not load teacher-reviewed FRQs:', error);
+        renderStudentFrqReviews([], 'Reviewed FRQs could not be loaded. Use Refresh to try again.');
+    }
+}
+
 async function handleSession(session) {
     if (currentUser?.id !== session?.user?.id) {
         unlockedTestIds.clear();
@@ -2200,6 +2366,8 @@ async function handleSession(session) {
 
         loadSavedState();
         if (typeof fetchStudentTasks === 'function') fetchStudentTasks();
+        if (window.currentUserRole === 'student') loadStudentFrqReviews();
+        else renderStudentFrqReviews([]);
     } else {
         if (authBtnLabel) authBtnLabel.innerText = 'Sign In';
         if (teacherBtn) teacherBtn.style.display = 'none';
@@ -2207,6 +2375,7 @@ async function handleSession(session) {
         window.currentUserRole = 'student';
         if (teacherFilterBar) teacherFilterBar.style.display = 'none';
         loadSavedState();
+        renderStudentFrqReviews([]);
     }
 }
 

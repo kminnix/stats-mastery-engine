@@ -6,8 +6,9 @@
     <title>Creator Feedback Queue</title>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
-        body { font-family: system-ui, sans-serif; background: #f1f5f9; color: #1e293b; margin: 0; padding: 20px; }
-        .wrap { max-width: 1000px; margin: 0 auto; }
+        body { font-family: system-ui, sans-serif; background: #f1f5f9; color: #1e293b; margin: 0; }
+        .wrap { width: 100%; max-width: none; margin: 0; padding: 20px 28px; box-sizing: border-box; }
+        @media (max-width: 800px) { .wrap { padding: 16px; } }
         h1 { margin: 0 0 12px; font-size: 1.4rem; }
         .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; background: #fff; padding: 12px; border-radius: 10px; margin-bottom: 14px; }
         .filters label { display: block; font-size: 0.78rem; font-weight: 600; color: #475569; margin-bottom: 3px; }

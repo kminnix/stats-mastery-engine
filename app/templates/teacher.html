@@ -12,9 +12,11 @@
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
     <style>
         .dashboard-container {
-            max-width: 1200px;
-            margin: 20px auto;
-            padding: 0 20px;
+            width: 100%;
+            max-width: none;
+            margin: 0;
+            padding: 20px 28px;
+            box-sizing: border-box;
         }
         .dashboard-header {
             display: flex;
@@ -374,6 +376,7 @@
             font-weight: 600;
         }
         @media (max-width: 800px) {
+            .dashboard-container { padding: 16px; }
             #create-assessment-panel .modal-card { width: min(96vw, 680px); }
             #builder-split-workspace {
                 grid-template-columns: 1fr;
@@ -604,13 +607,14 @@
                     <label for="reports-filter" style="margin-right: 6px; color: #475569;">Show</label>
                     <select id="reports-filter" onchange="loadStudentReports()">
                         <option value="pending_teacher">Needs my review</option>
-                        <option value="teacher_resolved">Resolved by me</option>
+                        <option value="reviewed">Reviewed by me</option>
+                        <option value="teacher_resolved">Other resolved reports</option>
                         <option value="escalated">Escalated to creator</option>
                         <option value="all">All</option>
                     </select>
                 </div>
             </div>
-            <p style="margin: 0 0 12px; color: #64748b;">Feedback from students in your sections. Coach the student and resolve it, or escalate to the creator if it needs a fix.</p>
+            <p style="margin: 0 0 12px; color: #64748b;">Feedback from students in your sections. Coach students directly, mark FRQ reviews as reviewed, or escalate issues to the creator.</p>
             <div id="reports-list"><p style="color: #94a3b8;">Loading…</p></div>
         </div>
 
@@ -684,6 +688,12 @@
     let assessSortField = 'created_at';
     let assessSortAsc = false;
     let activeView = 'gradebook';
+    const teacherViews = new Set([
+        'gradebook', 'assessments', 'roster', 'item-analysis',
+        'class-settings', 'settings', 'reports'
+    ]);
+    let teacherPreferences = {};
+    let teacherClassesRequestVersion = 0;
     let showArchivedAssessments = false;
     let assessmentBlocks = [];
 
@@ -1007,29 +1017,89 @@
         }
     }
 
+    function readTeacherPreferences(userId) {
+        try {
+            const value = JSON.parse(localStorage.getItem(`qederam_teacher_prefs_${userId}`) || '{}');
+            return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+        } catch (error) {
+            console.warn('Could not read teacher preferences:', error);
+            return {};
+        }
+    }
+
+    function saveTeacherPreferences() {
+        if (!currentUser) return;
+        try {
+            localStorage.setItem(`qederam_teacher_prefs_${currentUser.id}`, JSON.stringify(teacherPreferences));
+        } catch (error) {
+            console.warn('Could not save teacher preferences:', error);
+        }
+    }
+
+    function teacherSessionId(session) {
+        if (!session?.access_token) return null;
+        try {
+            const payload = session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+            return JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '='))).session_id || null;
+        } catch (error) {
+            console.warn('Could not identify teacher sign-in session:', error);
+            return null;
+        }
+    }
+
     async function initTeacherAuth() {
         if (!supabaseClient) {
             window.location.replace('/');
             return;
         }
         const { data: { session } } = await supabaseClient.auth.getSession();
-        await handleSession(session);
-        supabaseClient.auth.onAuthStateChange((_event, session) => {
-            handleSession(session).catch(error => {
-                console.error("Could not verify teacher session:", error);
-                window.location.replace('/practice');
-            });
+        supabaseClient.auth.onAuthStateChange((event, session) => {
+            setTimeout(() => {
+                handleSession(session, event).catch(error => {
+                    console.error("Could not verify teacher session:", error);
+                    window.location.replace('/practice');
+                });
+            }, 0);
         });
+        await handleSession(session);
     }
 
-    async function handleSession(session) {
-        if (currentUser?.id !== session?.user?.id) {
+    async function handleSession(session, event = '') {
+        const previousUserId = currentUser?.id;
+        const nextUserId = session?.user?.id;
+        const changedUser = previousUserId !== nextUserId;
+        const sessionId = teacherSessionId(session);
+        const changedSession = Boolean(
+            sessionId && teacherPreferences.session_id &&
+            sessionId !== teacherPreferences.session_id
+        );
+        if (event === 'SIGNED_OUT' && currentUser) {
+            delete teacherPreferences.active_view;
+            saveTeacherPreferences();
+        }
+        if (changedUser) {
+            teacherClassesRequestVersion += 1;
             teacherCache.classId = null;
             invalidateTeacherCache('roster', 'assessments', 'gradebook');
             currentAssessments = [];
         }
         currentSession = session;
         currentUser = session ? session.user : null;
+        if (currentUser && (changedUser || changedSession)) {
+            teacherPreferences = readTeacherPreferences(currentUser.id);
+            if (
+                (event === 'SIGNED_IN' && !previousUserId) ||
+                (sessionId && teacherPreferences.session_id &&
+                    sessionId !== teacherPreferences.session_id)
+            ) {
+                delete teacherPreferences.active_view;
+            }
+            if (sessionId) teacherPreferences.session_id = sessionId;
+            activeView = teacherViews.has(teacherPreferences.active_view)
+                ? teacherPreferences.active_view : 'gradebook';
+            saveTeacherPreferences();
+        }
+        if (currentUser && !changedUser && !changedSession) return;
         const authBtn = document.getElementById('auth-btn');
         const profilePill = document.getElementById('teacher-profile-pill');
         const statusEl = document.getElementById('teacher-profile-status');
@@ -1042,6 +1112,7 @@
                 .select('role')
                 .eq('id', currentUser.id)
                 .single();
+            if (currentUser?.id !== nextUserId) return;
             if (error || !data || data.role !== 'teacher') {
                 alert("🔒 Access Restricted: Teacher approval is required to view this area.");
                 window.location.replace('/practice');
@@ -1054,7 +1125,7 @@
             statusEl.innerText = `Signed in as ${name}`;
             content.style.display = "block";
             unauth.style.display = "none";
-            loadTeacherClasses();
+            await loadTeacherClasses();
             refreshReportsBadge();
         } else {
             content.style.display = "none";
@@ -1083,7 +1154,17 @@
     async function handleAuthClick() {
         if (!supabaseClient) return;
         if (currentUser) {
-            if (confirm("Sign out of the teacher dashboard?")) await supabaseClient.auth.signOut();
+            if (confirm("Sign out of the teacher dashboard?")) {
+                const { error } = await supabaseClient.auth.signOut();
+                if (error) {
+                    alert(error.message || 'Could not sign out.');
+                    return;
+                }
+                if (currentUser) {
+                    delete teacherPreferences.active_view;
+                    saveTeacherPreferences();
+                }
+            }
         } else {
             const redirectTarget = window.location.hostname.includes('127.0.0.1') || window.location.hostname.includes('localhost')
                 ? window.location.origin + '/teacher'
@@ -1109,6 +1190,8 @@
         if (!viewElements[viewName]) return;
 
         activeView = viewName;
+        teacherPreferences.active_view = viewName;
+        saveTeacherPreferences();
         Object.entries(viewElements).forEach(([name, [panelId, buttonId]]) => {
             document.getElementById(panelId).style.display = name === viewName ? 'block' : 'none';
             document.getElementById(buttonId).className = name === viewName ? 'view-nav-btn active' : 'view-nav-btn';
@@ -1153,6 +1236,7 @@
                     const frqReview = ctx.frq_review;
                     const frqSections = frqReview?.sections || {};
                     const pending = report.status === 'pending_teacher';
+                    const scoreStatus = { E: 'Full Credit', P: 'Partial Credit', I: 'Needs Revision' };
                     return `<div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 10px;" data-report-id="${escapeHtml(report.id)}">
                         <div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: #475569; font-size: 0.85rem;">
                             <strong>${REPORT_PRIORITY_LABELS[report.priority] || escapeHtml(report.priority)}</strong>
@@ -1168,14 +1252,23 @@
                             <div style="margin-top: 8px; color: #334155;">
                                 <strong>${escapeHtml(frqReview.title || frqReview.topic || 'Free Response')}</strong>
                                 <p style="white-space: pre-wrap;"><strong>Question:</strong> ${escapeHtml(frqReview.question || '')}</p>
-                                <p><strong>Overall score:</strong> ${escapeHtml(frqReview.score_code || '—')}</p>
-                                ${Object.entries(frqSections).map(([name, section]) => `<p><strong>${escapeHtml(name)} (${escapeHtml(section.score_code || '—')}):</strong> ${escapeHtml(section.feedback || '')}</p>`).join('')}
+                                <p><strong>Overall score:</strong> ${escapeHtml(scoreStatus[frqReview.score_code] || frqReview.score_code || '—')}${frqReview.score_override == null ? '' : ` · Teacher override: ${escapeHtml(frqReview.score_override)} / 4`}</p>
+                                ${Object.entries(frqSections).map(([name, section]) => `<p><strong>${escapeHtml(name)} — ${escapeHtml(scoreStatus[section.score_code] || section.score_code || '—')}:</strong> ${escapeHtml(section.feedback || '')}</p>`).join('')}
                                 <pre style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; padding: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">${escapeHtml(frqReview.response || '')}</pre>
                             </div>
                         </details>` : ''}
                         <div id="report-shot-${escapeHtml(report.id)}" style="margin-top: 8px;">${report.has_screenshot ? `<button type="button" class="btn-secondary" onclick="showReportScreenshot('${escapeHtml(report.id)}')">🖼 View screenshot</button>` : ''}</div>
                         ${report.teacher_note ? `<div style="margin-top: 6px; color: #334155;"><em>Your note:</em> ${escapeHtml(report.teacher_note)}</div>` : ''}
-                        ${pending ? `<textarea id="report-note-${escapeHtml(report.id)}" placeholder="Optional note (how you coached the student, or why it needs a fix)" rows="2" style="width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px;"></textarea>
+                        ${pending && frqReview ? `<label style="display: block; margin-top: 10px; color: #334155; font-weight: 600;">Teacher Feedback to Student
+                            <textarea id="frq-teacher-response-${escapeHtml(report.id)}" maxlength="2000" placeholder="Write constructive feedback for the student..." rows="4" style="display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit;"></textarea>
+                        </label>
+                        <label style="display: block; margin-top: 8px; color: #334155; font-weight: 600;">FRQ credit override (optional, 0–4 points)
+                            <input id="frq-score-override-${escapeHtml(report.id)}" type="number" min="0" max="4" step="0.5" value="${frqReview.score_override == null ? '' : escapeHtml(frqReview.score_override)}" style="display: block; width: 140px; box-sizing: border-box; margin-top: 4px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px;">
+                        </label>
+                        <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap;">
+                            <button type="button" class="btn-primary" onclick="actOnReport('${escapeHtml(report.id)}', 'reply', this)">Send Feedback &amp; Mark Reviewed</button>
+                            <button type="button" class="btn-secondary" onclick="actOnReport('${escapeHtml(report.id)}', 'escalate')">⬆ Escalate to Creator</button>
+                        </div>` : pending ? `<textarea id="report-note-${escapeHtml(report.id)}" placeholder="Optional note (how you coached the student, or why it needs a fix)" rows="2" style="width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px;"></textarea>
                         <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap;">
                             <button type="button" class="btn-primary" onclick="actOnReport('${escapeHtml(report.id)}', 'resolve')">✔ Resolve</button>
                             <button type="button" class="btn-secondary" onclick="actOnReport('${escapeHtml(report.id)}', 'escalate')">⬆ Escalate to Creator</button>
@@ -1206,19 +1299,38 @@
         }
     }
 
-    async function actOnReport(reportId, action) {
+    async function actOnReport(reportId, action, triggerButton = null) {
         if (action === 'escalate' && !confirm('Forward this report to the creator?')) return;
-        const note = document.getElementById(`report-note-${reportId}`)?.value || '';
+        let payload;
+        if (action === 'reply') {
+            const teacherResponse = document.getElementById(`frq-teacher-response-${reportId}`)?.value.trim() || '';
+            if (!teacherResponse) {
+                alert('Write constructive feedback for the student before marking this reviewed.');
+                return;
+            }
+            const scoreText = document.getElementById(`frq-score-override-${reportId}`)?.value.trim() || '';
+            const scoreOverride = scoreText === '' ? null : Number(scoreText);
+            if (scoreOverride !== null && (!Number.isFinite(scoreOverride) || scoreOverride < 0 || scoreOverride > 4)) {
+                alert('The FRQ credit override must be between 0 and 4 points.');
+                return;
+            }
+            payload = { teacher_response: teacherResponse, score_override: scoreOverride };
+        } else {
+            payload = { note: document.getElementById(`report-note-${reportId}`)?.value || '' };
+        }
+        if (triggerButton) triggerButton.disabled = true;
         try {
-            const res = await fetch(`/api/teacher/feedback/${encodeURIComponent(reportId)}/${action}`, {
+            const endpointAction = action === 'reply' ? 'reply' : action;
+            const res = await fetch(`/api/teacher/feedback/${encodeURIComponent(reportId)}/${endpointAction}`, {
                 method: 'POST',
                 headers: getAuthHeaders(),
-                body: JSON.stringify({ note })
+                body: JSON.stringify(payload)
             });
             const result = await res.json();
             if (!res.ok) throw new Error(result.detail || 'Action failed.');
             loadStudentReports();
         } catch (error) {
+            if (triggerButton) triggerButton.disabled = false;
             alert(error.message || 'Action failed.');
         }
     }
@@ -1394,9 +1506,15 @@
 
     async function loadTeacherClasses() {
         if (!currentUser) return;
+        const userId = currentUser.id;
+        const requestVersion = ++teacherClassesRequestVersion;
         try {
-            const res = await fetch(`/api/teacher/classes/${currentUser.id}`, { headers: getAuthHeaders() });
-            currentClasses = await res.json();
+            const res = await fetch(`/api/teacher/classes/${encodeURIComponent(userId)}`, { headers: getAuthHeaders() });
+            if (!res.ok) throw new Error(`Could not load classes (${res.status}).`);
+            const classes = await res.json();
+            if (currentUser?.id !== userId || requestVersion !== teacherClassesRequestVersion) return;
+            if (!Array.isArray(classes)) throw new Error('Invalid class list received.');
+            currentClasses = classes;
             const select = document.getElementById('class-select');
             select.innerHTML = '<option value="">Select a class...</option>';
 
@@ -1407,15 +1525,18 @@
                 select.appendChild(opt);
             });
 
-            if (currentClasses.length > 0) {
-                select.value = currentClasses[0].id;
-                onClassSelected();
-            } else {
-                select.value = '';
-                onClassSelected();
-            }
+            const savedClass = currentClasses.find(cls =>
+                String(cls.id) === String(teacherPreferences.class_id || '')
+            );
+            select.value = savedClass ? String(savedClass.id) :
+                currentClasses.length ? String(currentClasses[0].id) : '';
+            onClassSelected();
+            switchView(activeView);
         } catch (e) {
+            if (currentUser?.id !== userId || requestVersion !== teacherClassesRequestVersion) return;
             console.error("Could not load classes:", e);
+            document.getElementById('teacher-profile-status').textContent =
+                'Could not load sections. Refresh the page to try again.';
         }
     }
 
@@ -1427,6 +1548,8 @@
         const codeContainer = document.getElementById('active-code-container');
         const codeBadge = document.getElementById('active-code-badge');
         const classId = select.value;
+        teacherPreferences.class_id = classId;
+        saveTeacherPreferences();
         const notationSelect = document.getElementById('class-notation-select');
         const selectedClass = currentClasses.find(item => String(item.id) === classId);
         notationSelect.disabled = !selectedClass || pendingNotationSaves.has(String(classId));
@@ -2430,7 +2553,10 @@
     window.addEventListener('pageshow', event => {
         if (event.persisted && currentUser) {
             invalidateTeacherCache('roster', 'assessments', 'gradebook');
-            preloadAllSectionData();
+            teacherPreferences = readTeacherPreferences(currentUser.id);
+            activeView = teacherViews.has(teacherPreferences.active_view)
+                ? teacherPreferences.active_view : 'gradebook';
+            loadTeacherClasses();
         }
     });
 </script>

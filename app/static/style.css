@@ -59,6 +59,105 @@ body.coach-open #feedback-open-btn {
     right: calc(var(--right-dock-w) + 376px + 14px);
 }
 
+.frq-reviewed-nav-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #e7f3ec;
+    color: #1e4d3b;
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.student-frq-reviews {
+    margin: 0 0 14px;
+    padding: 12px 14px;
+    border: 1px solid #cfe3d6;
+    border-radius: 8px;
+    background: #f7fbf8;
+}
+.student-frq-reviews-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.student-frq-reviewed-badge {
+    margin-right: auto;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: #e7f3ec;
+    color: #1e4d3b;
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+.student-frq-reviews-refresh,
+.student-frq-reviews-toggle {
+    padding: 5px 10px;
+    font-size: 0.82rem;
+}
+.student-frq-review-list {
+    display: grid;
+    gap: 10px;
+    margin-top: 12px;
+}
+.student-frq-review-item {
+    padding: 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 7px;
+    background: #fff;
+    color: #334155;
+}
+.student-frq-review-item h3 {
+    margin: 0 0 8px;
+    color: #1e293b;
+    font-size: 1rem;
+}
+.student-frq-review-question {
+    margin: 0 0 8px;
+    white-space: pre-wrap;
+}
+.student-frq-review-score,
+.student-frq-review-override {
+    margin: 6px 0;
+    font-weight: 600;
+}
+.student-frq-review-rubric {
+    margin: 6px 0 10px;
+    padding-left: 22px;
+}
+.student-frq-review-response {
+    max-height: 280px;
+    margin: 6px 0 12px;
+    padding: 10px;
+    overflow: auto;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background: #f8fafc;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: inherit;
+}
+.student-frq-review-teacher-response {
+    margin: 6px 0;
+    padding: 9px 11px;
+    border-left: 3px solid #1e4d3b;
+    background: #f2f8f4;
+    white-space: pre-wrap;
+}
+.student-frq-review-date {
+    display: block;
+    margin-top: 8px;
+    color: #64748b;
+    font-size: 0.78rem;
+}
+.student-frq-reviews-error {
+    margin: 10px 0 0;
+    color: #b91c1c;
+    font-size: 0.85rem;
+}
+
 .frq-review-actions {
     display: flex;
     flex-wrap: wrap;
@@ -2175,7 +2274,13 @@ body.stats-standalone #stats-resize-grip,
 .stats-column { display: grid; gap: 4px; min-width: 0; }
 .stats-card { display: flex; justify-content: space-between; align-items: center; gap: 4px; background: #1e4d3b; color: #faf8f3; padding: 3px 8px; border-radius: 5px; min-width: 0; font-size: 0.78rem; overflow-wrap: anywhere; }
 .stats-card-label { color: #c9d5a9; }
-.stats-card strong { color: #fff; text-align: right; }
+.stats-card strong {
+    color: #fff;
+    text-align: right;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    flex-shrink: 0;
+}
 .stats-equation { grid-column: 1 / -1; background: #e8dfbc; color: #143528; padding: 3px 8px; border-radius: 5px; font-size: 0.78rem; font-weight: 700; overflow-wrap: anywhere; }
 @container (max-width: 310px) {
     .stats-top-split { grid-template-columns: minmax(0, 1fr); }

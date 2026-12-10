@@ -606,48 +606,68 @@
             }
         }
         extent = Math.min(kind === 'normal' ? 8 : 16, extent);
-        const left = 44, right = 596, baseline = 188, curveHeight = 142;
+        const left = 44, right = 596, baselineY = 188, curveHeight = 142;
         const mapX = value => left + (value + extent) / (2 * extent) * (right - left);
         const peak = Math.max(...Array.from({ length: 161 }, (_, index) =>
             density(-extent + index * 2 * extent / 160)));
-        const mapY = value => baseline - (peak > 0 ? density(value) / peak : 0) * curveHeight;
+        const scaleY = peak > 0 ? curveHeight / peak : 0;
+        const mapY = value => baselineY - scaleY * density(value);
         chart.appendChild(curveElement('text', { x: 320, y: 20, 'text-anchor': 'middle', class: 'dist-curve-title' }, distributionLabel));
         regions.forEach(([low, high]) => {
             const from = Math.max(-extent, low), to = Math.min(extent, high);
             if (!(from < to)) return;
-            const points = Array.from({ length: 61 }, (_, index) => {
+            const curvePoints = Array.from({ length: 61 }, (_, index) => {
                 const value = from + (to - from) * index / 60;
-                return `${index ? 'L' : 'M'} ${mapX(value)} ${mapY(density(value))}`;
-            }).join(' ');
+                return `L ${mapX(value)} ${mapY(value)}`;
+            });
             chart.appendChild(curveElement('path', {
-                d: `${points} L ${mapX(to)} ${baseline} L ${mapX(from)} ${baseline} Z`,
+                d: `M ${mapX(from)} ${baselineY} L ${mapX(from)} ${mapY(from)} ` +
+                    `${curvePoints.slice(1).join(' ')} L ${mapX(to)} ${baselineY} Z`,
                 fill: '#e5b842', opacity: '0.52'
             }));
         });
         const curve = Array.from({ length: 181 }, (_, index) => {
             const value = -extent + index * 2 * extent / 180;
-            return `${index ? 'L' : 'M'} ${mapX(value)} ${mapY(density(value))}`;
+            return `${index ? 'L' : 'M'} ${mapX(value)} ${mapY(value)}`;
         }).join(' ');
-        chart.appendChild(curveElement('line', { x1: left, y1: baseline, x2: right, y2: baseline, stroke: '#64748b' }));
+        chart.appendChild(curveElement('line', { x1: left, y1: baselineY, x2: right, y2: baselineY, stroke: '#64748b' }));
         chart.appendChild(curveElement('path', {
             d: curve, fill: 'none', stroke: '#1e4d3b', 'stroke-width': '3'
         }));
         const centerX = mapX(0);
         chart.appendChild(curveElement('line', {
-            x1: centerX, y1: baseline, x2: centerX, y2: baseline + 8, stroke: '#334155'
+            x1: centerX, y1: baselineY, x2: centerX, y2: baselineY + 8, stroke: '#334155'
         }));
-        chart.appendChild(curveElement('text', {
-            x: centerX, y: 239, 'text-anchor': 'middle'
-        }, centerLabel));
+        const axisLabels = [{
+            x: centerX,
+            text: centerLabel,
+        }];
         marks.forEach(mark => {
-            const x = Math.max(left, Math.min(right, mapX(mark.value)));
+            const value = Math.max(-extent, Math.min(extent, mark.value));
+            const x = Math.max(left, Math.min(right, mapX(value)));
             chart.appendChild(curveElement('line', {
-                x1: x, y1: mapY(density(Math.max(-extent, Math.min(extent, mark.value)))),
-                x2: x, y2: baseline + 5, stroke: '#936037', 'stroke-dasharray': '4 3'
+                x1: x, y1: mapY(value),
+                x2: x, y2: baselineY + 5, stroke: '#936037', 'stroke-dasharray': '4 3'
             }));
+            axisLabels.push({ x, text: mark.label });
+        });
+        const labelRows = [baselineY + 20, baselineY + 36, baselineY + 52];
+        const occupiedRows = labelRows.map(() => []);
+        axisLabels.sort((a, b) => a.x - b.x);
+        axisLabels.forEach(label => {
+            const width = label.text.length * 7;
+            const rowIndex = occupiedRows.findIndex(row => row.every(existing =>
+                Math.abs(label.x - existing.x) >= (width + existing.width) / 2 + 6
+            ));
+            const row = rowIndex >= 0
+                ? rowIndex
+                : occupiedRows.reduce((best, current, index, all) =>
+                    current.length < all[best].length ? index : best, 0);
+            const x = Math.max(left + width / 2, Math.min(right - width / 2, label.x));
             chart.appendChild(curveElement('text', {
-                x, y: 218, 'text-anchor': 'middle'
-            }, mark.label));
+                x, y: labelRows[row], 'text-anchor': 'middle'
+            }, label.text));
+            occupiedRows[row].push({ x, width });
         });
     }
 
