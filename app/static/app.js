@@ -568,12 +568,29 @@ function getActiveGuidanceMode() {
     if (!activeTaskState.active) {
         return localStorage.getItem(GUIDED_BLUEPRINTS_KEY) === 'off' ? 'independent' : 'error_blueprint';
     }
-    if (activeTaskState.taskType === 'test' || activeTaskState.assessmentHintsDisabled ||
-        activeTaskState.allowHints === false) return 'independent';
     const question = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
+    if (activeTaskState.taskType === 'test') {
+        const testMode = question?.guidance_mode || activeTaskState.currentBlock?.guidance_mode || 'independent';
+        if (testMode === 'fading') return (question?.qInBlock ?? 0) === 0 ? 'walkthrough' : 'independent';
+        return testMode === 'walkthrough' ? 'walkthrough' : 'independent';
+    }
+    if (activeTaskState.assessmentHintsDisabled || activeTaskState.allowHints === false) return 'independent';
     const mode = question?.guidance_mode || activeTaskState.currentBlock?.guidance_mode || 'error_blueprint';
     if (mode === 'fading') return (question?.qInBlock ?? 0) === 0 ? 'walkthrough' : 'independent';
     return mode === 'walkthrough' || mode === 'independent' ? mode : 'error_blueprint';
+}
+
+function getActiveTestSubmissionMode() {
+    if (!activeTaskState.active || activeTaskState.taskType !== 'test') return 'step_by_step';
+    const question = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
+    const mode = question?.test_submission_mode || activeTaskState.currentBlock?.test_submission_mode || 'whole_question';
+    return mode === 'step_by_step' ? 'step_by_step' : 'whole_question';
+}
+
+function shouldRevealExhaustedTestStep() {
+    if (!activeTaskState.active || activeTaskState.taskType !== 'test') return true;
+    const question = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
+    return Boolean(question?.test_reveal_after_exhausted ?? activeTaskState.currentBlock?.test_reveal_after_exhausted ?? false);
 }
 
 function updateGuidanceControls() {
@@ -1009,7 +1026,7 @@ function updateTaskRunnerUI() {
         tasksButton.title = examLocked ? 'Assigned Tasks are locked during an active test' : '';
     }
     const exitButton = document.getElementById('btn-exit-task');
-    if (exitButton) exitButton.textContent = examLocked ? '← Exit Test' : '← Exit Task';
+    if (exitButton) exitButton.textContent = examLocked ? '← Exit Assessment' : '← Exit Task';
 
     if (!activeTaskState.active) {
         if (banner) banner.style.display = 'none';
@@ -1029,8 +1046,18 @@ function updateTaskRunnerUI() {
     if (modeBadges) {
         const badges = [];
         if (activeTaskState.taskType === 'test') {
-            badges.push('<span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a;">📝 Exam Mode (Formula Hints &amp; Step Solutions Suppressed)</span>');
-            badges.push('<span class="badge">Exiting saves a draft only in this browser on this device.</span>');
+            const guidanceActive = getActiveGuidanceMode() !== 'independent';
+            badges.push(guidanceActive
+                ? '<span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a;">📝 Assessment Mode (Teacher Guidance Enabled)</span>'
+                : '<span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a;">📝 Assessment Mode (Hints &amp; Step Solutions Suppressed)</span>');
+            const syncLabel = activeTaskState.isPreview
+                ? 'Preview mode — progress is not saved.'
+                : testDraftSyncStatus === 'cloud'
+                    ? '☁️ Progress auto-saved (resumable on any device).'
+                    : testDraftSyncStatus === 'saving'
+                        ? '☁️ Saving progress…'
+                        : '💾 Progress saved in this browser on this device.';
+            badges.push(`<span class="badge" id="test-draft-sync-badge">${syncLabel}</span>`);
         }
         if (activeTaskState.taskType === 'test_correction') {
             const scopeLabel = activeTaskState.correctionsScope === 'full_questions'
@@ -1063,6 +1090,22 @@ function updateTaskRunnerUI() {
     if (progressFill) progressFill.style.width = `${progress * 100}%`;
 }
 
+function getAssessmentChipStatus(questionStates) {
+    const valid = questionStates.filter(Boolean);
+    if (!valid.length) return { status: 'unattempted', mark: '' };
+    const allCompleted = valid.length === questionStates.length && valid.every(q => q.completed);
+    if (allCompleted) {
+        const totalScore = valid.reduce((sum, q) => sum + (Number.isFinite(q.score) ? q.score : q.correct ? 1 : 0), 0);
+        if (totalScore >= valid.length - 1e-6) return { status: 'completed', mark: '✔' };
+        if (totalScore > 1e-6) return { status: 'partial', mark: '◐' };
+        return { status: 'incorrect', mark: '✘' };
+    }
+    if (valid.some(q => q.attempted || q.completed)) {
+        return { status: 'in-progress', mark: '…' };
+    }
+    return { status: 'unattempted', mark: '' };
+}
+
 function renderTaskNavigationChips() {
     const navBar = document.getElementById('task-nav-bar');
     const chips = document.getElementById('task-question-chips');
@@ -1076,6 +1119,7 @@ function renderTaskNavigationChips() {
     if (navBar) navBar.style.display = 'flex';
     if (!chips) return;
     chips.replaceChildren();
+    const isTest = activeTaskState.taskType === 'test';
 
     if (activeTaskState.blocks.length) {
         activeTaskState.blocks.forEach((block, index) => {
@@ -1083,10 +1127,21 @@ function renderTaskNavigationChips() {
             const chip = document.createElement('button');
             chip.type = 'button';
             chip.className = 'task-chip';
-            if (blockState?.completed) chip.classList.add('completed');
-            else if (blockState?.guidedPassed) chip.classList.add('half-completed');
+            let mark = '';
+            if (isTest) {
+                const blockQuestions = activeTaskState.questionQueue
+                    .map((question, qIdx) => (question.blockIndex === index ? activeTaskState.questionsState[qIdx] : undefined))
+                    .filter((_val, qIdx) => activeTaskState.questionQueue[qIdx].blockIndex === index);
+                const chipInfo = getAssessmentChipStatus(blockQuestions);
+                if (chipInfo.status !== 'unattempted') chip.classList.add(chipInfo.status);
+                mark = chipInfo.mark;
+            } else {
+                if (blockState?.completed) chip.classList.add('completed');
+                else if (blockState?.guidedPassed) chip.classList.add('half-completed');
+                mark = blockState?.completed ? '✔' : blockState?.guidedPassed ? '½' : '';
+            }
             if (index === activeTaskState.currentBlockIndex) chip.classList.add('active');
-            chip.textContent = `Q${index + 1} ${blockState?.completed ? '✔' : blockState?.guidedPassed ? '½' : ''}`.trim();
+            chip.textContent = `Q${index + 1} ${mark}`.trim();
             chip.title = block.title || block.topic || `Block ${index + 1}`;
             chip.addEventListener('click', () => jumpToTaskQuestion(index));
             chips.appendChild(chip);
@@ -1103,14 +1158,18 @@ function renderTaskNavigationChips() {
         const chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'task-chip';
-        chip.textContent = questionState?.completed ? `Q${index + 1} ✔` : `Q${index + 1}`;
-        if (questionState?.completed) chip.classList.add('completed');
-        if (index + 1 === activeTaskState.currentIndex) chip.classList.add('active');
-        else if (questionState?.attempted && !questionState?.completed) {
-            chip.style.borderColor = questionState.correct === false ? '#dc2626' : '#d97706';
-        } else if (questionState?.completed && questionState.correct === false) {
-            chip.style.borderColor = '#d97706';
+        if (isTest) {
+            const chipInfo = getAssessmentChipStatus([questionState]);
+            if (chipInfo.status !== 'unattempted') chip.classList.add(chipInfo.status);
+            chip.textContent = `Q${index + 1} ${chipInfo.mark}`.trim();
+        } else {
+            chip.textContent = questionState?.completed ? `Q${index + 1} ✔` : `Q${index + 1}`;
+            if (questionState?.completed) chip.classList.add('completed');
+            else if (questionState?.attempted && !questionState?.completed) {
+                chip.style.borderColor = questionState.correct === false ? '#dc2626' : '#d97706';
+            }
         }
+        if (index + 1 === activeTaskState.currentIndex) chip.classList.add('active');
         chip.addEventListener('click', () => jumpToTaskQuestion(index + 1));
         chips.appendChild(chip);
     });
@@ -1247,14 +1306,33 @@ function restoreTaskQuestionState(questionState) {
                 warning.textContent = stage.attemptWarning || '';
                 warning.style.display = stage.attemptWarningDisplay || 'none';
             }
-            if (currentStepAttemptStates[index]?.frqEnabled) {
+            const stepState = currentStepAttemptStates[index];
+            if (stepState) {
+                updateAttemptsBadge(
+                    document.getElementById(`stage-attempts-${index}`),
+                    stepState.attemptsUsed || 0,
+                    stepState.maxAttempts || 1
+                );
+            }
+            if (stepState?.frqEnabled) {
                 const textarea = document.getElementById('frq-conclusion-input');
                 const check = document.getElementById(`frq-check-${index}`);
-                if (check && textarea) check.disabled = textarea.disabled || currentStepAttemptStates[index].resolved;
+                if (check && textarea) check.disabled = textarea.disabled || stepState.resolved;
                 showFrqResult(index, activeTaskState.taskType !== 'test' ||
                     (activeTaskState.examCompleted && (activeTaskState.submitted || activeTaskState.isPreview)));
             }
         });
+        const testSubmitButton = document.getElementById('test-submit-answer');
+        if (testSubmitButton) {
+            const allResolved = currentStepAttemptStates.length === currentProblem.steps.length &&
+                currentStepAttemptStates.every(step => step.resolved);
+            const completed = Boolean(questionState.completed || allResolved);
+            testSubmitButton.disabled = completed;
+            testSubmitButton.style.display = completed ? 'none' : 'inline-block';
+            if (!completed && currentStepAttemptStates.some(step => step.attemptsUsed > 0 && !step.resolved)) {
+                testSubmitButton.textContent = 'Resubmit Incorrect Steps';
+            }
+        }
     } else {
         const input = document.getElementById('answer-input');
         if (input) {
@@ -1294,7 +1372,7 @@ function showTaskAdvanceButton() {
         const nextBlock = activeTaskState.blockStates.some((item, index) =>
             index !== activeTaskState.currentBlockIndex && !item.completed
         );
-        let label = activeTaskState.taskType === 'test' ? 'Submit Test' : 'Review & Submit Assessment 🏁';
+        let label = activeTaskState.taskType === 'test' ? 'Submit Assessment' : 'Review & Submit Assessment 🏁';
         if (currentQuestion?.maxAttemptsReached) label = 'Next Block →';
         else if (blockState?.mode === 'mastery' && blockState.phase === 'guided' && blockState.attemptsCount > 1) {
             label = 'Try Guided Practice Again →';
@@ -1312,7 +1390,7 @@ function showTaskAdvanceButton() {
         button.textContent = currentQuestion?.maxAttemptsReached
             ? 'Next Problem →'
             : activeTaskState.currentIndex === activeTaskState.totalQuestions
-                ? activeTaskState.taskType === 'test' ? 'Submit Test' : 'Review & Submit Assessment 🏁'
+                ? activeTaskState.taskType === 'test' ? 'Submit Assessment' : 'Review & Submit Assessment 🏁'
                 : 'Continue to Next Question →';
     }
     container.style.display = 'block';
@@ -1356,6 +1434,7 @@ async function jumpToTaskQuestion(targetIndex) {
     if (activeTaskState.blocks.length) {
         if (targetIndex < 0 || targetIndex >= activeTaskState.blocks.length) return;
         captureTaskQuestionState();
+        if (activeTaskState.taskType === 'test') queueSaveTestDraft();
         const targetQuestions = activeTaskState.questionQueue
             .map((question, index) => ({ question, index }))
             .filter(({ question }) => question.blockIndex === targetIndex);
@@ -1367,6 +1446,7 @@ async function jumpToTaskQuestion(targetIndex) {
     }
     if (targetIndex < 1 || targetIndex > activeTaskState.totalQuestions) return;
     captureTaskQuestionState();
+    if (activeTaskState.taskType === 'test') queueSaveTestDraft();
     await loadTaskQuestion(targetIndex);
 }
 
@@ -1667,6 +1747,8 @@ async function startStudentTask(task) {
                     fallback_guided: block.fallback_guided,
                     reading_difficulty: block.reading_difficulty || 'standard',
                     guidance_mode: block.guidance_mode,
+                    test_submission_mode: block.test_submission_mode,
+                    test_reveal_after_exhausted: Boolean(block.test_reveal_after_exhausted),
                     allow_frq_conclusion: Boolean(block.allow_frq_conclusion),
                     frq_retry_mode: block.frq_retry_mode || 'revision'
                 });
@@ -1689,6 +1771,8 @@ async function startStudentTask(task) {
                 topic: question.topic,
                 reading_difficulty: question.reading_difficulty || 'standard',
                 guidance_mode: question.guidance_mode,
+                test_submission_mode: question.test_submission_mode,
+                test_reveal_after_exhausted: Boolean(question.test_reveal_after_exhausted),
                 qInBlock: question.qInBlock,
                 allow_hints: typeof question.allow_hints === 'boolean'
                     ? question.allow_hints
@@ -1787,48 +1871,55 @@ async function startStudentTask(task) {
     };
     activeTaskState.questionsState = new Array(activeTaskState.totalQuestions).fill(null);
     activeTaskState.masteryAttemptsByBlock = {};
+    testDraftSyncStatus = 'local';
     try {
         if (isTest && task.status !== 'submitted' && task.status !== 'completed') {
             const key = incompleteTestStorageKey(activeTaskState);
+            let localDraft = null;
             const stored = localStorage.getItem(key);
             if (stored) {
-                const saved = JSON.parse(stored);
-                if (saved && (saved.resetVersion || null) !== activeTaskState.resetVersion) {
+                const parsed = JSON.parse(stored);
+                if (parsed && (parsed.resetVersion || null) !== activeTaskState.resetVersion) {
                     localStorage.removeItem(key);
+                } else if (isValidSavedTestDraft(parsed, activeTaskState)) {
+                    localDraft = parsed;
                 } else {
-                    if (!saved || saved.taskType !== 'test' || String(saved.taskId) !== String(activeTaskState.taskId) ||
-                        !Array.isArray(saved.questionQueue) || !Array.isArray(saved.questionsState) ||
-                        !Array.isArray(saved.responses) || !Array.isArray(saved.blocks) || !Array.isArray(saved.blockStates) ||
-                        !Number.isInteger(saved.currentIndex) || saved.currentIndex < 1 || saved.currentIndex > saved.questionQueue.length) {
-                        throw new Error('Invalid incomplete test data');
-                    }
-                    const validQuestionContexts = saved.problemContextVersion === TASK_PROBLEM_CONTEXT_VERSION
-                        && saved.questionsState.every((question, index) =>
-                            isSavedTaskQuestionStateValid(question, saved, index + 1))
-                        && saved.blockStates.every((blockState, blockIndex) =>
-                            !blockState?.cachedProblem || (
-                                blockState.cachedProblemContext?.blockIndex === blockIndex
-                                && isTaskProblemContextValid(
-                                    blockState.cachedProblem,
-                                    blockState.cachedProblemContext,
-                                    saved,
-                                    blockState.cachedProblemContext?.questionIndex
-                                )
-                            ));
-                    if (!validQuestionContexts) {
-                        localStorage.removeItem(key);
-                        console.warn('Discarded incomplete test state without valid task-question context.');
-                    } else {
-                        activeTaskState = { ...saved, active: true, isSubmitting: false, isVerifying: false, examCompleted: false,
-                            defaultNotation: task.default_notation, isPreview: task.status === 'preview' };
+                    localStorage.removeItem(key);
+                    console.warn('Discarded invalid local incomplete assessment draft.');
+                }
+            }
+            let serverDraft = null;
+            if (!activeTaskState.isPreview && currentSession?.access_token) {
+                const serverResult = await fetchServerTestDraft(activeTaskState.taskId);
+                if (serverResult.serverAvailable) testDraftSyncStatus = 'cloud';
+                if (serverResult.draft?.state) {
+                    const candidate = {
+                        ...serverResult.draft.state,
+                        draftUpdatedAt: serverResult.draft.updated_at || serverResult.draft.state.draftUpdatedAt || null
+                    };
+                    if ((candidate.resetVersion || null) === activeTaskState.resetVersion &&
+                        isValidSavedTestDraft(candidate, activeTaskState)) {
+                        serverDraft = candidate;
                     }
                 }
+            }
+            const chosen = pickNewerTestDraft(localDraft, serverDraft);
+            if (chosen) {
+                activeTaskState = {
+                    ...chosen,
+                    active: true,
+                    isSubmitting: false,
+                    isVerifying: false,
+                    examCompleted: false,
+                    defaultNotation: task.default_notation,
+                    isPreview: task.status === 'preview'
+                };
             }
         }
     } catch (error) {
         activeTaskState = previousTaskState;
-        console.error('Could not read incomplete test:', error);
-        throw new Error('The saved incomplete test could not be read on this device. Contact your teacher before continuing.');
+        console.error('Could not read incomplete assessment:', error);
+        throw new Error('The saved assessment progress could not be read. Contact your teacher before continuing.');
     }
     if (!Number.isFinite(activeTaskState.earnedPoints)) {
         activeTaskState.earnedPoints = activeTaskState.responses.reduce(
@@ -1867,14 +1958,156 @@ function launchTask(assignedTaskId) {
 }
 window.launchTask = launchTask;
 
+let testDraftSaveTimer = null;
+let testDraftSyncStatus = 'local';
+
+function updateTestDraftSyncBadge() {
+    const badge = document.getElementById('test-draft-sync-badge');
+    if (!badge || !activeTaskState.active || activeTaskState.taskType !== 'test') return;
+    badge.textContent = activeTaskState.isPreview
+        ? 'Preview mode — progress is not saved.'
+        : testDraftSyncStatus === 'cloud'
+            ? '☁️ Progress auto-saved (resumable on any device).'
+            : testDraftSyncStatus === 'saving'
+                ? '☁️ Saving progress…'
+                : '💾 Progress saved in this browser on this device.';
+}
+
+function isValidSavedTestDraft(saved, expectedTaskState) {
+    if (!saved || saved.taskType !== 'test' || String(saved.taskId) !== String(expectedTaskState.taskId) ||
+        !Array.isArray(saved.questionQueue) || !Array.isArray(saved.questionsState) ||
+        !Array.isArray(saved.responses) || !Array.isArray(saved.blocks) || !Array.isArray(saved.blockStates) ||
+        !Number.isInteger(saved.currentIndex) || saved.currentIndex < 1 || saved.currentIndex > saved.questionQueue.length) {
+        return false;
+    }
+    return saved.problemContextVersion === TASK_PROBLEM_CONTEXT_VERSION
+        && saved.questionsState.every((question, index) =>
+            isSavedTaskQuestionStateValid(question, saved, index + 1))
+        && saved.blockStates.every((blockState, blockIndex) =>
+            !blockState?.cachedProblem || (
+                blockState.cachedProblemContext?.blockIndex === blockIndex
+                && isTaskProblemContextValid(
+                    blockState.cachedProblem,
+                    blockState.cachedProblemContext,
+                    saved,
+                    blockState.cachedProblemContext?.questionIndex
+                )
+            ));
+}
+
+function pickNewerTestDraft(localDraft, serverDraft) {
+    if (!localDraft) return serverDraft || null;
+    if (!serverDraft) return localDraft;
+    const localTime = Date.parse(localDraft.draftUpdatedAt || '') || 0;
+    const serverTime = Date.parse(serverDraft.draftUpdatedAt || '') || 0;
+    return serverTime >= localTime ? serverDraft : localDraft;
+}
+
 function incompleteTestStorageKey(taskState) {
     if (!currentUser?.id || !taskState.taskId) {
-        throw new Error('A signed-in user and test ID are required to save an incomplete test.');
+        throw new Error('A signed-in user and assessment ID are required to save an incomplete assessment.');
     }
     return `qederam_incomplete_test:${encodeURIComponent(currentUser.id)}:${encodeURIComponent(taskState.taskId)}:${taskState.isPreview ? 'preview' : 'student'}`;
 }
 
-function exitActiveTask() {
+async function fetchServerTestDraft(assessmentId) {
+    if (!currentSession?.access_token || !assessmentId) {
+        return { draft: null, serverAvailable: false };
+    }
+    try {
+        const response = await fetch(`/api/student/assessments/${encodeURIComponent(assessmentId)}/draft`, {
+            headers: { Authorization: `Bearer ${currentSession.access_token}` }
+        });
+        if (!response.ok) return { draft: null, serverAvailable: false };
+        const result = await response.json();
+        return {
+            draft: result.draft || null,
+            serverAvailable: result.server_drafts_available !== false
+        };
+    } catch (error) {
+        console.warn('Could not fetch server assessment draft:', error);
+        return { draft: null, serverAvailable: false };
+    }
+}
+
+function saveTestDraftLocally() {
+    if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.examCompleted) return false;
+    activeTaskState.draftUpdatedAt = new Date().toISOString();
+    try {
+        localStorage.setItem(incompleteTestStorageKey(activeTaskState), JSON.stringify(activeTaskState));
+        return true;
+    } catch (error) {
+        console.warn('Could not save assessment draft locally:', error);
+        return false;
+    }
+}
+
+async function saveTestDraftToServer() {
+    if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.examCompleted) return false;
+    captureTaskQuestionState();
+    saveTestDraftLocally();
+    if (activeTaskState.isPreview || !currentSession?.access_token) return false;
+    testDraftSyncStatus = 'saving';
+    updateTestDraftSyncBadge();
+    try {
+        const response = await fetch(`/api/student/assessments/${encodeURIComponent(activeTaskState.taskId)}/draft`, {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${currentSession.access_token}`
+            },
+            body: JSON.stringify({
+                state: activeTaskState,
+                reset_version: activeTaskState.resetVersion
+            })
+        });
+        if (!response.ok) {
+            testDraftSyncStatus = 'local';
+            updateTestDraftSyncBadge();
+            return false;
+        }
+        const result = await response.json();
+        if (result.updated_at) {
+            activeTaskState.draftUpdatedAt = result.updated_at;
+            try {
+                localStorage.setItem(incompleteTestStorageKey(activeTaskState), JSON.stringify(activeTaskState));
+            } catch (_ignore) {}
+        }
+        testDraftSyncStatus = result.server_drafts_available !== false ? 'cloud' : 'local';
+        updateTestDraftSyncBadge();
+        return testDraftSyncStatus === 'cloud';
+    } catch (error) {
+        console.warn('Could not sync assessment draft to server:', error);
+        testDraftSyncStatus = 'local';
+        updateTestDraftSyncBadge();
+        return false;
+    }
+}
+
+function queueSaveTestDraft() {
+    if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.examCompleted) return;
+    captureTaskQuestionState();
+    saveTestDraftLocally();
+    if (testDraftSaveTimer) clearTimeout(testDraftSaveTimer);
+    testDraftSaveTimer = setTimeout(() => {
+        testDraftSaveTimer = null;
+        saveTestDraftToServer();
+    }, 600);
+}
+
+async function deleteServerTestDraft(assessmentId) {
+    if (!currentSession?.access_token || !assessmentId) return;
+    try {
+        await fetch(`/api/student/assessments/${encodeURIComponent(assessmentId)}/draft`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${currentSession.access_token}` }
+        });
+    } catch (error) {
+        console.warn('Could not delete server assessment draft:', error);
+    }
+}
+
+async function exitActiveTask() {
     if (!activeTaskState.active || activeTaskState.isSubmitting || activeTaskState.isVerifying) return;
     if (activeTaskState.isLoadingQuestion) {
         alert('Please wait for the question to finish loading before exiting.');
@@ -1882,16 +2115,25 @@ function exitActiveTask() {
     }
     const isTest = activeTaskState.taskType === 'test' && !activeTaskState.examCompleted;
     const message = isTest
-        ? 'Are you sure you want to exit this test? Your current answers will be saved as an incomplete session, and you will leave Exam Mode.'
+        ? 'Are you sure you want to exit this assessment? Your progress will be saved so you can resume later.'
         : 'Exit this assignment and return to your task list?';
     if (!confirm(message)) return;
     if (isTest) {
+        if (testDraftSaveTimer) {
+            clearTimeout(testDraftSaveTimer);
+            testDraftSaveTimer = null;
+        }
         try {
             captureTaskQuestionState();
-            localStorage.setItem(incompleteTestStorageKey(activeTaskState), JSON.stringify(activeTaskState));
+            const savedLocal = saveTestDraftLocally();
+            const savedCloud = await saveTestDraftToServer();
+            if (!savedLocal && !savedCloud && !activeTaskState.isPreview) {
+                alert('Could not save your assessment progress. You are still in Assessment Mode.');
+                return;
+            }
         } catch (error) {
-            console.error('Could not save incomplete test:', error);
-            alert('Could not save your incomplete test on this device. You are still in Exam Mode.');
+            console.error('Could not save incomplete assessment:', error);
+            alert('Could not save your assessment progress. You are still in Assessment Mode.');
             return;
         }
     }
@@ -2076,13 +2318,20 @@ async function completeStudentTask() {
     }
     document.getElementById('task-completion-modal').style.display = 'flex';
     if (activeTaskState.taskType === 'test') {
+        if (testDraftSaveTimer) {
+            clearTimeout(testDraftSaveTimer);
+            testDraftSaveTimer = null;
+        }
         activeTaskState.examCompleted = true;
         updateTaskRunnerUI();
         if (activeTaskState.submitted || activeTaskState.isPreview) {
             try {
                 localStorage.removeItem(incompleteTestStorageKey(activeTaskState));
             } catch (error) {
-                console.error('Could not remove the saved incomplete test:', error);
+                console.error('Could not remove the saved incomplete assessment:', error);
+            }
+            if (activeTaskState.submitted && !activeTaskState.isPreview) {
+                deleteServerTestDraft(activeTaskState.taskId);
             }
         }
     }
@@ -2472,6 +2721,9 @@ function persistActiveSession() {
 function queuePersistActiveSession() {
     if (activeSessionSaveTimer) clearTimeout(activeSessionSaveTimer);
     activeSessionSaveTimer = setTimeout(persistActiveSession, 200);
+    if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
+        queueSaveTestDraft();
+    }
 }
 
 function clearActiveSession() {
@@ -4416,6 +4668,7 @@ function renderMultiStageUI(topic) {
         return;
     }
     const isTest = activeTaskState.active && activeTaskState.taskType === 'test';
+    const isWholeQuestionTest = isTest && getActiveTestSubmissionMode() !== 'step_by_step';
     const questionState = activeTaskState.active
         ? activeTaskState.questionsState[activeTaskState.currentIndex - 1]
         : null;
@@ -4445,7 +4698,7 @@ function renderMultiStageUI(topic) {
         const box = document.createElement('div');
         box.id = `stage-box-${idx}`;
         box.className = idx === 0 ? 'stage-box active' : 'stage-box';
-        box.style.display = isTest || idx === 0 ? 'block' : 'none';
+        box.style.display = isWholeQuestionTest || idx === 0 ? 'block' : 'none';
 
         const header = document.createElement('div');
         header.className = 'stage-header';
@@ -4482,9 +4735,9 @@ function renderMultiStageUI(topic) {
             if (isMathField) {
                 control.className = 'question-mathfield';
                 control.setAttribute('virtual-keyboard-mode', 'manual');
-                control.readOnly = idx > 0 && !isTest;
+                control.readOnly = idx > 0 && !isWholeQuestionTest;
             } else {
-                control.disabled = idx > 0 && !isTest;
+                control.disabled = idx > 0 && !isWholeQuestionTest;
             }
             if (isSelect) {
                 control.add(new Option('Choose an answer...', ''));
@@ -4731,11 +4984,11 @@ function renderMultiStageUI(topic) {
 
         renderDiagramBuilderChips(inputRow, step, idx);
 
-        if (!isTest) {
+        if (!isWholeQuestionTest) {
             const verifyButton = document.createElement('button');
             verifyButton.type = 'button';
             verifyButton.id = `stage-btn-${idx}`;
-            verifyButton.textContent = 'Verify Step';
+            verifyButton.textContent = isTest ? 'Check Step' : 'Verify Step';
             verifyButton.disabled = idx > 0;
             registerFinalAnswerButton(verifyButton, () =>
                 Promise.resolve(submitStage(idx)).finally(persistActiveSession)
@@ -4758,7 +5011,7 @@ function renderMultiStageUI(topic) {
                 ? 'Write your conclusion in context (compare P-value to α, state decision on H₀, and state evidence in context)...'
                 : 'Write your conclusion in context...';
             textarea.style.cssText = 'display:block;width:100%;max-width:700px;margin:8px 0;';
-            textarea.disabled = (idx > 0 && !isTest) || stepState.resolved;
+            textarea.disabled = (idx > 0 && !isWholeQuestionTest) || stepState.resolved;
             const check = document.createElement('button');
             check.type = 'button';
             check.id = `frq-check-${idx}`;
@@ -4777,7 +5030,6 @@ function renderMultiStageUI(topic) {
         hint.className = 'stage-hint';
         hint.textContent = step.hint || '';
         hint.hidden = !showHints;
-        if (isTest) hint.style.display = 'none';
         const reveal = document.createElement('div');
         reveal.id = `stage-reveal-${idx}`;
         reveal.className = 'revealed-msg';
@@ -4798,12 +5050,12 @@ function renderMultiStageUI(topic) {
         triggerKaTeX(box);
     });
 
-    if (isTest) {
+    if (isWholeQuestionTest) {
         const submitButton = document.createElement('button');
         submitButton.type = 'button';
         submitButton.id = 'test-submit-answer';
         submitButton.className = 'btn-primary';
-        submitButton.textContent = 'Submit Test Answer';
+        submitButton.textContent = 'Submit Answer';
         registerFinalAnswerButton(submitButton, submitTestQuestion);
         container.appendChild(submitButton);
     }
@@ -4851,12 +5103,18 @@ function validateProbabilityTreeInputs(step, stepIndex) {
 
 async function submitTestQuestion() {
     if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.isVerifying) return;
+    const existingQuestionState = activeTaskState.questionsState[activeTaskState.currentIndex - 1];
+    if (existingQuestionState?.completed) return;
+    if (currentStepAttemptStates.length === currentProblem.steps.length &&
+        currentStepAttemptStates.every(step => step.resolved)) return;
 
     for (const [stepIndex, step] of currentProblem.steps.entries()) {
+        if (currentStepAttemptStates[stepIndex]?.resolved) continue;
         if (!validateProbabilityTreeInputs(step, stepIndex)) return;
     }
     let hasMissingAnswer = false;
     for (const [stepIndex, step] of currentProblem.steps.entries()) {
+        if (currentStepAttemptStates[stepIndex]?.resolved) continue;
         const controls = getStageInputDefinitions(step).map(definition =>
             document.getElementById(getStageControlId(stepIndex, definition))
         );
@@ -4871,19 +5129,8 @@ async function submitTestQuestion() {
     }
     if (hasMissingAnswer) return;
 
-    const submittedAnswers = [];
-    let firstAttemptCorrectCount = 0;
-    currentProblem.steps.forEach((step, stepIndex) => {
-        const answers = {};
-        getStageInputDefinitions(step).forEach(definition => {
-            const control = document.getElementById(getStageControlId(stepIndex, definition));
-            answers[definition.id || `answer-${stepIndex}`] = getStageControlValue(control).trim();
-        });
-        submittedAnswers.push({ step_num: step.step_num, answers });
-    });
-    if (submittedAnswers.some(step => Object.values(step.answers).some(answer => !answer))) return;
-
     for (const [stepIndex, step] of currentProblem.steps.entries()) {
+        if (currentStepAttemptStates[stepIndex]?.resolved) continue;
         showStageInputWarning(stepIndex, '');
         for (const definition of getStageInputDefinitions(step)) {
             if (isSelectDefinition(definition) || definition.type === 'frq') continue;
@@ -4897,24 +5144,42 @@ async function submitTestQuestion() {
     }
     for (const [stepIndex] of currentProblem.steps.entries()) {
         const stepState = currentStepAttemptStates[stepIndex];
-        if (!stepState?.frqEnabled) continue;
+        if (!stepState?.frqEnabled || stepState.resolved) continue;
         const text = document.getElementById('frq-conclusion-input').value.trim();
         const sameText = stepState.frqCheckedText === text;
         if ((!sameText || stepState.frqCheckedPVal !== getStudentPValue(stepIndex)) &&
             !(await submitFrqConclusion(stepIndex, sameText))) return;
     }
 
+    const submittedAnswers = [];
+    currentProblem.steps.forEach((step, stepIndex) => {
+        const answers = {};
+        getStageInputDefinitions(step).forEach(definition => {
+            const control = document.getElementById(getStageControlId(stepIndex, definition));
+            answers[definition.id || `answer-${stepIndex}`] = getStageControlValue(control).trim();
+        });
+        submittedAnswers.push({ step_num: step.step_num, answers });
+    });
+
     activeTaskState.isVerifying = true;
     const questionState = activeTaskState.questionsState[activeTaskState.currentIndex - 1];
     if (questionState) questionState.attempted = true;
     try {
+        const allowReveal = shouldRevealExhaustedTestStep();
         currentStepAttemptStates = currentProblem.steps.map((step, stepIndex) => {
+            const previous = currentStepAttemptStates[stepIndex];
+            if (previous?.resolved) return previous;
+            const definitions = getStageInputDefinitions(step);
+            const controls = definitions.map(definition =>
+                document.getElementById(getStageControlId(stepIndex, definition))
+            );
             let stepCorrect = true;
-            for (const definition of getStageInputDefinitions(step)) {
-                const control = document.getElementById(getStageControlId(stepIndex, definition));
+            for (let defIndex = 0; defIndex < definitions.length; defIndex += 1) {
+                const definition = definitions[defIndex];
+                const control = controls[defIndex];
                 const answer = getStageControlValue(control).trim();
                 if (definition.type === 'frq') {
-                    stepCorrect = Boolean(currentStepAttemptStates[stepIndex].frqResult?.passed);
+                    stepCorrect = Boolean(previous.frqResult?.passed);
                 } else if (isSelectDefinition(definition)) {
                     if (!definition.expected.includes(answer)) stepCorrect = false;
                 } else {
@@ -4928,29 +5193,122 @@ async function submitTestQuestion() {
                     }
                 }
             }
-            const previous = currentStepAttemptStates[stepIndex];
-            const firstCorrect = previous.frqEnabled ? previous.firstAttemptCorrect : stepCorrect;
-            if (firstCorrect) firstAttemptCorrectCount += 1;
+            const maxAttempts = previous.maxAttempts || getAllowedStepAttempts(step);
+            const attemptsUsed = previous.frqEnabled ? previous.attemptsUsed : (previous.attemptsUsed || 0) + 1;
+            const firstAttemptCorrect = previous.firstAttemptCorrect === null
+                ? (previous.frqEnabled ? previous.firstAttemptCorrect : stepCorrect)
+                : previous.firstAttemptCorrect;
+            const exhausted = !stepCorrect && attemptsUsed >= maxAttempts;
+            const resolved = previous.frqEnabled ? Boolean(previous.resolved) : (stepCorrect || exhausted);
+            const earnedCredit = previous.frqEnabled ? Boolean(previous.earnedCredit) : stepCorrect;
+
+            updateAttemptsBadge(document.getElementById(`stage-attempts-${stepIndex}`), attemptsUsed, maxAttempts);
+            const statusEl = document.getElementById(`stage-status-${stepIndex}`);
+            const box = document.getElementById(`stage-box-${stepIndex}`);
+            const revealEl = document.getElementById(`stage-reveal-${stepIndex}`);
+            if (!previous.frqEnabled) {
+                if (stepCorrect) {
+                    if (statusEl) statusEl.innerHTML = '<span style="color: #10b981;">&#10004; Correct</span>';
+                    if (box) box.className = 'stage-box completed';
+                    showStageInputWarning(stepIndex, '');
+                    if (revealEl) {
+                        revealEl.textContent = '';
+                        revealEl.style.display = 'none';
+                    }
+                    controls.forEach(control => {
+                        if (!control) return;
+                        control.style.borderColor = '';
+                        control.style.backgroundColor = '';
+                        setStageControlDisabled(control, true);
+                    });
+                } else if (!exhausted) {
+                    const remaining = maxAttempts - attemptsUsed;
+                    if (statusEl) statusEl.innerHTML = '<span style="color: #dc2626;">&#10008; Incorrect</span>';
+                    if (box) box.className = 'stage-box active';
+                    controls.forEach(control => {
+                        if (!control) return;
+                        control.style.borderColor = '#d97706';
+                        control.style.backgroundColor = '#fffbeb';
+                        setStageControlDisabled(control, false);
+                    });
+                    showStageInputWarning(
+                        stepIndex,
+                        `Incorrect — ${remaining} attempt${remaining === 1 ? '' : 's'} remaining for this step.`
+                    );
+                } else {
+                    if (statusEl) statusEl.innerHTML = '<span style="color: #dc2626;">&#10008; Incorrect — No attempts remaining</span>';
+                    if (box) box.className = 'stage-box revealed';
+                    showStageInputWarning(stepIndex, '');
+                    controls.forEach(control => {
+                        if (!control) return;
+                        control.style.borderColor = '#dc2626';
+                        control.style.backgroundColor = '#fef2f2';
+                        setStageControlDisabled(control, true);
+                    });
+                    if (revealEl) {
+                        if (allowReveal) {
+                            const expected = definitions.map(definition => definition.expected?.[0]).join(', ');
+                            revealEl.textContent = `Step answer (0 credit): ${expected}.`;
+                            revealEl.style.display = 'block';
+                        } else {
+                            revealEl.textContent = '';
+                            revealEl.style.display = 'none';
+                        }
+                    }
+                }
+            }
             return {
                 ...previous,
-                attemptsUsed: previous.frqEnabled ? previous.attemptsUsed : 1,
-                maxAttempts: getAllowedStepAttempts(step),
-                firstAttemptCorrect: firstCorrect,
-                resolved: true,
-                earnedCredit: stepCorrect
+                attemptsUsed,
+                maxAttempts,
+                firstAttemptCorrect,
+                resolved,
+                earnedCredit
             };
         });
         currentStageIdx = Math.max(0, currentProblem.steps.length - 1);
-        hadStageMistake = currentStepAttemptStates.some(step => step.firstAttemptCorrect === false);
+        hadStageMistake = currentStepAttemptStates.some(step => !step.earnedCredit);
     } finally {
         activeTaskState.isVerifying = false;
     }
+
+    const allResolved = currentStepAttemptStates.every(step => step.resolved);
+    const submitButton = document.getElementById('test-submit-answer');
+    if (!allResolved) {
+        if (submitButton) submitButton.textContent = 'Resubmit Incorrect Steps';
+        const feedback = document.getElementById('feedback-banner');
+        if (feedback) {
+            feedback.style.display = 'block';
+            feedback.className = 'banner incorrect';
+            feedback.textContent = 'Some steps are incorrect. Revise the highlighted step(s) and resubmit.';
+        }
+        captureTaskQuestionState();
+        if (activeTaskState.questionsState[activeTaskState.currentIndex - 1]) {
+            activeTaskState.questionsState[activeTaskState.currentIndex - 1].attempted = true;
+            activeTaskState.questionsState[activeTaskState.currentIndex - 1].completed = false;
+        }
+        renderTaskNavigationChips();
+        persistActiveSession();
+        saveTestDraftToServer();
+        return;
+    }
+
+    if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.style.display = 'none';
+    }
+    const earnedStepCount = currentStepAttemptStates.reduce(
+        (total, step) => total + (step.frqEnabled && step.frqResult
+            ? (step.frqResult.score_code === 'E' ? 1 : step.frqResult.score_code === 'P' ? 0.5 : 0)
+            : step.earnedCredit ? 1 : 0),
+        0
+    );
     const questionScore = currentProblem.steps.length
-        ? firstAttemptCorrectCount / currentProblem.steps.length
+        ? earnedStepCount / currentProblem.steps.length
         : 0;
     updateCurrentTopicName();
     await finalizeProblem(
-        firstAttemptCorrectCount === currentProblem.steps.length,
+        currentStepAttemptStates.every(step => step.resolved && step.earnedCredit),
         submittedAnswers,
         questionScore
     );
@@ -4966,6 +5324,7 @@ async function submitStage(idx) {
         return;
     }
     if (!validateProbabilityTreeInputs(step, idx)) return;
+    const isTest = activeTaskState.active && activeTaskState.taskType === 'test';
     const controls = getStageInputDefinitions(step).map(definition => ({
         definition,
         control: document.getElementById(getStageControlId(idx, definition))
@@ -5018,7 +5377,7 @@ async function submitStage(idx) {
                         && Math.abs(value - Number(expected)) <= tolerance
                 );
             }
-            if (!isSelectDefinition(definition)) {
+            if (!isSelectDefinition(definition) && !isTest) {
                 updateEvaluationDisplay(
                     controls[inputIndex].control,
                     answer,
@@ -5061,7 +5420,10 @@ async function submitStage(idx) {
         hadStageMistake = true;
         updateStageBlueprint(idx, state.selectedTopic);
         controls.forEach(({ control, definition }, index) => {
-            if (controls.length > 1 && isSelectDefinition(definition)) {
+            if (isTest) {
+                control.style.borderColor = '#d97706';
+                control.style.backgroundColor = '#fffbeb';
+            } else if (controls.length > 1 && isSelectDefinition(definition)) {
                 control.style.borderColor = '#f59e0b';
                 control.style.backgroundColor = '#fffbeb';
             } else if (controls.length > 1) {
@@ -5073,7 +5435,9 @@ async function submitStage(idx) {
             }
         });
         const remaining = stepState.maxAttempts - stepState.attemptsUsed;
-        statusEl.innerHTML = '<span style="color: #d97706;">&#10008; Incorrect</span>';
+        statusEl.innerHTML = isTest
+            ? '<span style="color: #dc2626;">&#10008; Incorrect</span>'
+            : '<span style="color: #d97706;">&#10008; Incorrect</span>';
         box.className = 'stage-box active';
         revealEl.style.display = 'none';
         stageInputs.forEach(control => setStageControlDisabled(control, false));
@@ -5083,6 +5447,13 @@ async function submitStage(idx) {
             `Incorrect — ${remaining} attempt${remaining === 1 ? '' : 's'} remaining for this step.`
         );
         captureTaskQuestionState();
+        if (isTest) {
+            if (activeTaskState.questionsState[activeTaskState.currentIndex - 1]) {
+                activeTaskState.questionsState[activeTaskState.currentIndex - 1].attempted = true;
+            }
+            renderTaskNavigationChips();
+            saveTestDraftToServer();
+        }
         return;
     }
 
@@ -5091,14 +5462,23 @@ async function submitStage(idx) {
     hadStageMistake = true;
     updateCurrentTopicName();
     updateStageBlueprint(idx, state.selectedTopic);
-    statusEl.innerHTML = '<span style="color: #d97706;">&#10008; No attempts remaining</span>';
+    statusEl.innerHTML = isTest
+        ? '<span style="color: #dc2626;">&#10008; Incorrect — No attempts remaining</span>'
+        : '<span style="color: #d97706;">&#10008; No attempts remaining</span>';
     box.className = 'stage-box revealed';
     showStageInputWarning(idx, '');
     const expected = controls
         .map(({ definition }) => definition.expected?.[0])
         .join(', ');
-    revealEl.textContent = `Expected answer: ${expected}. Continue to the next step.`;
-    revealEl.style.display = 'block';
+    if (isTest && !shouldRevealExhaustedTestStep()) {
+        revealEl.textContent = '';
+        revealEl.style.display = 'none';
+    } else {
+        revealEl.textContent = isTest
+            ? `Step answer (0 credit): ${expected}. Continue to the next step.`
+            : `Expected answer: ${expected}. Continue to the next step.`;
+        revealEl.style.display = 'block';
+    }
     stageInputs.forEach(control => setStageControlDisabled(control, true));
     document.getElementById(`stage-btn-${idx}`).disabled = true;
     unlockNextStage(idx);
@@ -5132,6 +5512,9 @@ function unlockNextStage(idx) {
         captureTaskQuestionState();
         renderTaskNavigationChips();
         updateCoachAvailability();
+        if (activeTaskState.active && activeTaskState.taskType === 'test') {
+            saveTestDraftToServer();
+        }
     } else {
         finalizeProblem(
             currentStepAttemptStates.every(step => step.resolved && step.earnedCredit),
@@ -5696,20 +6079,42 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
         : null;
     if (questionState?.completed) return;
     let firstAttemptCorrectCount = 0;
+    let earnedStepCount = 0;
     if (currentProblem.steps?.length) {
         firstAttemptCorrectCount = currentStepAttemptStates.reduce(
             (total, step) => total + (step.frqEnabled && step.frqFirstScore !== null
                 ? step.frqFirstScore : step.firstAttemptCorrect === true ? 1 : 0),
             0
         );
-        questionScore = firstAttemptCorrectCount / currentProblem.steps.length;
+        earnedStepCount = currentStepAttemptStates.reduce(
+            (total, step) => total + (step.frqEnabled && step.frqResult
+                ? (step.frqResult.score_code === 'E' ? 1 : step.frqResult.score_code === 'P' ? 0.5 : 0)
+                : step.earnedCredit ? 1 : 0),
+            0
+        );
+        questionScore = (isTest ? earnedStepCount : firstAttemptCorrectCount) / currentProblem.steps.length;
         isSuccess = currentStepAttemptStates.length === currentProblem.steps.length &&
             currentStepAttemptStates.every(step => step.resolved && step.earnedCredit);
     }
     if (!Number.isFinite(questionScore)) questionScore = isSuccess ? 1 : 0;
     if (isTest) {
-        feedback.className = 'banner';
-        feedback.textContent = 'Test response recorded. Continue to the next question.';
+        if (currentProblem.steps?.length) {
+            if (isSuccess) {
+                feedback.className = 'banner correct';
+                feedback.textContent = '✔ Question complete — all steps correct. Continue to the next question.';
+            } else if (earnedStepCount > 0) {
+                feedback.className = 'banner';
+                feedback.textContent = `Question complete — ${Number(earnedStepCount.toFixed(2))} of ${currentProblem.steps.length} steps correct. Continue to the next question.`;
+            } else {
+                feedback.className = 'banner incorrect';
+                feedback.textContent = `✘ Question complete — 0 of ${currentProblem.steps.length} steps correct. Continue to the next question.`;
+            }
+        } else {
+            feedback.className = isSuccess ? 'banner correct' : 'banner incorrect';
+            feedback.textContent = isSuccess
+                ? '✔ Correct. Continue to the next question.'
+                : '✘ Incorrect. Continue to the next question.';
+        }
     } else if (currentProblem.steps?.length) {
         if (activeTaskState.active) {
             feedback.className = isSuccess ? 'banner correct' : 'banner incorrect';
@@ -5956,6 +6361,7 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
     showTaskAdvanceButton();
     document.getElementById('task-advance-btn')?.focus();
     persistActiveSession();
+    if (isTest) saveTestDraftToServer();
 }
 
 async function initApp() {
@@ -5984,7 +6390,8 @@ async function initApp() {
                 getStageControlElements(index, step).includes(control)
             ) ?? -1;
             if (stepIndex >= 0) {
-                button = activeTaskState.active && activeTaskState.taskType === 'test'
+                button = activeTaskState.active && activeTaskState.taskType === 'test' &&
+                    getActiveTestSubmissionMode() !== 'step_by_step'
                     ? document.getElementById('test-submit-answer')
                     : document.getElementById(`stage-btn-${stepIndex}`);
             }
@@ -6004,7 +6411,13 @@ async function initApp() {
         if (event.target.closest('#practice-view')) queuePersistActiveSession();
     });
     window.addEventListener('pagehide', () => {
-        if (getActivePracticeView() === 'practice') persistActiveSession();
+        if (getActivePracticeView() === 'practice') {
+            persistActiveSession();
+            if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
+                captureTaskQuestionState();
+                saveTestDraftLocally();
+            }
+        }
     });
 
     await initAuth();

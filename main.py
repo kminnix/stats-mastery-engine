@@ -59,7 +59,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "243"
+STATIC_VERSION = "244"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -170,6 +170,9 @@ class ToolPolicy(BaseModel):
     allow_tutor: bool = True
     mastery_required_passes: Literal[1, 2, 3, 4] = 2
     corrections_scope: Literal["missed_steps", "full_questions"] = "missed_steps"
+    default_test_guidance_mode: Literal["independent", "fading", "walkthrough"] = "independent"
+    default_test_submission_mode: Literal["whole_question", "step_by_step"] = "whole_question"
+    default_test_reveal_after_exhausted: bool = False
 
 class ClassSettingsPayload(BaseModel):
     default_notation: Optional[Literal["ab", "b0b1"]] = None
@@ -208,6 +211,10 @@ class StudentSubmissionRequest(BaseModel):
     score: float
     responses: List[Dict[str, Any]]
     details: Dict[str, Any]
+    reset_version: Optional[str] = None
+
+class AssessmentDraftRequest(BaseModel):
+    state: Dict[str, Any]
     reset_version: Optional[str] = None
 
 class TestUnlockRequest(BaseModel):
@@ -3278,6 +3285,11 @@ async def update_assessment(assessment_id: str, req: AssessmentUpdateRequest, au
         raise HTTPException(status_code=400, detail=f"Could not save assessment: {exc}") from exc
     if not result.data:
         raise HTTPException(status_code=404, detail="Assessment could not be updated")
+    if req.submission_action == "reset":
+        try:
+            db.table("assessment_drafts").delete().eq("assessment_id", assessment_id).execute()
+        except Exception as exc:
+            logger.warning("Could not clear assessment drafts on reset: %s", exc)
     updated = result.data[0] if isinstance(result.data, list) else result.data
     return {"status": "success", "assessment": updated}
 
@@ -3735,7 +3747,105 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
         if "Test access code required" in str(exc):
             raise HTTPException(status_code=403, detail="Test access code required to submit.") from exc
         raise HTTPException(status_code=400, detail=f"Could not submit assessment: {exc}") from exc
+    try:
+        db.table("assessment_drafts").delete().eq("assessment_id", req.assessment_id).eq("student_id", user.id).execute()
+    except Exception as exc:
+        logger.warning("Could not clear submitted assessment draft: %s", exc)
     return {"status": "success"}
+
+
+def _is_missing_draft_table_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return "assessment_drafts" in message and any(
+        token in message for token in ("does not exist", "could not find", "42p01", "pgrst205", "relation")
+    )
+
+
+def _verify_student_draft_access(db: Client, user: Any, assessment_id: str) -> Dict[str, Any]:
+    assessment = db.table("assessments").select("class_id, config, is_active").eq("id", assessment_id).execute()
+    if not assessment.data or not assessment.data[0].get("is_active"):
+        tasks = db.rpc("student_assessment_list", {}).execute().data or []
+        locked = next((item for item in tasks if str(item.get("id")) == assessment_id
+                       and item.get("requires_access_code") and not item.get("access_unlocked")), None)
+        if locked:
+            raise HTTPException(status_code=403, detail="Assessment access code required.")
+        raise HTTPException(status_code=404, detail="Assessment not found or inactive")
+    task = assessment.data[0]
+    enrollment = db.table("enrollments").select("class_id").eq("class_id", task["class_id"]).eq("student_id", user.id).execute()
+    if not enrollment.data:
+        raise HTTPException(status_code=403, detail="Assessment is not assigned to this student")
+    return task
+
+
+@app.get("/api/student/assessments/{assessment_id}/draft")
+async def get_student_assessment_draft(assessment_id: str, authorization: Optional[str] = Header(None)):
+    db, user = verify_student_session(authorization)
+    task = _verify_student_draft_access(db, user, assessment_id)
+    current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
+    try:
+        res = (
+            db.table("assessment_drafts")
+            .select("assessment_id, reset_version, state, updated_at")
+            .eq("assessment_id", assessment_id)
+            .eq("student_id", user.id)
+            .execute()
+        )
+    except Exception as exc:
+        if _is_missing_draft_table_error(exc):
+            return {"draft": None, "server_drafts_available": False}
+        raise HTTPException(status_code=400, detail=f"Could not read assessment draft: {exc}") from exc
+    if not res.data:
+        return {"draft": None, "server_drafts_available": True}
+    row = res.data[0]
+    if row.get("reset_version") != current_reset_version:
+        try:
+            db.table("assessment_drafts").delete().eq("assessment_id", assessment_id).eq("student_id", user.id).execute()
+        except Exception:
+            pass
+        return {"draft": None, "server_drafts_available": True}
+    return {"draft": row, "server_drafts_available": True}
+
+
+@app.put("/api/student/assessments/{assessment_id}/draft")
+async def save_student_assessment_draft(
+    assessment_id: str,
+    req: AssessmentDraftRequest,
+    authorization: Optional[str] = Header(None),
+):
+    db, user = verify_student_session(authorization)
+    task = _verify_student_draft_access(db, user, assessment_id)
+    current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
+    if current_reset_version != req.reset_version:
+        raise HTTPException(status_code=409, detail="This assessment was reset. Reload it before continuing.")
+    if len(json.dumps(req.state, separators=(",", ":"))) > 2_000_000:
+        raise HTTPException(status_code=413, detail="Draft state exceeds maximum allowed size.")
+    updated_at = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "assessment_id": assessment_id,
+        "student_id": user.id,
+        "reset_version": req.reset_version,
+        "state": req.state,
+        "updated_at": updated_at,
+    }
+    try:
+        db.table("assessment_drafts").upsert(payload, on_conflict="assessment_id,student_id").execute()
+    except Exception as exc:
+        if _is_missing_draft_table_error(exc):
+            return {"status": "local_only", "server_drafts_available": False}
+        raise HTTPException(status_code=400, detail=f"Could not save assessment draft: {exc}") from exc
+    return {"status": "saved", "updated_at": updated_at, "server_drafts_available": True}
+
+
+@app.delete("/api/student/assessments/{assessment_id}/draft")
+async def delete_student_assessment_draft(assessment_id: str, authorization: Optional[str] = Header(None)):
+    db, user = verify_student_session(authorization)
+    try:
+        db.table("assessment_drafts").delete().eq("assessment_id", assessment_id).eq("student_id", user.id).execute()
+    except Exception as exc:
+        if _is_missing_draft_table_error(exc):
+            return {"status": "local_only", "server_drafts_available": False}
+        raise HTTPException(status_code=400, detail=f"Could not delete assessment draft: {exc}") from exc
+    return {"status": "deleted", "server_drafts_available": True}
 
 def correction_step_topic(topic: str, step: Any) -> Optional[str]:
     if topic in SINGLE_STEP_TOPICS:

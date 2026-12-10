@@ -393,7 +393,7 @@
             const type = task.type || task.task_type || 'assignment';
             const typeBadge = document.createElement('span');
             typeBadge.className = `task-badge ${type === 'test' ? 'task-badge-test' : (type === 'test_correction' ? 'task-badge-correction' : 'task-badge-assignment')}`;
-            typeBadge.textContent = type.replace('_', ' ');
+            typeBadge.textContent = type === 'test' ? 'assessment' : type.replace('_', ' ');
             const title = document.createElement('strong');
             title.textContent = task.title || 'Assigned Task';
             heading.append(typeBadge, title);

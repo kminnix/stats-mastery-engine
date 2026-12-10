@@ -719,6 +719,26 @@ header {
     color: #fff;
     border-color: #059669;
 }
+.task-chip.partial {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #d97706;
+}
+.task-chip.incorrect {
+    background: #fee2e2;
+    color: #991b1b;
+    border-color: #dc2626;
+}
+.task-chip.in-progress {
+    background: #fffbeb;
+    color: #92400e;
+    border-color: #f59e0b;
+}
+.task-chip.partial.active,
+.task-chip.incorrect.active,
+.task-chip.in-progress.active {
+    box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.25);
+}
 
 .text-btn {
     background: none;

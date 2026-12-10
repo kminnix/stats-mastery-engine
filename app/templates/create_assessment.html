@@ -160,12 +160,12 @@
             <label for="assessment-type">Task Type</label>
             <select id="assessment-type">
                 <option value="assignment">Homework Assignment</option>
-                <option value="test">Timed Test</option>
+                <option value="test">Assessment</option>
                 <option value="test_correction">Test Corrections</option>
             </select>
         </div>
         <div class="meta-field" id="test-access-code-field" style="display: none;">
-            <label for="test-access-code">Test Access Code (PIN)</label>
+            <label for="test-access-code">Assessment Access Code (PIN)</label>
             <input id="test-access-code" type="text" maxlength="200" autocomplete="off" placeholder="Leave blank for no PIN, or e.g. FINAL1">
         </div>
         <div class="meta-field">
@@ -173,8 +173,8 @@
             <input id="assessment-due-date" type="date">
         </div>
         <div class="meta-field" id="parent-test-field" style="display: none;">
-            <label for="parent-exam-select">Exam for Corrections</label>
-            <select id="parent-exam-select"><option value="">Select a test...</option></select>
+            <label for="parent-exam-select">Assessment for Corrections</label>
+            <select id="parent-exam-select"><option value="">Select an assessment...</option></select>
         </div>
         <div class="meta-field" id="corrections-scope-field" style="display: none;">
             <label for="corrections-scope-select">Corrections Scope</label>
@@ -607,21 +607,51 @@
         });
     }
 
+    function selectedClassToolPolicy() {
+        const selected = currentClasses.find(item => String(item.id) === document.getElementById('class-select').value);
+        return selected?.tool_policy || {};
+    }
+
     function defaultBlockMode() {
         return document.getElementById('assessment-type').value === 'test' ? 'no_hints' : 'all_hints';
+    }
+
+    function defaultGuidanceMode() {
+        if (document.getElementById('assessment-type').value === 'test') {
+            return selectedClassToolPolicy().default_test_guidance_mode || 'independent';
+        }
+        return 'fading';
+    }
+
+    function defaultTestSubmissionMode() {
+        return selectedClassToolPolicy().default_test_submission_mode || 'whole_question';
+    }
+
+    function defaultTestRevealAfterExhausted() {
+        return Boolean(selectedClassToolPolicy().default_test_reveal_after_exhausted);
     }
 
     function applyDefaultBlockMode() {
         const defaultMode = defaultBlockMode();
         const previousDefault = defaultMode === 'no_hints' ? 'all_hints' : 'no_hints';
-        let changed = false;
+        const guidanceDefault = defaultGuidanceMode();
+        const subModeDefault = defaultTestSubmissionMode();
+        const revealDefault = defaultTestRevealAfterExhausted();
         assessmentBlocks.forEach(block => {
             if (block.mode === previousDefault && block.modeIsDefault !== false) {
                 block.mode = defaultMode;
-                changed = true;
+            }
+            if (block.guidanceIsDefault !== false) {
+                block.guidance_mode = guidanceDefault;
+            }
+            if (block.testSubmissionModeIsDefault !== false) {
+                block.test_submission_mode = subModeDefault;
+            }
+            if (block.testRevealIsDefault !== false) {
+                block.test_reveal_after_exhausted = revealDefault;
             }
         });
-        if (changed) renderBlocksList();
+        renderBlocksList();
     }
 
     function addSkillBlock(skillId, title, difficulty = 'standard', isFrq = false) {
@@ -631,7 +661,12 @@
             title,
             count: 1,
             mode: defaultBlockMode(),
-            guidance_mode: 'fading',
+            guidance_mode: defaultGuidanceMode(),
+            guidanceIsDefault: true,
+            test_submission_mode: defaultTestSubmissionMode(),
+            testSubmissionModeIsDefault: true,
+            test_reveal_after_exhausted: defaultTestRevealAfterExhausted(),
+            testRevealIsDefault: true,
             reading_difficulty: supportsAdvancedReading(skillId) && difficulty === 'advanced'
                 ? 'advanced'
                 : 'standard',
@@ -685,7 +720,7 @@
             const modeLabels = {
                 scaffold: ['mode-badge-scaffold', 'Scaffolded'],
                 mastery: ['mode-badge-mastery', 'Mastery'],
-                no_hints: ['mode-badge-test', 'Test'],
+                no_hints: ['mode-badge-test', 'Assessment'],
                 all_hints: ['', 'Guided']
             };
             const [modeClass, modeText] = modeLabels[block.mode] || modeLabels.no_hints;
@@ -742,7 +777,7 @@
             const mode = document.createElement('select');
             mode.id = `mode-block-${block.id}`;
             [
-                ['no_hints', '📝 Test Mode (No Hints)'],
+                ['no_hints', '📝 Assessment Mode (No Hints)'],
                 ['all_hints', '📘 Practice (Guidance permitted)'],
                 ['scaffold', '🎓 Scaffold (1st Hint ON, 2nd Hint OFF; Retry on mistake)'],
                 ['mastery', '🎯 Mastery Loop (Must solve clean with Hint OFF)']
@@ -763,10 +798,13 @@
                 ['fading', 'Scaffolded Fading'],
                 ['independent', 'Independent / Mastery']
             ].forEach(([value, label]) => guidance.add(new Option(label, value)));
-            guidance.value = block.guidance_mode || 'fading';
-            guidance.addEventListener('change', () => { block.guidance_mode = guidance.value; });
+            guidance.value = block.guidance_mode || defaultGuidanceMode();
+            guidance.addEventListener('change', () => {
+                block.guidance_mode = guidance.value;
+                block.guidanceIsDefault = false;
+            });
             guidanceLabel.appendChild(guidance);
-            guidanceLabel.title = 'Test mode and existing unassisted phases always suppress guidance.';
+            guidanceLabel.title = 'Controls whether students see Blueprint Guidance on this block (Assessments default to your Class Settings choice).';
             const stepAttemptsLabel = document.createElement('label');
             stepAttemptsLabel.textContent = 'Max Tries/Step: ';
             const stepAttemptsInput = document.createElement('input');
@@ -782,6 +820,36 @@
             );
             stepAttemptsLabel.appendChild(stepAttemptsInput);
             controls.append(countLabel, modeLabel, guidanceLabel, stepAttemptsLabel);
+            if (document.getElementById('assessment-type').value === 'test') {
+                const checkModeLabel = document.createElement('label');
+                checkModeLabel.textContent = 'Check Mode: ';
+                const checkMode = document.createElement('select');
+                checkMode.id = `test-sub-mode-${block.id}`;
+                checkMode.add(new Option('Whole Question', 'whole_question'));
+                checkMode.add(new Option('Step-by-Step', 'step_by_step'));
+                checkMode.value = block.test_submission_mode || defaultTestSubmissionMode();
+                checkMode.addEventListener('change', () => {
+                    block.test_submission_mode = checkMode.value;
+                    block.testSubmissionModeIsDefault = false;
+                });
+                checkModeLabel.appendChild(checkMode);
+                checkModeLabel.title = 'Whole Question checks all steps together and lets students retry incorrect steps; Step-by-Step checks one step at a time.';
+
+                const revealLabel = document.createElement('label');
+                revealLabel.textContent = 'After Tries Exhausted: ';
+                const revealSelect = document.createElement('select');
+                revealSelect.id = `test-reveal-exhausted-${block.id}`;
+                revealSelect.add(new Option('Strict (No Reveal)', 'false'));
+                revealSelect.add(new Option('Reveal Step Answer', 'true'));
+                revealSelect.value = (block.test_reveal_after_exhausted ?? defaultTestRevealAfterExhausted()) ? 'true' : 'false';
+                revealSelect.addEventListener('change', () => {
+                    block.test_reveal_after_exhausted = revealSelect.value === 'true';
+                    block.testRevealIsDefault = false;
+                });
+                revealLabel.appendChild(revealSelect);
+                revealLabel.title = 'Optional: reveal a step answer only after all attempts are used (0 credit) so students can continue multi-step calculations.';
+                controls.append(checkModeLabel, revealLabel);
+            }
             if (block.topic.startsWith('frq_')) {
                 const retryLabel = document.createElement('label');
                 retryLabel.textContent = 'FRQ Grading Policy: ';
@@ -1058,24 +1126,34 @@
             } : {}),
             tool_policy: Object.fromEntries([...document.querySelectorAll('#assessment-tool-policy input')]
                 .map(input => [input.dataset.tool, input.checked])),
-            blocks: assessmentBlocks.map(block => ({
-                ...block,
-                id: block.id,
-                topic: block.topic,
-                title: block.title,
-                count: parseInt(block.count, 10) || 1,
-                mode: block.mode,
-                reading_difficulty: block.reading_difficulty || 'standard',
-                guidance_mode: block.guidance_mode || 'fading',
-                ...(block.topic.startsWith('reg_') && block.notation_style ? { notation_style: block.notation_style } : {}),
-                max_attempts: parseInt(block.max_attempts, 10) || 4,
-                required_passes: parseInt(block.required_passes || block.required_clean_passes, 10) || defaultMasteryPasses(),
-                required_clean_passes: parseInt(block.required_passes || block.required_clean_passes, 10) || defaultMasteryPasses(),
-                max_step_attempts: Number.isInteger(block.max_step_attempts) &&
-                    block.max_step_attempts >= 1 && block.max_step_attempts <= 5
-                    ? block.max_step_attempts
-                    : null
-            })),
+            blocks: assessmentBlocks.map(block => {
+                const {
+                    modeIsDefault, guidanceIsDefault, testSubmissionModeIsDefault, testRevealIsDefault,
+                    ...cleanBlock
+                } = block;
+                return {
+                    ...cleanBlock,
+                    id: block.id,
+                    topic: block.topic,
+                    title: block.title,
+                    count: parseInt(block.count, 10) || 1,
+                    mode: block.mode,
+                    reading_difficulty: block.reading_difficulty || 'standard',
+                    guidance_mode: block.guidance_mode || defaultGuidanceMode(),
+                    ...(type === 'test' ? {
+                        test_submission_mode: block.test_submission_mode || defaultTestSubmissionMode(),
+                        test_reveal_after_exhausted: Boolean(block.test_reveal_after_exhausted ?? defaultTestRevealAfterExhausted())
+                    } : {}),
+                    ...(block.topic.startsWith('reg_') && block.notation_style ? { notation_style: block.notation_style } : {}),
+                    max_attempts: parseInt(block.max_attempts, 10) || 4,
+                    required_passes: parseInt(block.required_passes || block.required_clean_passes, 10) || defaultMasteryPasses(),
+                    required_clean_passes: parseInt(block.required_passes || block.required_clean_passes, 10) || defaultMasteryPasses(),
+                    max_step_attempts: Number.isInteger(block.max_step_attempts) &&
+                        block.max_step_attempts >= 1 && block.max_step_attempts <= 5
+                        ? block.max_step_attempts
+                        : null
+                };
+            }),
             total_count: getTotalQuestionCount()
         };
         config.questions = config.blocks.flatMap(block =>
@@ -1083,6 +1161,10 @@
                 topic: block.topic,
                 reading_difficulty: block.reading_difficulty,
                 guidance_mode: block.guidance_mode,
+                ...(type === 'test' ? {
+                    test_submission_mode: block.test_submission_mode,
+                    test_reveal_after_exhausted: block.test_reveal_after_exhausted
+                } : {}),
                 qInBlock: index,
                 allow_hints: type === 'test_correction' || (type !== 'test' &&
                     (block.mode === 'all_hints' || (['scaffold', 'mastery'].includes(block.mode) && index === 0))),
@@ -1138,6 +1220,7 @@
     document.getElementById('class-select').addEventListener('change', () => {
         clearBuilderError();
         setPolicyFromSelectedClass();
+        applyDefaultBlockMode();
         if (document.getElementById('assessment-type').value === 'test_correction') {
             assessmentBlocks = [];
             document.getElementById('corrections-import-banner').hidden = true;
@@ -1202,7 +1285,13 @@
             document.getElementById('recovery-pct').value = assessment.config?.recovery_pct ?? 50;
             updateCorrectionFields();
             assessmentBlocks = Array.isArray(assessment.config?.blocks)
-                ? assessment.config.blocks
+                ? assessment.config.blocks.map(block => ({
+                    ...block,
+                    modeIsDefault: false,
+                    guidanceIsDefault: false,
+                    testSubmissionModeIsDefault: false,
+                    testRevealIsDefault: false
+                }))
                 : [];
             const classSelect = document.getElementById('class-select');
             if (currentClasses.some(item => String(item.id) === String(assessment.class_id))) {

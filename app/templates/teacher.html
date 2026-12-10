@@ -592,6 +592,36 @@
                     </div>
                 </section>
 
+                <!-- Section 3: Default Assessment Behavior -->
+                <section style="padding: 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fafbfc;">
+                    <h3 style="margin: 0 0 12px; color: #334155; font-weight: 700;">📝 Default Assessment Behavior</h3>
+                    <p style="margin: 0 0 12px; color: #64748b; font-size: 0.9rem;">Set default guidance and step-checking behavior when creating new Assessments for this class (you can override per block in the Assessment Builder).</p>
+                    <div style="display: grid; gap: 12px;">
+                        <div>
+                            <label for="policy-test-guidance" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Default Assessment Blueprint Guidance:</label>
+                            <select id="policy-test-guidance" onchange="updateClassAssessmentDefaults()" style="padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.95rem; width: 100%; max-width: 460px;">
+                                <option value="independent">Independent / Mastery (No Guidance — Default)</option>
+                                <option value="fading">Scaffolded Fading (1st Question Guided, Rest Independent)</option>
+                                <option value="walkthrough">Guided Walkthrough</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="policy-test-submission-mode" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Default Multi-Step Check Mode:</label>
+                            <select id="policy-test-submission-mode" onchange="updateClassAssessmentDefaults()" style="padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.95rem; width: 100%; max-width: 460px;">
+                                <option value="whole_question">Whole Question (Submit all steps; retry incorrect steps)</option>
+                                <option value="step_by_step">Step-by-Step (Check one step at a time)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="policy-test-reveal-exhausted" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">When Attempts Run Out on a Step:</label>
+                            <select id="policy-test-reveal-exhausted" onchange="updateClassAssessmentDefaults()" style="padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.95rem; width: 100%; max-width: 460px;">
+                                <option value="false">Strict (Never reveal step answers during assessment)</option>
+                                <option value="true">Reveal step answer after attempts run out (prevents cascading errors)</option>
+                            </select>
+                        </div>
+                    </div>
+                </section>
+
                 <!-- Save Status -->
                 <div style="display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 8px; background: #eff6ff; border: 1px solid #bfdbfe; display: none;" id="class-settings-status">
                     <span style="font-size: 1.1rem;">✓</span>
@@ -1560,6 +1590,7 @@
         });
         document.getElementById('policy-mastery-passes').value = String(selectedClass?.tool_policy?.mastery_required_passes || 2);
         document.getElementById('policy-corrections-scope').value = selectedClass?.tool_policy?.corrections_scope || 'missed_steps';
+        syncClassAssessmentDefaultsUI(selectedClass);
 
         if (teacherCache.classId !== classId) {
             teacherCache.classId = classId;
@@ -1662,6 +1693,61 @@
         }
     }
 
+    function syncClassAssessmentDefaultsUI(activeClass) {
+        const guidance = document.getElementById('policy-test-guidance');
+        const subMode = document.getElementById('policy-test-submission-mode');
+        const reveal = document.getElementById('policy-test-reveal-exhausted');
+        const disabled = !activeClass || pendingToolPolicySaves.has(String(activeClass.id));
+        if (guidance) {
+            guidance.disabled = disabled;
+            guidance.value = activeClass?.tool_policy?.default_test_guidance_mode || 'independent';
+        }
+        if (subMode) {
+            subMode.disabled = disabled;
+            subMode.value = activeClass?.tool_policy?.default_test_submission_mode || 'whole_question';
+        }
+        if (reveal) {
+            reveal.disabled = disabled;
+            reveal.value = activeClass?.tool_policy?.default_test_reveal_after_exhausted ? 'true' : 'false';
+        }
+    }
+
+    async function updateClassAssessmentDefaults() {
+        const activeClass = getActiveClass();
+        if (!activeClass) return;
+        const id = String(activeClass.id);
+        if (pendingToolPolicySaves.has(id)) return;
+        const previous = activeClass.tool_policy || {};
+        const policy = {
+            ...previous,
+            default_test_guidance_mode: document.getElementById('policy-test-guidance').value,
+            default_test_submission_mode: document.getElementById('policy-test-submission-mode').value,
+            default_test_reveal_after_exhausted: document.getElementById('policy-test-reveal-exhausted').value === 'true'
+        };
+        pendingToolPolicySaves.add(id);
+        syncClassAssessmentDefaultsUI(activeClass);
+        try {
+            const response = await fetch(`/api/teacher/classes/${encodeURIComponent(id)}/settings`, {
+                method: 'PATCH', headers: getAuthHeaders(), body: JSON.stringify({ tool_policy: policy })
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.detail || 'Could not save assessment defaults.');
+            activeClass.tool_policy = result.tool_policy;
+            if (getActiveClass()?.id === activeClass.id) {
+                const statusEl = document.getElementById('class-settings-status');
+                if (statusEl) {
+                    statusEl.style.display = 'flex';
+                    setTimeout(() => { statusEl.style.display = 'none'; }, 2500);
+                }
+            }
+        } catch (error) {
+            alert(error.message || 'Could not save assessment defaults.');
+        } finally {
+            pendingToolPolicySaves.delete(id);
+            syncClassAssessmentDefaultsUI(getActiveClass());
+        }
+    }
+
     function showSettingsFeedback(message, isError = false) {
         const feedback = document.getElementById('settings-feedback');
         feedback.textContent = message;
@@ -1680,6 +1766,7 @@
                 input.disabled = true;
                 input.checked = true;
             });
+            syncClassAssessmentDefaultsUI(null);
             if (statusEl) statusEl.style.display = 'none';
             return;
         }
@@ -1691,6 +1778,7 @@
             input.disabled = pendingToolPolicySaves.has(String(activeClass.id));
             input.checked = activeClass.tool_policy?.[input.dataset.tool] !== false;
         });
+        syncClassAssessmentDefaultsUI(activeClass);
         
         if (statusEl) statusEl.style.display = 'none';
     }
@@ -1985,7 +2073,7 @@
             const count = item.assessment_submissions?.[0]?.count || 0;
             tr.innerHTML = `
                 <td class="col-left"><span class="title-cell-wrap"><strong>${escapeHtml(title)}</strong></span></td>
-                <td><span class="badge-type ${badgeClass}">${escapeHtml(itemType.replace('_', ' '))}</span></td>
+                <td><span class="badge-type ${badgeClass}">${escapeHtml(itemType === 'test' ? 'assessment' : itemType.replace('_', ' '))}</span></td>
                 <td style="font-size: 0.85rem;">${item.due_date ? new Date(item.due_date).toLocaleDateString() : 'None'}</td>
                 <td>${count} completed</td>
                 <td class="results-cell"></td>
@@ -2329,7 +2417,7 @@
                 const type = assessment.type || 'assignment';
                 const badge = document.createElement('span');
                 badge.className = `badge-type ${type === 'test' ? 'badge-test' : (type === 'test_correction' ? 'badge-correction' : 'badge-assignment')}`;
-                badge.textContent = type.replace('_', ' ');
+                badge.textContent = type === 'test' ? 'assessment' : type.replace('_', ' ');
                 header.append(title, badge);
                 if (assessment.counts_towards_average === false) {
                     const note = document.createElement('div');
