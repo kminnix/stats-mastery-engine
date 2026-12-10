@@ -2191,6 +2191,7 @@ body.stats-standalone #stats-resize-grip,
 }
 #dist-inputs { display: grid; gap: 8px; }
 #dist-inputs label { display: grid; gap: 3px; }
+.dist-help { margin: 0; color: #64748b; font-size: 0.78rem; line-height: 1.35; }
 .dist-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
 #dist-error { color: #b45309; }
 #dist-curve-wrap { width: 100%; min-width: 0; }

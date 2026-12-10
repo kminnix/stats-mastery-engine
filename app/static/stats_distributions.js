@@ -2,11 +2,13 @@
     const $ = id => document.getElementById(id);
     const rows = [['1', '0.2'], ['2', '0.3'], ['3', '0.5']];
     let kind = 'discrete';
+    let binomialMode = 'exact';
     let normalMode = 'left';
     let normalInverseRegion = 'left';
     let tOperation = 'tcdf';
     let tTail = 'left';
     let tInverseTail = 'left';
+    const binomialValues = { n: '10', p: '0.5', k: '4', a: '3', b: '6' };
     const tValues = { df: '10', area: '0.95', x: '1', lower: '-1', upper: '1' };
     const normalValues = { mu: '0', sigma: '1', x: '1', lower: '-1', upper: '1', area: '0.95' };
 
@@ -190,7 +192,7 @@
         $('dist-results').replaceChildren();
     }
 
-    function field(id, label, value) {
+    function field(id, label, value, options = {}) {
         const wrapper = document.createElement('label');
         wrapper.textContent = label;
         const input = document.createElement('input');
@@ -198,6 +200,9 @@
         input.type = 'text';
         input.inputMode = 'decimal';
         input.value = value;
+        if (options.placeholder) input.placeholder = options.placeholder;
+        if (options.title) input.title = options.title;
+        if (options.ariaDescribedBy) input.setAttribute('aria-describedby', options.ariaDescribedBy);
         input.addEventListener('input', calculate);
         wrapper.appendChild(input);
         return wrapper;
@@ -206,7 +211,7 @@
     function fields(defs) {
         const grid = document.createElement('div');
         grid.className = 'inf-fields';
-        defs.forEach(([id, label, value]) => grid.appendChild(field(id, label, value)));
+        defs.forEach(([id, label, value, options]) => grid.appendChild(field(id, label, value, options)));
         return grid;
     }
 
@@ -345,24 +350,34 @@
     function calcBinomial() {
         const n = read('dist-n');
         const p = read('dist-p');
-        const k = read('dist-k');
-        const a = read('dist-a');
-        const b = read('dist-b');
-        if (!Number.isInteger(n) || n < 1 || n > 100000) return fail('Trials n must be a whole number from 1 to 100000.');
-        if (!(p >= 0 && p <= 1)) return fail('Success probability p must be between 0 and 1.');
+        if (!Number.isInteger(n) || n < 1 || n > 100000) return fail('Trials (n) must be a whole number from 1 to 100000.');
+        if (!(p >= 0 && p <= 1)) return fail('Success prob. (p) must be between 0 and 1.');
         const cards = [];
-        if (Number.isInteger(k)) {
-            cards.push(
-                card(`P(X = ${k})  binompdf`, binomPdf(n, p, k)),
-                card(`P(X ≤ ${k})  binomcdf`, binomRange(n, p, 0, k)),
-                card(`P(X ≥ ${k})`, binomRange(n, p, k, n)),
-            );
-        } else if (Number.isFinite(k)) {
-            return fail('k must be a whole number.');
-        }
-        if (Number.isInteger(a) && Number.isInteger(b)) {
-            if (a > b) return fail('Lower bound a must not exceed upper bound b.');
+        if (binomialMode === 'between') {
+            const a = read('dist-a');
+            const b = read('dist-b');
+            if (!Number.isInteger(a) || !Number.isInteger(b)) {
+                return fail('Min successes (a) and Max successes (b) must be whole numbers.');
+            }
+            if (a > b) return fail('Min successes (a) must not exceed Max successes (b).');
             cards.push(card(`P(${a} ≤ X ≤ ${b})`, binomRange(n, p, a, b)));
+        } else {
+            const kRaw = ($('dist-k')?.value ?? '').trim();
+            if (kRaw !== '') {
+                const k = read('dist-k');
+                if (!Number.isInteger(k)) return fail('Successes (k) must be a whole number.');
+                if (binomialMode === 'exact') {
+                    cards.push(card(`P(X = ${k})  binompdf`, binomPdf(n, p, k)));
+                } else if (binomialMode === 'at_most') {
+                    cards.push(card(`P(X ≤ ${k})  binomcdf`, binomRange(n, p, 0, k)));
+                } else if (binomialMode === 'less') {
+                    cards.push(card(`P(X < ${k})`, binomRange(n, p, 0, k - 1)));
+                } else if (binomialMode === 'at_least') {
+                    cards.push(card(`P(X ≥ ${k})`, binomRange(n, p, k, n)));
+                } else {
+                    cards.push(card(`P(X > ${k})`, binomRange(n, p, k + 1, n)));
+                }
+            }
         }
         cards.push(card('μ = np', n * p), card('σ = √(np(1−p))', Math.sqrt(n * p * (1 - p))));
         return show(cards);
@@ -718,16 +733,71 @@
                 tValues[key] = input.value;
             }
         });
+        const binomialInputKeys = {
+            'dist-n': 'n',
+            'dist-p': 'p',
+            'dist-k': 'k',
+            'dist-a': 'a',
+            'dist-b': 'b',
+        };
+        if ($('dist-n')) {
+            Object.entries(binomialInputKeys).forEach(([id, key]) => {
+                const input = $(id);
+                if (input) binomialValues[key] = input.value;
+            });
+        }
         const previousNormalValue = id => normalValues[normalInputKeys[id]];
         const previousValue = id => previousValues[id] ?? tValues[tInputKeys[id]];
         container.replaceChildren();
         if (kind === 'discrete') {
             renderDiscrete(container);
         } else if (kind === 'binomial') {
-            container.appendChild(fields([
-                ['dist-n', 'Trials n', '10'], ['dist-p', 'Success probability p', '0.5'],
-                ['dist-k', 'k', '4'], ['dist-a', 'Range a (optional)', '3'], ['dist-b', 'Range b (optional)', '6'],
-            ]));
+            const modeSelect = selectField('dist-binom-mode', 'Probability', [
+                ['exact', 'Exact: P(X = k)  (binompdf)'],
+                ['at_most', 'At most: P(X ≤ k)  (binomcdf)'],
+                ['less', 'Fewer than: P(X < k)'],
+                ['at_least', 'At least: P(X ≥ k)'],
+                ['greater', 'More than: P(X > k)'],
+                ['between', 'Between: P(a ≤ X ≤ b)'],
+            ], binomialMode, value => {
+                binomialMode = value;
+                renderInputs();
+            });
+            const help = document.createElement('p');
+            help.id = 'dist-binomial-help';
+            help.className = 'dist-help';
+            help.textContent = binomialMode === 'between'
+                ? 'Both endpoints are inclusive: P(a ≤ X ≤ b) counts successes from a through b out of n trials.'
+                : 'X counts successes in n trials (whole number from 0 to n).';
+            const extra = binomialMode === 'between'
+                ? [
+                    ['dist-a', 'Min successes (a)', binomialValues.a, {
+                        placeholder: '0 to n',
+                        title: 'Minimum number of successes (inclusive, 0 to n)',
+                        ariaDescribedBy: 'dist-binomial-help',
+                    }],
+                    ['dist-b', 'Max successes (b)', binomialValues.b, {
+                        placeholder: '0 to n',
+                        title: 'Maximum number of successes (inclusive, 0 to n)',
+                        ariaDescribedBy: 'dist-binomial-help',
+                    }],
+                ]
+                : [
+                    ['dist-k', 'Successes (k)', binomialValues.k, {
+                        placeholder: '0 to n',
+                        title: 'Number of successes out of n trials (whole number from 0 to n)',
+                        ariaDescribedBy: 'dist-binomial-help',
+                    }],
+                ];
+            container.append(
+                modeSelect,
+                fields([
+                    ['dist-n', 'Trials (n)', binomialValues.n, { placeholder: 'e.g. 10' }],
+                    ['dist-p', 'Success prob. (p)', binomialValues.p, { placeholder: '0 to 1' }],
+                    ...extra,
+                ]),
+                help
+            );
         } else if (kind === 'normal') {
             const select = document.createElement('select');
             select.id = 'dist-normal-mode';
