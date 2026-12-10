@@ -23,6 +23,65 @@ body {
 }
 [hidden] { display: none !important; }
 
+#feedback-open-btn {
+    position: fixed;
+    right: 14px;
+    bottom: 14px;
+    left: auto;
+    z-index: 9000;
+    padding: 8px 14px;
+    border: 1px solid #cbd5e1;
+    border-radius: 999px;
+    background: #fff;
+    color: #334155;
+    font: 600 0.85rem system-ui, sans-serif;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, .18);
+}
+#feedback-open-btn:hover,
+#feedback-open-btn:focus-visible {
+    background: #eff6ff;
+    border-color: #2563eb;
+    color: #1d4ed8;
+    outline: none;
+}
+body.calc-docked-right #feedback-open-btn,
+body.stats-docked-right #feedback-open-btn,
+body.snap-mode-right #feedback-open-btn {
+    right: calc(var(--right-dock-w) + 14px);
+}
+body.calc-docked-bottom #feedback-open-btn,
+body.stats-docked-bottom #feedback-open-btn,
+body.snap-mode-bottom #feedback-open-btn {
+    bottom: 344px;
+}
+body.coach-open #feedback-open-btn {
+    right: calc(var(--right-dock-w) + 376px + 14px);
+}
+
+.frq-review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 0;
+}
+.frq-review-button {
+    border-color: #7c3aed !important;
+    color: #6d28d9 !important;
+}
+.frq-review-button:hover,
+.frq-review-button:focus-visible {
+    background: #f5f3ff !important;
+}
+#frq-review-status {
+    color: #475569;
+    font-size: 0.9rem;
+}
+#frq-review-status:not(:empty) {
+    min-height: 1.2em;
+}
+
 #btn-exit-task {
     display: inline-flex;
     align-items: center;

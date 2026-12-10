@@ -1150,6 +1150,8 @@
             } else {
                 list.innerHTML = result.reports.map(report => {
                     const ctx = report.context || {};
+                    const frqReview = ctx.frq_review;
+                    const frqSections = frqReview?.sections || {};
                     const pending = report.status === 'pending_teacher';
                     return `<div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 10px;" data-report-id="${escapeHtml(report.id)}">
                         <div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: #475569; font-size: 0.85rem;">
@@ -1161,6 +1163,16 @@
                             Topic: ${escapeHtml(report.topic_id || '—')} · Mode: ${escapeHtml(ctx.mode || '—')} · Difficulty: ${escapeHtml(ctx.reading_difficulty || '—')} · Step: ${ctx.step_index == null ? '—' : escapeHtml(Number(ctx.step_index) + 1)}
                         </div>
                         ${ctx.problem_summary ? `<div style="margin-top: 6px; color: #64748b; font-size: 0.82rem;">Problem: ${escapeHtml(ctx.problem_summary)}</div>` : ''}
+                        ${frqReview ? `<details style="margin-top: 8px;">
+                            <summary style="cursor: pointer; font-weight: 600;">FRQ submission and grading</summary>
+                            <div style="margin-top: 8px; color: #334155;">
+                                <strong>${escapeHtml(frqReview.title || frqReview.topic || 'Free Response')}</strong>
+                                <p style="white-space: pre-wrap;"><strong>Question:</strong> ${escapeHtml(frqReview.question || '')}</p>
+                                <p><strong>Overall score:</strong> ${escapeHtml(frqReview.score_code || '—')}</p>
+                                ${Object.entries(frqSections).map(([name, section]) => `<p><strong>${escapeHtml(name)} (${escapeHtml(section.score_code || '—')}):</strong> ${escapeHtml(section.feedback || '')}</p>`).join('')}
+                                <pre style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; padding: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">${escapeHtml(frqReview.response || '')}</pre>
+                            </div>
+                        </details>` : ''}
                         <div id="report-shot-${escapeHtml(report.id)}" style="margin-top: 8px;">${report.has_screenshot ? `<button type="button" class="btn-secondary" onclick="showReportScreenshot('${escapeHtml(report.id)}')">🖼 View screenshot</button>` : ''}</div>
                         ${report.teacher_note ? `<div style="margin-top: 6px; color: #334155;"><em>Your note:</em> ${escapeHtml(report.teacher_note)}</div>` : ''}
                         ${pending ? `<textarea id="report-note-${escapeHtml(report.id)}" placeholder="Optional note (how you coached the student, or why it needs a fix)" rows="2" style="width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px;"></textarea>

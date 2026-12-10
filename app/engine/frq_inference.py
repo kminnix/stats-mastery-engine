@@ -610,6 +610,38 @@ def _contains_number(text: str, target: float, tolerance: float = 0.005) -> bool
     return any(abs(value - target) <= tolerance for value in _number_list(text))
 
 
+def _is_ci_mean_t_procedure(text: str) -> bool:
+    normalized = _normalize_plan_text(text)
+    interval = re.search(r"\bt\s+interval\b", normalized)
+    if not interval:
+        return False
+    if re.search(r"\b1\s+sample\b", normalized):
+        return True
+    nearby_text = normalized[
+        max(0, interval.start() - 40):interval.end() + 60
+    ]
+    return bool(re.search(r"\b(?:population\s+)?mean\b", nearby_text))
+
+
+def _procedure_name_matches(
+    procedure: str,
+    plan: str,
+    expected_procedure: str,
+    topic: str,
+) -> bool:
+    expected = _normalize_plan_text(expected_procedure)
+    normalized_plan = _normalize_plan_text(plan)
+    if (
+        _normalize_plan_text(procedure) == expected
+        or expected in normalized_plan
+    ):
+        return True
+    return topic == "ci_mean_t" and (
+        _is_ci_mean_t_procedure(procedure)
+        or _is_ci_mean_t_procedure(plan)
+    )
+
+
 def _mentions_parameter(text: str, parameter: str) -> bool:
     if parameter == "p":
         return bool(
@@ -1401,10 +1433,8 @@ def _evaluate_extended_frq(
                 "Define the population parameter and state both hypotheses.",
             )
 
-    expected_procedure = _normalize_plan_text(data["procedure_name"])
-    procedure_ok = (
-        _normalize_plan_text(procedure) == expected_procedure
-        or expected_procedure in normalized_plan
+    procedure_ok = _procedure_name_matches(
+        procedure, combined_setup, data["procedure_name"], data.get("topic", "")
     )
     sample_sizes = [float(value) for value in data.get("sample_sizes", [])]
     population_sizes = data.get("population_sizes") or (
@@ -1785,10 +1815,8 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
                                    "Define the population parameter in context and state the confidence level.")
 
     normalized_plan = _normalize_plan_text(combined_setup_text)
-    proc_expected = _normalize_plan_text(data["procedure_name"])
-    procedure_ok = (
-        _normalize_plan_text(procedure) == proc_expected
-        or proc_expected in normalized_plan
+    procedure_ok = _procedure_name_matches(
+        procedure, combined_setup_text, data["procedure_name"], topic
     )
     sample_sizes = data.get("sample_sizes") or [
         value for value in (data.get("n"), data.get("n1"), data.get("n2"))
@@ -1810,6 +1838,24 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         or _number_near_pattern(normalized_plan, float(size) * 10, independence_marker, window=60)
         for size in sample_sizes
     )
+    if topic == "ci_mean_t" and data.get("population_size") is None:
+        reasonable_assumption = bool(re.search(
+            r"\b(?:safe|reasonable)\s+to\s+assume\b", normalized_plan
+        ))
+        population_lower_bound = bool(sample_sizes) and all(
+            _number_near_pattern(
+                normalized_plan, float(size) * 10, r"\bat least\b", window=40
+            )
+            for size in sample_sizes
+        )
+        population_assumption_evidence = (
+            reasonable_assumption or population_lower_bound
+        ) and all(
+            _contains_number(normalized_plan, float(size))
+            and _contains_number(normalized_plan, float(size) * 10)
+            for size in sample_sizes
+        )
+        independence_ok = independence_ok or population_assumption_evidence
     expected_numbers = _condition_numbers(topic, data)
     sample_numbers_ok = bool(sample_sizes) and all(
         _contains_number(normalized_plan, float(size))

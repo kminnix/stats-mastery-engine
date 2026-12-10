@@ -124,6 +124,7 @@ let currentStageIdx = 0;
 let hadStageMistake = false;
 let currentFrqAttemptCount = 0;
 let currentFrqEvaluation = null;
+let currentFrqReviewSnapshot = null;
 let currentQuestionAnswers = [];
 let currentStepAttemptStates = [];
 let pendingActiveSessionRestore = null;
@@ -184,6 +185,54 @@ function getTaskProblemContext(taskState = activeTaskState, questionIndex = task
         blockIndex: Number.isInteger(queuedQuestion.blockIndex) ? queuedQuestion.blockIndex : null
     };
 }
+
+function normalizeQuestionPaste(text) {
+    let value = String(text || '').trim();
+    if (value.startsWith('$$') && value.endsWith('$$')) {
+        value = value.slice(2, -2).trim();
+    }
+    return value;
+}
+
+document.addEventListener('paste', event => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) ||
+        !target.matches(
+            '#answer-input, .frq-text-input, .stage-input-row input, ' +
+            '.stage-input-row textarea, .stage-input-row math-field, #multi-stage-panel math-field'
+        )) {
+        return;
+    }
+    const pastedText = event.clipboardData?.getData('text/plain');
+    if (typeof pastedText !== 'string') return;
+    const normalizedText = normalizeQuestionPaste(pastedText);
+    if (normalizedText === pastedText) return;
+
+    event.preventDefault();
+    if (target instanceof HTMLTextAreaElement) {
+        target.setRangeText(
+            normalizedText,
+            target.selectionStart || 0,
+            target.selectionEnd || 0,
+            'end',
+        );
+    } else if (target instanceof HTMLInputElement) {
+        if (['text', 'search', 'url', 'tel', 'password'].includes(target.type)) {
+            target.setRangeText(
+                normalizedText,
+                target.selectionStart || 0,
+                target.selectionEnd || 0,
+                'end',
+            );
+        } else {
+            target.value = normalizedText;
+        }
+    } else if (typeof target.executeCommand === 'function') {
+        target.executeCommand(['insert', normalizedText]);
+        return;
+    }
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+});
 
 function sameTaskProblemContext(context, expected) {
     return Boolean(context && expected
@@ -3937,9 +3986,24 @@ function renderFullFrqUI(container) {
     submit.className = 'btn-primary';
     submit.textContent = 'Submit Full Free Response';
     registerFinalAnswerButton(submit, submitFullFrqResponse);
+    currentFrqReviewSnapshot = null;
     const feedback = document.createElement('div');
     feedback.id = 'frq-full-feedback';
     feedback.setAttribute('aria-live', 'polite');
+    const reviewActions = document.createElement('div');
+    reviewActions.className = 'frq-review-actions';
+    const reviewButton = document.createElement('button');
+    reviewButton.type = 'button';
+    reviewButton.id = 'frq-ask-teacher-review';
+    reviewButton.className = 'btn-secondary frq-review-button';
+    reviewButton.textContent = 'Ask Teacher to Review';
+    reviewButton.hidden = true;
+    reviewButton.addEventListener('click', () => submitFrqReviewRequest(reviewButton));
+    const reviewStatus = document.createElement('div');
+    reviewStatus.id = 'frq-review-status';
+    reviewStatus.setAttribute('role', 'status');
+    reviewStatus.setAttribute('aria-live', 'polite');
+    reviewActions.append(reviewButton, reviewStatus);
     const exemplar = document.createElement('div');
     exemplar.id = 'frq-exemplar';
     exemplar.className = 'frq-exemplar';
@@ -3951,13 +4015,73 @@ function renderFullFrqUI(container) {
     next.textContent = 'Next Question →';
     next.hidden = true;
     next.addEventListener('click', () => activeTaskState.active ? advanceToNextOrSummary() : loadProblem());
-    container.append(submit, feedback, exemplar, next);
+    container.append(submit, feedback, reviewActions, exemplar, next);
     container.querySelectorAll('textarea.frq-text-input').forEach(input => {
         input.addEventListener('input', () => replaceFrqShorthand(input));
         input.addEventListener('paste', () => setTimeout(() => {
             replaceFrqShorthand(input);
         }, 0));
     });
+}
+
+async function submitFrqReviewRequest(button) {
+    if (button.disabled || button.dataset.requested === 'true') return;
+    const snapshot = currentFrqReviewSnapshot;
+    const status = document.getElementById('frq-review-status');
+    if (!snapshot) {
+        status.textContent = 'Submit your response before requesting a review.';
+        return;
+    }
+
+    button.disabled = true;
+    status.textContent = 'Sending review request…';
+    try {
+        let session = currentSession;
+        if (supabaseClient) {
+            const result = await supabaseClient.auth.getSession();
+            session = result.data?.session || session;
+        }
+        if (!session?.access_token) {
+            throw new Error('Sign in with your student account to request a teacher review.');
+        }
+        const response = await fetch('/api/feedback', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${session.access_token}`,
+            },
+            body: JSON.stringify({
+                message: `Please review my FRQ submission for ${snapshot.title || snapshot.topic}.`,
+                priority: 'critical',
+                context: {
+                    topic_id: snapshot.topic,
+                    mode: 'full_frq',
+                    question_index: activeTaskState.active ? activeTaskState.currentIndex : null,
+                    class_id: activeTaskState.classId || activeTaskState.class_id ||
+                        activeTaskState.currentBlock?.class_id || '',
+                    problem_summary: String(snapshot.question || '').replace(/\s+/g, ' ').trim().slice(0, 400),
+                },
+                frq_review: {
+                    topic: snapshot.topic,
+                    title: snapshot.title,
+                    question: snapshot.question,
+                    response: snapshot.response,
+                    score_code: snapshot.scoreCode,
+                    sections: snapshot.sections,
+                },
+            }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(result.detail || `Could not send review request (${response.status}).`);
+        }
+        button.dataset.requested = 'true';
+        button.textContent = 'Review Requested';
+        status.textContent = `Your FRQ review request was sent to ${result.routed_to || 'your teacher'}.`;
+    } catch (error) {
+        status.textContent = error.message || 'Could not send review request. Please try again.';
+        button.disabled = false;
+    }
 }
 
 async function submitFullFrqResponse() {
@@ -3998,6 +4122,16 @@ async function submitFullFrqResponse() {
         if (!response.ok) throw new Error(result.detail || `FRQ evaluation failed (${response.status}).`);
         currentFrqAttemptCount += 1;
         currentFrqEvaluation = result;
+        currentFrqReviewSnapshot = {
+            topic: currentProblem.data?.topic || currentProblem.type || '',
+            title: currentProblem.title || currentProblem.type || '',
+            question: currentProblem.prompt || '',
+            response: responseText,
+            scoreCode: result.score_code || '',
+            sections: result.sections || {},
+        };
+        const reviewButton = document.getElementById('frq-ask-teacher-review');
+        if (reviewButton) reviewButton.hidden = false;
         updateAttemptsBadge(document.getElementById('frq-attempts-badge'),
             currentFrqAttemptCount, getFrqMaxAttempts());
         updateFrqGuidance();

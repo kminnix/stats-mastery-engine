@@ -59,7 +59,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "236"
+STATIC_VERSION = "238"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -2247,6 +2247,21 @@ FEEDBACK_LIST_COLUMNS = (
 )
 FEEDBACK_DETAIL_COLUMNS = FEEDBACK_LIST_COLUMNS + ", screenshot"
 
+class FrqReviewSectionPayload(BaseModel):
+    score_code: str = Field(max_length=8)
+    score_label: str = Field(max_length=40)
+    feedback: str = Field(max_length=1000)
+
+
+class FrqReviewPayload(BaseModel):
+    topic: str = Field(min_length=1, max_length=120)
+    title: str = Field(max_length=300)
+    question: str = Field(max_length=6000)
+    response: str = Field(min_length=1, max_length=20000)
+    score_code: str = Field(max_length=8)
+    sections: Dict[str, FrqReviewSectionPayload] = Field(default_factory=dict)
+
+
 class FeedbackPayload(BaseModel):
     message: str
     priority: str = "important"
@@ -2254,7 +2269,9 @@ class FeedbackPayload(BaseModel):
     contact_name: Optional[str] = None
     contact_email: Optional[str] = None
     context: Dict[str, Any] = Field(default_factory=dict)
+    frq_review: Optional[FrqReviewPayload] = None
     website: Optional[str] = None  # honeypot; real users never fill this in
+
 
 class TeacherFeedbackActionPayload(BaseModel):
     note: Optional[str] = None
@@ -2351,6 +2368,8 @@ async def submit_feedback(payload: FeedbackPayload, request: Request, authorizat
 
     db = get_service_supabase()
     user = _optional_feedback_user(authorization)
+    if payload.frq_review and not user:
+        raise HTTPException(status_code=401, detail="Sign in with your student account to request a teacher review")
     ip_hash = _client_ip_hash(request)
 
     window_start = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
@@ -2376,6 +2395,21 @@ async def submit_feedback(payload: FeedbackPayload, request: Request, authorizat
                 role, status = "student", "pending_teacher"
             else:
                 role = "unassigned"
+    if payload.frq_review and status != "pending_teacher":
+        raise HTTPException(status_code=409, detail="Join a class with a teacher before requesting an FRQ review")
+
+    if payload.frq_review:
+        context["frq_review"] = {
+            "topic": payload.frq_review.topic,
+            "title": payload.frq_review.title,
+            "question": payload.frq_review.question,
+            "response": payload.frq_review.response,
+            "score_code": payload.frq_review.score_code,
+            "sections": {
+                name: section.dict()
+                for name, section in payload.frq_review.sections.items()
+            },
+        }
 
     row = {
         "user_id": user.id if user else None,

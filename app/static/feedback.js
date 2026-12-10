@@ -75,10 +75,6 @@
         const style = document.createElement('style');
         style.id = 'feedback-widget-styles';
         style.textContent = `
-        #feedback-open-btn { position: fixed; left: 14px; bottom: 14px; z-index: 9000; padding: 8px 14px; border-radius: 999px;
-            border: 1px solid #cbd5e1; background: #fff; color: #334155; font: 600 0.85rem system-ui, sans-serif; cursor: pointer;
-            box-shadow: 0 2px 8px rgba(15,23,42,.18); }
-        #feedback-open-btn:hover, #feedback-open-btn:focus-visible { background: #eff6ff; border-color: #2563eb; color: #1d4ed8; outline: none; }
         #feedback-overlay { position: fixed; inset: 0; z-index: 10000; display: none; align-items: center; justify-content: center;
             background: rgba(15,23,42,.55); padding: 16px; }
         #feedback-overlay.open { display: flex; }

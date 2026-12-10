@@ -171,7 +171,11 @@ function toggleCalculatorAngleMode() {
 function calcInsert(text) {
     const mf = getMathField();
     if (!mf) return;
-    mf.executeCommand(['insert', text]);
+    let value = String(text ?? '').trim();
+    if (value.startsWith('$$') && value.endsWith('$$')) {
+        value = value.slice(2, -2).trim();
+    }
+    mf.executeCommand(['insert', value]);
     mf.focus();
 }
 

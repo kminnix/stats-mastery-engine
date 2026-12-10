@@ -452,6 +452,31 @@ class FullFrqInferenceTests(unittest.TestCase):
         self.assertIn("1-Sample z-Interval for a Proportion", problem["data"]["procedure_name"])
         self.assertEqual(plan["score_code"], "E", plan)
 
+    def test_ci_mean_t_procedure_name_accepts_contextual_mean_description(self):
+        def contextual_mean(data, plan):
+            return plan.replace(
+                data["procedure_name"],
+                "1-sample t-interval for mean of assessment scores",
+            )
+
+        _, plan = self._grade_plan("frq_ci_mean_1samp", contextual_mean)
+        self.assertEqual(plan["score_code"], "E", plan)
+
+    def test_ci_mean_t_accepts_reasonable_population_assumption_when_n_is_omitted(self):
+        def omitted_population(data, plan):
+            data.pop("population_size", None)
+            sample_size = int(data["sample_sizes"][0])
+            ten_times_sample = sample_size * 10
+            return plan.replace(
+                "For independence, each sample is at most 10% of its population: "
+                f"10 × {sample_size} = {ten_times_sample}.",
+                f"For independence, n = {sample_size}; it is safe to assume the "
+                f"population contains at least {ten_times_sample} units.",
+            )
+
+        _, plan = self._grade_plan("frq_ci_mean_1samp", omitted_population)
+        self.assertEqual(plan["score_code"], "E", plan)
+
     def test_missing_model_condition_is_named_in_feedback(self):
         def drop_model(data, plan):
             return plan.split(" The success/failure")[0].split(" The population is assumed")[0]
