@@ -4580,11 +4580,18 @@ function replaceFrqShorthand(input) {
     const prefix = input.value.slice(0, input.selectionStart || 0);
     const regressionSymbols = getRegressionNotationSymbols();
     const replacements = [
-        [/\bmudiff\b/gi, 'μ_diff'], [/\bxbardiff\b/gi, 'x̄_diff'],
-        [/\b(?:chi2|chisq)\b/gi, 'χ²'], [/\bbeta0\b/gi, regressionSymbols.populationIntercept],
-        [/\bbeta1\b/gi, regressionSymbols.populationSlope],
-        [/\b(?:h0|ho)(?=\s*:|\b)/gi, 'H₀'], [/\bha(?=\s*:|\b)/gi, 'Hₐ'], [/\bphat\b/gi, 'p̂'],
-        [/\bxbar\b/gi, 'x̄'], [/\bmu\b/gi, 'μ'], [/\balpha\b/gi, 'α'],
+        [/\bmudiff(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, 'μ_diff'],
+        [/\bxbardiff(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, 'x̄_diff'],
+        [/\b(?:chi2|chisq)(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, 'χ²'],
+        [/\bbeta0(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, regressionSymbols.populationIntercept],
+        [/\bbeta1(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, regressionSymbols.populationSlope],
+        [/\bh0(?=[\s:=.,;)])/gi, 'H₀'],
+        [/\bho(?=\s*[:=])/gi, 'H₀'],
+        [/\bha(?=\s*[:=])/gi, 'Hₐ'],
+        [/\bphat(?=[\s:=<>!≠≤≥.,;)\d_\-+*/])/gi, 'p̂'],
+        [/\bxbar(?=[\s:=<>!≠≤≥.,;)\d_\-+*/])/gi, 'x̄'],
+        [/\bmu(?=[\s:=<>!≠≤≥.,;)\d_\-+*/])/gi, 'μ'],
+        [/\balpha(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, 'α'],
         [/\bsqrt\s*\(/gi, '√('], [/\+\-/g, '±'], [/\^2(?!\d)/g, '²'], [/\^3(?!\d)/g, '³'],
         [/!=/g, '≠'], [/\s*<=\s*/g, '≤'], [/\s*>=\s*/g, '≥'], [/~=/g, '≈']
     ];

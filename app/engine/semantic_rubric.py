@@ -35,6 +35,31 @@ def _tokens(text):
     return result
 
 
+_CONDITIONAL_ASSUMPTION = re.compile(
+    r"\b(?:assuming|assume|if|given|suppose|supposing|when|under(?:\s+the\s+assumption)?)\b",
+    re.IGNORECASE,
+)
+
+
+def has_accept_null_misconception(text: str) -> bool:
+    """Return True if text claims we accept H0 or concludes H0 is true, excluding P-value assumptions like 'Assuming H0 is true'."""
+    normalized = str(text or "").lower().replace("₀", "0")
+    null_ref = r"(?:h\s*[_-]?\s*0|ho|the\s+null(?:\s+hypothesis)?|null(?:\s+hypothesis)?)"
+    if re.search(rf"\b(?:accept|accepting|accepted)\s+{null_ref}\b", normalized):
+        return True
+    for match in re.finditer(rf"\b{null_ref}\s+is\s+true\b", normalized):
+        clause_start = max(
+            normalized.rfind(".", 0, match.start()),
+            normalized.rfind(";", 0, match.start()),
+            normalized.rfind("\n", 0, match.start()),
+        ) + 1
+        prefix = normalized[max(clause_start, match.start() - 40):match.start()]
+        if _CONDITIONAL_ASSUMPTION.search(prefix):
+            continue
+        return True
+    return False
+
+
 class SemanticRubricScorer:
     def __init__(self):
         self.nlp = None
@@ -135,7 +160,7 @@ class SemanticRubricScorer:
         fatal = []
         if re.search(r"\b(?:prove|proves|proved|proven)\b", text):
             fatal.append("A statistical test does not prove a hypothesis.")
-        if re.search(r"\b(?:accept|accepting|accepted)\s+(?:h\s*0|the\s+null|null)\b|\bh\s*0\s+is\s+true\b", text):
+        if has_accept_null_misconception(text):
             fatal.append("Failing to reject H0 is not the same as accepting it.")
         if re.search(r"\b\d+(?:\.\d+)?\s*%\s*(?:probability|chance)\b", text) or (
             re.search(r"\b(?:probability|chance)\b", text)

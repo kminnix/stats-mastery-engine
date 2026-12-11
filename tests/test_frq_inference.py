@@ -486,6 +486,142 @@ class FullFrqInferenceTests(unittest.TestCase):
         _, mean_plan = self._grade_plan("frq_ci_mean_1samp", drop_model)
         self.assertIn("Normality", mean_plan["feedback"])
 
+    def test_two_sample_t_frq_symbol_procedure_df_before_pval_and_assuming_h0_true(self):
+        """Regression test matching real student 2-sample t-test FRQ submission."""
+        data = {
+            "topic": "ht_mean_t_2samp",
+            "procedure_name": "2-Sample t-Test for a Difference in Means",
+            "parameter_symbol": "μ₁ - μ₂",
+            "parameter_description": "the true difference in mean crop yield between crops treated with Fertilizer A and crops treated with Fertilizer B",
+            "context_keywords": ["crop", "yield", "fertilizer"],
+            "n1": 16, "n2": 36, "sample_sizes": [16, 36],
+            "xbar1": 22.8, "xbar2": 21.6, "s1": 3.1, "s2": 7.7,
+            "null_value": 0, "direction": "!=", "alpha": 0.02,
+            "stat_name": "t", "stat": 0.8004, "df": 15, "p_val": 0.4360,
+        }
+        response = (
+            "Parameter: Difference in means of crop yields for two fertilizers α=.02\n"
+            "H₀: μ₁ - μ₂ = 0\n"
+            "H₁: μ₁ - μ₂ ≠ 0\n\n"
+            "2-sample t-test for μ₁ - μ₂\n\n"
+            "Random samples of 16 and 36 crop yields\n"
+            "16<1/10* 320= 16<32\n"
+            "36<1/10* 720= 36<72\n"
+            "Normal populations\n\n"
+            "t= ((1.2) / (√(3.1² / 16 + 7.7² / 36)))\n"
+            "t= .8004, DF=15, P-value=.436\n\n"
+            "Assuming the H₀ is true, there is a .436 probability of getting 0 or more extreme by chance. "
+            "Since .436>.02 we fail to reject the H₀, and we do not have convincing evidence that there is a "
+            "difference in mean crop yields for the two fertilizers"
+        )
+        res = evaluate_full_frq({"problem": {"data": data}, "response_text": response})
+        for sec in ("state", "plan", "do", "conclude"):
+            self.assertEqual(res["sections"][sec]["score_code"], "E", f"{sec}: {res['sections'][sec]}")
+        self.assertEqual(res["score_code"], "E")
+
+        # Also verify Welch-Satterthwaite df + Welch P-value and μ₁ = μ₂ / μ₁ ≠ μ₂ notation earn full credit
+        welch_response = (
+            response.replace("μ₁ - μ₂ = 0", "μ₁ = μ₂")
+            .replace("μ₁ - μ₂ ≠ 0", "μ₁ ≠ μ₂")
+            .replace("DF=15, P-value=.436", "df=49.45, P-value=0.4273")
+            .replace(".436>.02", "0.4273>.02")
+            .replace("a .436 probability", "a 0.4273 probability")
+        )
+        res_welch = evaluate_full_frq({"problem": {"data": data}, "response_text": welch_response})
+        for sec in ("state", "plan", "do", "conclude"):
+            self.assertEqual(res_welch["sections"][sec]["score_code"], "E", f"welch {sec}: {res_welch['sections'][sec]}")
+
+        # True misconception ('we conclude H0 is true' / 'accept H0') is STILL flagged as fatal
+        bad_conclude = response.replace(
+            "Assuming the H₀ is true, there is a .436 probability of getting 0 or more extreme by chance. ",
+            "",
+        ) + " Therefore H₀ is true."
+        res_bad = evaluate_full_frq({"problem": {"data": data}, "response_text": bad_conclude})
+        self.assertNotEqual(res_bad["sections"]["conclude"]["score_code"], "E")
+        self.assertIn("accepting", res_bad["sections"]["conclude"]["feedback"].lower())
+
+    def test_one_sample_t_frq_parses_test_statistic_label(self):
+        """Regression test matching real student 1-sample t-test FRQ using 'test statistic='."""
+        data = {
+            "topic": "ht_mean_t",
+            "procedure_name": "1-Sample t-Test for a Mean",
+            "parameter_symbol": "μ",
+            "parameter_description": "the true mean score on a student exam",
+            "context_keywords": ["score", "student", "exam"],
+            "n": 25, "sample_sizes": [25],
+            "mu0": 100, "null_value": 100, "xbar": 100.7, "s": 8.7,
+            "direction": "!=", "alpha": 0.02,
+            "stat_name": "t", "stat": 0.40229885, "df": 24, "p_val": 0.69102475,
+        }
+        response = (
+            "Parameter: true average score for a student exam. α=.02\n"
+            "H₀= 100\n"
+            "Hₐ≠100\n\n"
+            "1-sample t-test for a Mean.\n\n"
+            "Random sample of 25\n"
+            "25<1/10*260= 25<26\n"
+            "Not Normal\n\n"
+            "((100.7 - 100) / (((8.7) / (√(25)))))\n\n"
+            "test statistic= 0.4022988506\n\n"
+            "P-value= 0.691024745\n\n"
+            "Assuming the H₀ is true, there is a 0.691024745 probability of getting 100.7 or more extreme purely by chance. "
+            "Since 0.691024745>.02 we fail to reject the H₀, and we do not have convincing evidence that the true mean test score is different from 100 points"
+        )
+        res = evaluate_full_frq({"problem": {"data": data}, "response_text": response})
+        for sec in ("state", "plan", "do", "conclude"):
+            self.assertEqual(res["sections"][sec]["score_code"], "E", f"{sec}: {res['sections'][sec]}")
+        self.assertEqual(res["score_code"], "E")
+
+    def test_frq_shorthand_does_not_mangle_english_words_and_teacher_reports_render_katex(self):
+        import shutil
+        import subprocess
+
+        with open("app/templates/teacher.html", encoding="utf-8-sig") as fh:
+            teacher_html = fh.read()
+        reports_idx = teacher_html.index("async function loadStudentReports()")
+        reports_end = teacher_html.index("async function showReportScreenshot(", reports_idx)
+        reports_fn = teacher_html[reports_idx:reports_end]
+        self.assertIn("window.renderMathInElement(list,", reports_fn)
+        self.assertIn("'pre'", reports_fn)
+
+        node = shutil.which("node")
+        if not node:
+            return
+        with open("app/static/app.js", encoding="utf-8-sig") as fh:
+            app_js = fh.read()
+        script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const src = fs.readFileSync(0, 'utf8');
+const start = src.indexOf('function replaceFrqShorthand(');
+const end = src.indexOf('function insertFrqSymbol(', start);
+const fnCode = src.slice(start, end);
+const replaceFrqShorthand = new Function(
+    'getRegressionNotationSymbols',
+    `${fnCode}\nreturn replaceFrqShorthand;`
+)(() => ({ populationIntercept: 'β₀', populationSlope: 'β₁' }));
+
+function typeText(text) {
+    const input = { value: '', selectionStart: 0, setSelectionRange(s) { this.selectionStart = s; } };
+    for (const ch of text) {
+        input.value += ch;
+        input.selectionStart = input.value.length;
+        replaceFrqShorthand(input);
+    }
+    return input.value;
+}
+
+assert.equal(typeText('we do not have convincing evidence'), 'we do not have convincing evidence');
+assert.equal(typeText('how much must we check'), 'how much must we check');
+assert.equal(typeText('h0: mu1 - mu2 = 0'), 'H₀: μ1 - μ2 = 0');
+assert.equal(typeText('ha: mu1 != mu2'), 'Hₐ: μ1 ≠ μ2');
+assert.equal(typeText('ho: p = 0.5'), 'H₀: p = 0.5');
+assert.equal(typeText('alpha = 0.05'), 'α = 0.05');
+"""
+        proc = subprocess.run([node, "-e", script], input=app_js, capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
+

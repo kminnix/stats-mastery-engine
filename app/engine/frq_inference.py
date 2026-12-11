@@ -4,6 +4,8 @@ import random
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from scipy.stats import t as student_t
+
 from .confidence_intervals import generate_ci_problem
 from .hypothesis_testing import generate_ht_problem
 from .inference_drills import PROCEDURE_NAMES, procedure_name_for_topic
@@ -12,7 +14,7 @@ from .chi_square import generate_chi_problem
 from .linear_regression import generate_regression_problem
 from .foundations import generate_eda_graph_compare_problem, generate_eda_graph_single_problem
 from .reading_difficulty import ADVANCED_OPENERS, apply_reading_difficulty
-from .semantic_rubric import get_semantic_rubric_scorer
+from .semantic_rubric import get_semantic_rubric_scorer, has_accept_null_misconception
 
 
 FRQ_TOPICS = {
@@ -204,7 +206,7 @@ def _extract_hypothesis_text(
 
 
 _NULL_LABEL = r"h[ \t]*[_-]?[ \t]*[0₀]|ho|null(?:[ \t]+hypothesis)?"
-_ALTERNATIVE_LABEL = r"h[ \t]*[_-]?[ \t]*[aₐ]|alt(?:ernative)?(?:[ \t]+hypothesis)?"
+_ALTERNATIVE_LABEL = r"h[ \t]*[_-]?[ \t]*[aₐ1₁]|alt(?:ernative)?(?:[ \t]+hypothesis)?"
 
 
 def _condition_numbers(topic: str, data: Dict[str, Any]) -> List[float]:
@@ -623,6 +625,64 @@ def _is_ci_mean_t_procedure(text: str) -> bool:
     return bool(re.search(r"\b(?:population\s+)?mean\b", nearby_text))
 
 
+_TOPIC_PROCEDURE_PATTERNS: Dict[str, List[str]] = {
+    "ci_prop_z": [
+        r"\b1\s+(?:sample|prop(?:ortion)?)\s+z\s+interval(?:\s+for\s+(?:a\s+|the\s+)?(?:population\s+)?(?:proportion|p))?\b",
+        r"\b(?:one\s+)?proportion\s+z\s+interval\b",
+        r"\bz\s+interval\s+for\s+(?:a\s+|the\s+)?(?:population\s+)?(?:proportion|p)\b",
+    ],
+    "ht_prop_z": [
+        r"\b1\s+(?:sample|prop(?:ortion)?)\s+z\s+test(?:\s+for\s+(?:a\s+|the\s+)?(?:population\s+)?(?:proportion|p))?\b",
+        r"\b(?:one\s+)?proportion\s+z\s+test\b",
+        r"\bz\s+test\s+for\s+(?:a\s+|the\s+)?(?:population\s+)?(?:proportion|p)\b",
+    ],
+    "ci_prop_z_2samp": [
+        r"\b2\s+(?:sample|prop(?:ortion)?)\s+z\s+interval(?:\s+for\s+(?:a\s+|the\s+)?(?:difference\s+(?:in|of|between)\s+)?(?:(?:two|2)\s+)?(?:population\s+)?(?:proportions?|p\s*1\s*[-]?\s*p\s*2))?\b",
+        r"\btwo\s+proportion\s+z\s+interval\b",
+        r"\bz\s+interval\s+for\s+(?:a\s+|the\s+)?difference\s+(?:in|of|between)\s+(?:(?:two|2)\s+)?(?:population\s+)?proportions?\b",
+    ],
+    "ht_prop_z_2samp": [
+        r"\b2\s+(?:sample|prop(?:ortion)?)\s+z\s+test(?:\s+for\s+(?:a\s+|the\s+)?(?:difference\s+(?:in|of|between)\s+)?(?:(?:two|2)\s+)?(?:population\s+)?(?:proportions?|p\s*1\s*[-]?\s*p\s*2))?\b",
+        r"\btwo\s+proportion\s+z\s+test\b",
+        r"\bz\s+test\s+for\s+(?:a\s+|the\s+)?difference\s+(?:in|of|between)\s+(?:(?:two|2)\s+)?(?:population\s+)?proportions?\b",
+    ],
+    "ci_mean_t": [
+        r"\b1\s+sample\s+t\s+interval(?:\s+for\s+(?:a\s+|the\s+)?(?:population\s+)?(?:mean|mu))?\b",
+        r"\bt\s+interval\s+for\s+(?:a\s+|the\s+)?(?:population\s+)?(?:mean|mu)\b",
+    ],
+    "ht_mean_t": [
+        r"\b1\s+sample\s+t\s+test(?:\s+for\s+(?:a\s+|the\s+)?(?:population\s+)?(?:mean|mu))?\b",
+        r"\bt\s+test\s+for\s+(?:a\s+|the\s+)?(?:population\s+)?(?:mean|mu)\b",
+    ],
+    "ci_mean_t_2samp": [
+        r"\b2\s+sample\s+t\s+interval(?:\s+for\s+(?:a\s+|the\s+)?(?:difference\s+(?:in|of|between)\s+)?(?:(?:two|2)\s+)?(?:population\s+)?(?:means?|mu\s*1\s*[-]?\s*mu\s*2))?\b",
+        r"\bt\s+interval\s+for\s+(?:a\s+|the\s+)?difference\s+(?:in|of|between)\s+(?:(?:two|2)\s+)?(?:population\s+)?means?\b",
+    ],
+    "ht_mean_t_2samp": [
+        r"\b2\s+sample\s+t\s+test(?:\s+for\s+(?:a\s+|the\s+)?(?:difference\s+(?:in|of|between)\s+)?(?:(?:two|2)\s+)?(?:population\s+)?(?:means?|mu\s*1\s*[-]?\s*mu\s*2))?\b",
+        r"\bt\s+test\s+for\s+(?:a\s+|the\s+)?difference\s+(?:in|of|between)\s+(?:(?:two|2)\s+)?(?:population\s+)?means?\b",
+    ],
+}
+
+
+def _matches_topic_procedure(text: str, topic: str) -> bool:
+    normalized = _normalize_plan_text(text)
+    if not normalized:
+        return False
+    # Reject 2-sample matches when topic is 1-sample and vice-versa.
+    is_two_sample = topic.endswith("_2samp")
+    patterns = _TOPIC_PROCEDURE_PATTERNS.get(topic, [])
+    for pat in patterns:
+        for match in re.finditer(pat, normalized):
+            prefix = normalized[max(0, match.start() - 15):match.start()]
+            if not is_two_sample and re.search(r"\b(?:2|two)\s+(?:sample|prop(?:ortion)?)\s*$", prefix):
+                continue
+            if not is_two_sample and re.search(r"\bdifference\s+(?:in|of|between)\b", normalized[match.start():match.end() + 30]):
+                continue
+            return True
+    return False
+
+
 def _procedure_name_matches(
     procedure: str,
     plan: str,
@@ -635,6 +695,8 @@ def _procedure_name_matches(
         _normalize_plan_text(procedure) == expected
         or expected in normalized_plan
     ):
+        return True
+    if _matches_topic_procedure(procedure, topic) or _matches_topic_procedure(plan, topic):
         return True
     return topic == "ci_mean_t" and (
         _is_ci_mean_t_procedure(procedure)
@@ -927,20 +989,25 @@ def _parse_do_results(
 ) -> Dict[str, Optional[float]]:
     do_text = _normalize_do_text(do_text)
     if do_text.strip():
-        if topic.startswith("ht_"):
+        if topic.startswith("ht_") or topic.startswith("chi_") or topic == "reg_slope_test":
             stat_name = re.escape(str(data["stat_name"]))
+            stat_pattern = rf"{stat_name}|test[ \t]*[- ]?stat(?:istic)?|{stat_name}[ \t]*[- ]?stat(?:istic)?"
+            p_stop = rf"{stat_pattern}|df|degrees?[ \t]+of[ \t]+freedom|alpha"
+            df_stop = rf"{stat_pattern}|p\s*[- ]?\s*value|pval|p|alpha"
             result = {
                 "stat": _extract_labeled_number(
-                    do_text, stat_name, r"p\s*[- ]?\s*value|pval|p|df"
+                    do_text, stat_pattern, r"p\s*[- ]?\s*value|pval|p|df|degrees?[ \t]+of[ \t]+freedom"
                 ),
                 "p_value": _extract_labeled_number(
-                    do_text, r"p\s*[- ]?\s*value|pval", r"z|t|df|alpha"
+                    do_text, r"p\s*[- ]?\s*value|pval", p_stop
                 ),
-                "df": _extract_labeled_number(do_text, "df"),
+                "df": _extract_labeled_number(
+                    do_text, r"df|degrees?[ \t]+of[ \t]+freedom", df_stop
+                ),
             }
             if result["p_value"] is None:
                 result["p_value"] = _extract_labeled_number(
-                    do_text, "p", r"z|t|df|alpha"
+                    do_text, "p", p_stop
                 )
             return result
         lower, upper = _parse_interval_bounds(do_text)
@@ -1671,12 +1738,9 @@ def _evaluate_extended_frq(
             (_matches_context(conclude, context_words) or _semantic_context(conclude, data, context_words))
             and context_claim_ok
         )
-        fatal = bool(re.search(r"\b(?:prove|proves|proved|proven)\b", conclude)) or bool(
-            re.search(
-                rf"\b(?:accept|accepting)\s+{null_reference}\b"
-                rf"|\b{null_reference}\s+is\s+true\b",
-                conclude,
-            )
+        fatal = (
+            bool(re.search(r"\b(?:prove|proves|proved|proven)\b", conclude))
+            or has_accept_null_misconception(conclude)
         )
         conclude_code = _grade([
             entered_p is not None, decision_ok, comparison_ok, evidence_ok,
@@ -1736,6 +1800,74 @@ def _ci_conclusion_slice(text: str) -> str:
     return text[starts[-1]:] if starts else text
 
 
+def _welch_two_sample_t_reference(topic: str, data: Dict[str, Any]) -> Optional[Dict[str, float]]:
+    """Compute Welch-Satterthwaite df and matching P-value or CI bounds for 2-sample t problems."""
+    if topic not in ("ht_mean_t_2samp", "ci_mean_t_2samp"):
+        return None
+    try:
+        n1 = float(data["n1"])
+        n2 = float(data["n2"])
+        s1 = float(data["s1"])
+        s2 = float(data["s2"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if n1 <= 1 or n2 <= 1 or s1 < 0 or s2 < 0:
+        return None
+    v1 = (s1 ** 2) / n1
+    v2 = (s2 ** 2) / n2
+    denom = (v1 ** 2) / (n1 - 1.0) + (v2 ** 2) / (n2 - 1.0)
+    if denom <= 0:
+        return None
+    df_welch = ((v1 + v2) ** 2) / denom
+    if topic == "ht_mean_t_2samp":
+        try:
+            stat = float(data["stat"])
+            direction = str(data.get("direction", "!="))
+        except (KeyError, TypeError, ValueError):
+            return None
+        if direction == "<":
+            p_welch = float(student_t.cdf(stat, df_welch))
+        elif direction == ">":
+            p_welch = float(student_t.sf(stat, df_welch))
+        else:
+            p_welch = float(2.0 * student_t.sf(abs(stat), df_welch))
+        return {"df": df_welch, "p_val": p_welch}
+    try:
+        xbar1 = float(data["xbar1"])
+        xbar2 = float(data["xbar2"])
+        conf = float(data["conf_level"]) / 100.0
+    except (KeyError, TypeError, ValueError):
+        return None
+    se = math.sqrt(v1 + v2)
+    t_crit = float(student_t.ppf((1.0 + conf) / 2.0, df_welch))
+    diff = xbar1 - xbar2
+    return {
+        "df": df_welch,
+        "ci_lower": diff - t_crit * se,
+        "ci_upper": diff + t_crit * se,
+    }
+
+
+def _two_sample_hypothesis_matches(clause: str, topic: str, operator_kind: str) -> bool:
+    """Return True if clause expresses μ1 = μ2 (or p1 = p2) with the given operator ('=', '<', '>', '!=')."""
+    if topic == "ht_mean_t_2samp":
+        sym1, sym2 = r"mu\s*_?\s*1", r"mu\s*_?\s*2"
+    elif topic == "ht_prop_z_2samp":
+        sym1, sym2 = r"p\s*_?\s*1", r"p\s*_?\s*2"
+    else:
+        return False
+    op_map = {
+        "=": r"(?<![<>!])=(?!=)|\bis\s+equal\s+to\b|\bequals\b",
+        "<": r"(?<![<>=!])<(?![=])|\bless\s+than\b|\blower\s+than\b",
+        ">": r"(?<![<>=!])>(?![=])|\bgreater\s+than\b|\bhigher\s+than\b",
+        "!=": r"!=|\bnot\s+equal(?:\s+to)?\b|\bdiffers?\s+from\b|\bdifferent\s+from\b",
+    }
+    op_pat = op_map.get(operator_kind)
+    if not op_pat:
+        return False
+    return bool(re.search(rf"\b{sym1}\s*(?:{op_pat})\s*{sym2}\b", clause))
+
+
 def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> Dict[str, Any]:
     del use_ai_grading
     problem = payload.get("problem") if isinstance(payload.get("problem"), dict) else {}
@@ -1754,12 +1886,16 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
     has_unified_response = isinstance(response_text, str)
     if has_unified_response:
         state = plan = do_text = conclude = _clean(response_text)
+        setup_lines = _clean_lines(response_text)
     else:
-        state = _clean(sections.get("state_text", sections.get("state", "")))
+        raw_state = sections.get("state_text", sections.get("state", ""))
         plan_value = sections.get("plan") if isinstance(sections.get("plan"), dict) else {}
-        plan = _clean(plan_value.get("text", sections.get("plan_text", "")))
+        raw_plan = plan_value.get("text", sections.get("plan_text", ""))
+        state = _clean(raw_state)
+        plan = _clean(raw_plan)
         do_text = _clean(sections.get("do_text", payload.get("do_text", "")))
         conclude = _clean(sections.get("conclude_text", sections.get("conclude", "")))
+        setup_lines = f"{_clean_lines(raw_state)}\n{_clean_lines(raw_plan)}"
 
     if has_unified_response and not topic.startswith("ht_"):
         conclude = _ci_conclusion_slice(conclude)
@@ -1784,21 +1920,42 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         )
     )
     if topic.startswith("ht_"):
+        null_lbl = r"\b(?:h\s*_?\s*0|ho)\b"
+        alt_lbl = r"\b(?:h\s*_?\s*a|h\s*_?\s*1)\b"
         h0 = re.search(
-            r"\bh0\b(.*?)(?=\bha\b|[;\n]|$)", combined_setup_text, re.DOTALL
+            rf"{null_lbl}(.*?)(?={alt_lbl}|[;\n]|$)", setup_lines, re.DOTALL
         )
         ha = re.search(
-            r"\bha\b(.*?)(?=\.\s+[a-z]|[;\n]|$)", combined_setup_text, re.DOTALL
+            rf"{alt_lbl}(.*?)(?=\.\s+[a-z]|[;\n]|$)", setup_lines, re.DOTALL
         )
         expected_null = float(data.get("null_value", data.get("p0", data.get("mu0", 0))))
         equality_ok = bool(
             h0
-            and re.search(r"(?<![<>!])=(?!=)|\bis\b", h0.group(1))
-            and _contains_number(h0.group(1), expected_null, 0.0005)
+            and (
+                (
+                    re.search(r"(?<![<>!])=(?!=)|\bis\b", h0.group(1))
+                    and _contains_number(h0.group(1), expected_null, 0.0005)
+                )
+                or (
+                    abs(expected_null) < 1e-9
+                    and _two_sample_hypothesis_matches(h0.group(1), topic, "=")
+                )
+            )
         )
         direction = str(data.get("direction", ""))
-        alt_ok = bool(ha and _alternative_direction_ok(ha.group(1), direction)
-                      and _contains_number(ha.group(1), expected_null, 0.0005))
+        alt_ok = bool(
+            ha
+            and (
+                (
+                    _alternative_direction_ok(ha.group(1), direction)
+                    and _contains_number(ha.group(1), expected_null, 0.0005)
+                )
+                or (
+                    abs(expected_null) < 1e-9
+                    and _two_sample_hypothesis_matches(ha.group(1), topic, direction)
+                )
+            )
+        )
         state_code = _grade([context_ok, equality_ok, alt_ok])
         state_feedback = _feedback(state_code, "Parameter and hypotheses are stated in context.",
                                    "Define the population parameter in context and check both hypotheses.",
@@ -1911,29 +2068,37 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         "do_text", payload.get("do_text", "")
     )
     do_results = _parse_do_results(topic, data, str(raw_do_text or ""), do_value)
+    welch_ref = _welch_two_sample_t_reference(topic, data)
+    uses_welch_df = bool(
+        welch_ref is not None
+        and do_results["df"] is not None
+        and abs(do_results["df"] - welch_ref["df"]) <= max(0.5, 0.02 * welch_ref["df"])
+    )
     do_checks: List[bool] = []
     if topic.startswith("ht_"):
-        for key, expected, tolerance in (
-            ("stat", float(data["stat"]), 0.005),
-            ("p_value", float(data["p_val"]), 0.002),
-        ):
-            actual = do_results[key]
-            do_checks.append(
-                actual is not None and abs(actual - expected) <= tolerance
-            )
+        stat_actual = do_results["stat"]
+        do_checks.append(stat_actual is not None and abs(stat_actual - float(data["stat"])) <= 0.005)
+        p_actual = do_results["p_value"]
+        p_ok = p_actual is not None and abs(p_actual - float(data["p_val"])) <= 0.002
+        if not p_ok and p_actual is not None and welch_ref is not None:
+            if uses_welch_df or do_results["df"] is None:
+                p_ok = abs(p_actual - welch_ref["p_val"]) <= 0.002
+        do_checks.append(p_ok)
     else:
-        for key, expected in (
-            ("lower", float(data["ci_lower"])),
-            ("upper", float(data["ci_upper"])),
-        ):
-            actual = do_results[key]
-            do_checks.append(
-                actual is not None and abs(actual - expected) <= 0.005
-            )
+        lower_actual, upper_actual = do_results["lower"], do_results["upper"]
+        lower_ok = lower_actual is not None and abs(lower_actual - float(data["ci_lower"])) <= 0.005
+        upper_ok = upper_actual is not None and abs(upper_actual - float(data["ci_upper"])) <= 0.005
+        if (not (lower_ok and upper_ok)) and welch_ref is not None and (uses_welch_df or do_results["df"] is None):
+            if (
+                lower_actual is not None and upper_actual is not None
+                and abs(lower_actual - welch_ref["ci_lower"]) <= 0.005
+                and abs(upper_actual - welch_ref["ci_upper"]) <= 0.005
+            ):
+                lower_ok = upper_ok = True
+        do_checks.extend([lower_ok, upper_ok])
     if data.get("df") is not None and do_results["df"] is not None:
-        do_checks.append(
-            abs(do_results["df"] - float(data["df"])) <= 0.02
-        )
+        df_ok = abs(do_results["df"] - float(data["df"])) <= 0.02 or uses_welch_df
+        do_checks.append(df_ok)
     do_code = _grade(do_checks)
     do_feedback = _feedback(do_code, "Your calculations are within the accepted tolerances.",
                             "Review your final results and rounding, then check the formula setup.",
@@ -1977,7 +2142,7 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
         ) and (direction_ok or semantic_direction)
         fatal = (
             bool(re.search(r"\b(?:prove|proves|proved|proven)\b", conclude))
-            or bool(re.search(r"\b(?:accept|accepting)\s+(?:h0|the null)\b|\bh0\s+is\s+true\b", conclude))
+            or has_accept_null_misconception(conclude)
         )
         conclude_checks = [entered_p is not None, decision_ok, comparison_ok, evidence_ok,
                            context_conclude_ok, alpha_in_text, p_in_text, not fatal]
