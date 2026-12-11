@@ -48,6 +48,14 @@ from app.engine.inference_drills import (
     generate_test_stat_drill_proportion,
 )
 from app.engine.frq_inference import FRQ_TOPICS, evaluate_full_frq, generate_frq_problem
+from app.engine.assessment_grading import (
+    compute_server_assessment_score,
+    evaluate_student_numeric_input,
+    get_allowed_step_attempts,
+    grade_step_answers,
+    sanitize_draft_for_student_test,
+    sanitize_problem_for_student_test,
+)
 
 load_dotenv()
 
@@ -59,7 +67,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "251"
+STATIC_VERSION = "252"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -220,6 +228,21 @@ class AssessmentDraftRequest(BaseModel):
 class AssessmentLockQuestionsRequest(BaseModel):
     reset_version: Optional[str] = None
     initial_state: Optional[Dict[str, Any]] = None
+
+class AssessmentGradeRequest(BaseModel):
+    question_index: int = Field(ge=1, le=200)
+    mode: Literal["single", "step", "whole_question", "frq_conclusion", "full_frq"]
+    step_index: Optional[int] = Field(default=None, ge=0, le=50)
+    user_answer: Optional[Any] = None
+    answers: Optional[List[str]] = None
+    step_answers: Optional[Dict[str, List[str]]] = None
+    student_text: Optional[str] = None
+    student_p_val: Optional[float] = None
+    regrade: bool = False
+    attempt: Optional[int] = None
+    retry_mode: Optional[str] = None
+    reading_difficulty: Optional[str] = None
+    reset_version: Optional[str] = None
 
 class TeacherQuestionResetRequest(BaseModel):
     question_index: int = Field(ge=1, le=200)
@@ -3739,7 +3762,7 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
         raise HTTPException(status_code=401, detail="Invalid user session") from exc
     if not user:
         raise HTTPException(status_code=401, detail="Invalid user session")
-    assessment = db.table("assessments").select("class_id, config, is_active").eq("id", req.assessment_id).execute()
+    assessment = db.table("assessments").select("class_id, config, is_active, type").eq("id", req.assessment_id).execute()
     if not assessment.data or not assessment.data[0].get("is_active"):
         tasks = db.rpc("student_assessment_list", {}).execute().data or []
         locked = next((item for item in tasks if str(item.get("id")) == req.assessment_id
@@ -3758,13 +3781,52 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
     breakdown = req.details["question_breakdown"]
     if any(not isinstance(item, dict) or not isinstance(item.get("missed_steps", []), list) for item in breakdown):
         raise HTTPException(status_code=422, detail="Invalid missed-step breakdown")
+
+    final_score = req.score
+    server_graded = False
+    server_earned_points: Optional[float] = None
+    server_total_questions: Optional[int] = None
+    if task.get("type") == "test":
+        try:
+            draft_res = (
+                db.table("assessment_drafts")
+                .select("reset_version, state")
+                .eq("assessment_id", req.assessment_id)
+                .eq("student_id", user.id)
+                .execute()
+            )
+            draft_row = draft_res.data[0] if getattr(draft_res, "data", None) else None
+            if (
+                isinstance(draft_row, dict)
+                and draft_row.get("reset_version") == req.reset_version
+                and isinstance(draft_row.get("state"), dict)
+            ):
+                draft_state = draft_row["state"]
+                locked_map = _extract_locked_problems(draft_state)
+                if locked_map:
+                    default_notation = _get_class_default_notation(db, task.get("class_id"))
+                    specs = _extract_assessment_question_specs(req.assessment_id, task, default_notation)
+                    server_total_questions = max(len(locked_map), len(specs))
+                    final_score, server_earned_points = compute_server_assessment_score(
+                        draft_state, server_total_questions
+                    )
+                    server_graded = True
+        except Exception as exc:
+            if not _is_missing_draft_table_error(exc):
+                logger.warning("Could not verify server-graded assessment score: %s", exc)
+
     details = {
         **req.details,
         "question_breakdown": [{**item, "missed_steps": item.get("missed_steps", [])} for item in breakdown],
     }
+    if server_graded:
+        details["server_graded"] = True
+        details["server_earned_points"] = round(float(server_earned_points or 0.0), 4)
+        details["server_total_questions"] = server_total_questions
+
     try:
         db.rpc("submit_assessment_with_details", {
-            "p_assessment_id": req.assessment_id, "p_score": req.score,
+            "p_assessment_id": req.assessment_id, "p_score": final_score,
             "p_responses": req.responses, "p_details": details,
             "p_reset_version": req.reset_version,
         }).execute()
@@ -3778,7 +3840,11 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
         db.table("assessment_drafts").delete().eq("assessment_id", req.assessment_id).eq("student_id", user.id).execute()
     except Exception as exc:
         logger.warning("Could not clear submitted assessment draft: %s", exc)
-    return {"status": "success"}
+    out: Dict[str, Any] = {"status": "success", "score": final_score, "server_graded": server_graded}
+    if server_graded:
+        out["earned_points"] = round(float(server_earned_points or 0.0), 4)
+        out["total_questions"] = server_total_questions
+    return out
 
 
 def _is_missing_draft_table_error(exc: Exception) -> bool:
@@ -4040,6 +4106,10 @@ def _merge_locked_draft_state(
             merged["teacher_question_overrides"] = deepcopy(existing_state["teacher_question_overrides"])
         else:
             merged.setdefault("teacher_question_overrides", {})
+        if isinstance(existing_state.get("_server_grades"), dict):
+            merged["_server_grades"] = deepcopy(existing_state["_server_grades"])
+        else:
+            merged.pop("_server_grades", None)
     else:
         merged["teacher_revision"] = int(merged.get("teacher_revision") or 0)
         merged["teacher_question_overrides"] = (
@@ -4047,6 +4117,7 @@ def _merge_locked_draft_state(
             if isinstance(merged.get("teacher_question_overrides"), dict)
             else {}
         )
+        merged.pop("_server_grades", None)
     return merged
 
 
@@ -4251,7 +4322,8 @@ async def get_student_assessment_draft(assessment_id: str, authorization: Option
         except Exception:
             pass
         return {"draft": None, "server_drafts_available": True}
-    return {"draft": row, "server_drafts_available": True}
+    out_row = sanitize_draft_for_student_test(row) if task.get("type") == "test" else row
+    return {"draft": out_row, "server_drafts_available": True}
 
 
 @app.post("/api/student/assessments/{assessment_id}/lock-questions")
@@ -4388,14 +4460,28 @@ async def lock_student_assessment_questions(
                 }
             raise HTTPException(status_code=400, detail=f"Could not lock assessment questions: {exc}") from exc
 
+    raw_draft = {
+        "assessment_id": assessment_id,
+        "reset_version": current_reset_version,
+        "state": state,
+        "updated_at": updated_at,
+    }
+    if task.get("type") == "test":
+        out_draft = sanitize_draft_for_student_test(raw_draft)
+        out_locked = {
+            key: {
+                "problem": sanitize_problem_for_student_test(entry["problem"]),
+                "problemContext": deepcopy(entry.get("problemContext")),
+            }
+            for key, entry in locked.items()
+        }
+    else:
+        out_draft = raw_draft
+        out_locked = locked
+
     return {
-        "draft": {
-            "assessment_id": assessment_id,
-            "reset_version": current_reset_version,
-            "state": state,
-            "updated_at": updated_at,
-        },
-        "locked_problems": locked,
+        "draft": out_draft,
+        "locked_problems": out_locked,
         "teacher_revision": state["teacher_revision"],
         "teacher_question_overrides": state["teacher_question_overrides"],
         "server_drafts_available": True,
@@ -4434,12 +4520,17 @@ async def save_student_assessment_draft(
     existing_rev = int((existing_state or {}).get("teacher_revision") or 0)
     incoming_rev = int((req.state or {}).get("teacher_revision") or 0)
     if existing_row and existing_rev > incoming_rev:
+        conflict_draft = (
+            sanitize_draft_for_student_test(existing_row)
+            if task.get("type") == "test"
+            else existing_row
+        )
         return JSONResponse(
             status_code=409,
             content={
                 "detail": "Your teacher updated this assessment.",
                 "code": "teacher_updated",
-                "draft": existing_row,
+                "draft": conflict_draft,
                 "teacher_revision": existing_rev,
             },
         )
@@ -4471,6 +4562,359 @@ async def save_student_assessment_draft(
         "updated_at": updated_at,
         "teacher_revision": merged_state["teacher_revision"],
         "server_drafts_available": True,
+    }
+
+
+def _get_question_block_config(task: Dict[str, Any], state: Dict[str, Any], q_idx: int) -> Dict[str, Any]:
+    config = task.get("config") if isinstance(task.get("config"), dict) else {}
+    blocks = config.get("blocks") if isinstance(config.get("blocks"), list) else []
+    q_queue = state.get("questionQueue") if isinstance(state.get("questionQueue"), list) else []
+    if q_idx < len(q_queue) and isinstance(q_queue[q_idx], dict):
+        b_idx = q_queue[q_idx].get("blockIndex")
+        if isinstance(b_idx, int) and 0 <= b_idx < len(blocks) and isinstance(blocks[b_idx], dict):
+            return blocks[b_idx]
+    if blocks:
+        cursor = 0
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            try:
+                cnt = max(1, min(50, int(block.get("count", 1))))
+            except (TypeError, ValueError):
+                cnt = 1
+            if cursor <= q_idx < cursor + cnt:
+                return block
+            cursor += cnt
+    questions = config.get("questions") if isinstance(config.get("questions"), list) else []
+    if 0 <= q_idx < len(questions) and isinstance(questions[q_idx], dict):
+        return questions[q_idx]
+    return {}
+
+
+@app.post("/api/student/assessments/{assessment_id}/grade")
+async def grade_student_assessment_question(
+    assessment_id: str,
+    req: AssessmentGradeRequest,
+    authorization: Optional[str] = Header(None),
+):
+    """Grades a student's Assessment submission on the server against the locked problem without exposing answer keys."""
+    db, user = verify_student_session(authorization)
+    task = _verify_student_draft_access(db, user, assessment_id)
+    current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
+    if current_reset_version != req.reset_version:
+        raise HTTPException(status_code=409, detail="This assessment was reset. Reload it before continuing.")
+
+    try:
+        res = (
+            db.table("assessment_drafts")
+            .select("assessment_id, reset_version, state, updated_at")
+            .eq("assessment_id", assessment_id)
+            .eq("student_id", user.id)
+            .execute()
+        )
+    except Exception as exc:
+        if _is_missing_draft_table_error(exc):
+            raise HTTPException(status_code=503, detail="Server assessment grading requires assessment_drafts.") from exc
+        raise HTTPException(status_code=400, detail=f"Could not read assessment draft: {exc}") from exc
+
+    if not res.data or res.data[0].get("reset_version") != current_reset_version:
+        raise HTTPException(status_code=404, detail="Locked assessment questions not found. Reload the assessment.")
+
+    state = deepcopy(res.data[0].get("state") or {})
+    locked = _extract_locked_problems(state)
+    q_key = str(req.question_index)
+    q_idx = req.question_index - 1
+    locked_entry = locked.get(q_key)
+    problem = locked_entry.get("problem") if isinstance(locked_entry, dict) else None
+    if not isinstance(problem, dict):
+        raise HTTPException(status_code=404, detail=f"Question {req.question_index} is not locked on the server.")
+
+    block_cfg = _get_question_block_config(task, state, q_idx)
+    overrides = state.get("teacher_question_overrides") if isinstance(state.get("teacher_question_overrides"), dict) else {}
+    q_override = overrides.get(q_key) if isinstance(overrides.get(q_key), dict) else {}
+    extra_attempts = max(0, int(q_override.get("extra_attempts") or 0))
+    allow_reveal = bool(block_cfg.get("test_reveal_after_exhausted"))
+
+    server_grades = state.get("_server_grades")
+    if not isinstance(server_grades, dict):
+        server_grades = {}
+        state["_server_grades"] = server_grades
+    q_grade = server_grades.get(q_key)
+    if not isinstance(q_grade, dict):
+        q_grade = {"steps": {}}
+        server_grades[q_key] = q_grade
+
+    def _persist_grade() -> None:
+        updated_at = datetime.now(timezone.utc).isoformat()
+        state["draftUpdatedAt"] = updated_at
+        db.table("assessment_drafts").update({
+            "state": state,
+            "updated_at": updated_at,
+        }).eq("assessment_id", assessment_id).eq("student_id", user.id).execute()
+
+    if req.mode == "single":
+        val = evaluate_student_numeric_input(req.user_answer)
+        if val is None:
+            raise HTTPException(status_code=422, detail="Enter a valid number or arithmetic expression.")
+        expected_answers = problem.get("expected_answers")
+        if not isinstance(expected_answers, list):
+            raw_exp = problem.get("expected", problem.get("answer"))
+            expected_answers = raw_exp if isinstance(raw_exp, list) else ([raw_exp] if raw_exp is not None else [])
+        tol = float(problem.get("tolerance") if problem.get("tolerance") is not None else 0.005)
+        is_correct = verify_normal_answer(val, expected_answers, tol)
+        q_grade["completed"] = True
+        q_grade["correct"] = bool(is_correct)
+        q_grade["score"] = 1.0 if is_correct else 0.0
+        _persist_grade()
+        return {"correct": bool(is_correct), "score": q_grade["score"]}
+
+    if req.mode == "full_frq":
+        frq_retry_mode = str(block_cfg.get("frq_retry_mode") or req.retry_mode or "revision")
+        max_frq_attempts = (1 if frq_retry_mode == "one_shot" else 2) + extra_attempts
+        prev_attempts = int(q_grade.get("frq_attempts") or 0)
+        attempt_num = prev_attempts + 1
+        eval_payload = {
+            "topic": (problem.get("data") or {}).get("topic"),
+            "problem": problem,
+            "attempt": attempt_num,
+            "retry_mode": frq_retry_mode,
+            "reading_difficulty": req.reading_difficulty or block_cfg.get("reading_difficulty") or "standard",
+            "response_text": str(req.student_text or ""),
+            "state_text": str(req.student_text or ""),
+            "plan_text": str(req.student_text or ""),
+            "do_text": str(req.student_text or ""),
+            "conclude_text": str(req.student_text or ""),
+        }
+        result = evaluate_full_frq(eval_payload)
+        sections = result.get("sections") or {}
+        earned = (
+            sum(
+                1.0 if item.get("score_code") == "E" else (0.5 if item.get("score_code") == "P" else 0.0)
+                for item in sections.values()
+                if isinstance(item, dict)
+            ) / 4.0
+            if sections else 0.0
+        )
+        finished = frq_retry_mode == "one_shot" or bool(result.get("passed")) or attempt_num >= max_frq_attempts
+        q_grade["frq_attempts"] = attempt_num
+        q_grade["completed"] = finished
+        q_grade["correct"] = bool(result.get("passed"))
+        q_grade["score"] = earned
+        _persist_grade()
+        response_out = dict(result)
+        if not finished:
+            response_out["exemplar"] = {}
+            response_out["model_conclusion"] = ""
+        response_out["score"] = earned
+        response_out["attempts_used"] = attempt_num
+        response_out["max_attempts"] = max_frq_attempts
+        return response_out
+
+    steps = problem.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise HTTPException(status_code=400, detail="Locked question does not have graded steps.")
+    step_grades = q_grade.get("steps")
+    if not isinstance(step_grades, dict):
+        step_grades = {}
+        q_grade["steps"] = step_grades
+
+    def _compute_steps_question_score() -> tuple[bool, float]:
+        all_done = True
+        earned_steps = 0.0
+        for s_i in range(len(steps)):
+            sg = step_grades.get(str(s_i))
+            if not isinstance(sg, dict) or not sg.get("resolved"):
+                all_done = False
+                continue
+            if "frq_score" in sg and sg["frq_score"] is not None:
+                earned_steps += float(sg["frq_score"])
+            elif sg.get("earned_credit"):
+                earned_steps += 1.0
+        return all_done, (earned_steps / len(steps) if steps else 0.0)
+
+    if req.mode == "frq_conclusion":
+        if req.step_index is None or not (0 <= req.step_index < len(steps)):
+            raise HTTPException(status_code=400, detail="Invalid step_index.")
+        meta = problem.get("metadata") if isinstance(problem.get("metadata"), dict) else {}
+        param_desc = str(meta.get("parameter_description") or "")
+        ignored = {
+            "the", "true", "population", "proportion", "proportions", "mean", "difference",
+            "between", "of", "and", "for", "in", "who", "paired", "after", "before", "group",
+        }
+        keywords = [
+            w for w in re.findall(r"[a-zA-Z][a-zA-Z0-9'-]*", param_desc)
+            if len(w) > 2 and w.lower() not in ignored
+        ]
+        if not keywords or not meta.get("alternative"):
+            raise HTTPException(status_code=422, detail="Question is missing context for FRQ conclusion evaluation.")
+        c_req = ConclusionEvaluationRequest(
+            student_text=str(req.student_text or ""),
+            student_p_val=req.student_p_val,
+            p_val=float(meta["expected_pval"]),
+            alpha=float(meta["expected_alpha"]),
+            decision=str(meta["expected_decision"]),
+            direction=str(meta["alternative"]),
+            context_keywords=keywords,
+            alternative_statement=str(meta.get("alternative_statement") or ""),
+        )
+        eval_res = await evaluate_conclusion(c_req)
+        s_key = str(req.step_index)
+        prev = step_grades.get(s_key) if isinstance(step_grades.get(s_key), dict) else {}
+        max_att = 2 + extra_attempts
+        used = int(prev.get("attempts_used") or 0) + (0 if req.regrade else 1)
+        passed = bool(eval_res.get("passed"))
+        resolved = passed or used >= max_att
+        frq_score = 1.0 if eval_res.get("score_code") == "E" else (0.5 if eval_res.get("score_code") == "P" else 0.0)
+        step_grades[s_key] = {
+            "attempts_used": used,
+            "max_attempts": max_att,
+            "resolved": resolved,
+            "earned_credit": passed,
+            "frq_score": frq_score,
+            "score_code": eval_res.get("score_code"),
+        }
+        all_done, q_score = _compute_steps_question_score()
+        q_grade["completed"] = all_done
+        q_grade["score"] = q_score
+        q_grade["correct"] = all_done and all(
+            bool((step_grades.get(str(i)) or {}).get("earned_credit")) for i in range(len(steps))
+        )
+        _persist_grade()
+        return {
+            "score_code": eval_res.get("score_code"),
+            "passed": passed,
+            "feedback": eval_res.get("feedback", ""),
+            "model_conclusion": "",
+            "attempts_used": used,
+            "max_attempts": max_att,
+            "resolved": resolved,
+            "earned_credit": passed,
+        }
+
+    if req.mode == "step":
+        if req.step_index is None or not (0 <= req.step_index < len(steps)):
+            raise HTTPException(status_code=400, detail="Invalid step_index.")
+        step = steps[req.step_index]
+        s_key = str(req.step_index)
+        prev = step_grades.get(s_key) if isinstance(step_grades.get(s_key), dict) else {}
+        max_att = max(
+            int(prev.get("max_attempts") or 0),
+            get_allowed_step_attempts(problem, step, block_cfg, extra_attempts),
+        )
+        if prev.get("resolved"):
+            return {
+                "correct": bool(prev.get("earned_credit")),
+                "attempts_used": int(prev.get("attempts_used") or 0),
+                "max_attempts": max_att,
+                "exhausted": not bool(prev.get("earned_credit")),
+                "resolved": True,
+                "earned_credit": bool(prev.get("earned_credit")),
+                "reveal_expected": None,
+            }
+        step_correct, expected_text = grade_step_answers(
+            problem, step, list(req.answers or []), is_whole_question=False
+        )
+        used = int(prev.get("attempts_used") or 0) + 1
+        exhausted = (not step_correct) and used >= max_att
+        resolved = step_correct or exhausted
+        step_grades[s_key] = {
+            "attempts_used": used,
+            "max_attempts": max_att,
+            "resolved": resolved,
+            "earned_credit": step_correct,
+        }
+        all_done, q_score = _compute_steps_question_score()
+        q_grade["completed"] = all_done
+        q_grade["score"] = q_score
+        q_grade["correct"] = all_done and all(
+            bool((step_grades.get(str(i)) or {}).get("earned_credit")) for i in range(len(steps))
+        )
+        _persist_grade()
+        return {
+            "correct": step_correct,
+            "attempts_used": used,
+            "max_attempts": max_att,
+            "exhausted": exhausted,
+            "resolved": resolved,
+            "earned_credit": step_correct,
+            "reveal_expected": expected_text if (exhausted and allow_reveal) else None,
+            "all_resolved": all_done,
+            "question_score": q_score,
+        }
+
+    # mode == "whole_question"
+    incoming_map = req.step_answers if isinstance(req.step_answers, dict) else {}
+    steps_out: List[Dict[str, Any]] = []
+    for s_idx, step in enumerate(steps):
+        s_key = str(s_idx)
+        prev = step_grades.get(s_key) if isinstance(step_grades.get(s_key), dict) else {}
+        max_att = max(
+            int(prev.get("max_attempts") or 0),
+            get_allowed_step_attempts(problem, step, block_cfg, extra_attempts),
+        )
+        if prev.get("resolved"):
+            steps_out.append({
+                "step_index": s_idx,
+                "already_resolved": True,
+                "correct": bool(prev.get("earned_credit")),
+                "attempts_used": int(prev.get("attempts_used") or 0),
+                "max_attempts": max_att,
+                "exhausted": not bool(prev.get("earned_credit")),
+                "resolved": True,
+                "earned_credit": bool(prev.get("earned_credit")),
+                "reveal_expected": None,
+            })
+            continue
+        if s_key not in incoming_map:
+            # FRQ conclusion step graded via mode="frq_conclusion" right before whole_question submit
+            steps_out.append({
+                "step_index": s_idx,
+                "already_resolved": bool(prev.get("resolved")),
+                "correct": bool(prev.get("earned_credit")),
+                "attempts_used": int(prev.get("attempts_used") or 0),
+                "max_attempts": max_att,
+                "exhausted": bool(prev.get("resolved") and not prev.get("earned_credit")),
+                "resolved": bool(prev.get("resolved")),
+                "earned_credit": bool(prev.get("earned_credit")),
+                "reveal_expected": None,
+            })
+            continue
+        step_correct, expected_text = grade_step_answers(
+            problem, step, list(incoming_map.get(s_key) or []), is_whole_question=True
+        )
+        used = int(prev.get("attempts_used") or 0) + 1
+        exhausted = (not step_correct) and used >= max_att
+        resolved = step_correct or exhausted
+        step_grades[s_key] = {
+            "attempts_used": used,
+            "max_attempts": max_att,
+            "resolved": resolved,
+            "earned_credit": step_correct,
+        }
+        steps_out.append({
+            "step_index": s_idx,
+            "already_resolved": False,
+            "correct": step_correct,
+            "attempts_used": used,
+            "max_attempts": max_att,
+            "exhausted": exhausted,
+            "resolved": resolved,
+            "earned_credit": step_correct,
+            "reveal_expected": expected_text if (exhausted and allow_reveal) else None,
+        })
+
+    all_done, q_score = _compute_steps_question_score()
+    q_grade["completed"] = all_done
+    q_grade["score"] = q_score
+    q_grade["correct"] = all_done and all(
+        bool((step_grades.get(str(i)) or {}).get("earned_credit")) for i in range(len(steps))
+    )
+    _persist_grade()
+    return {
+        "steps": steps_out,
+        "all_resolved": all_done,
+        "question_score": q_score,
+        "correct": q_grade["correct"],
     }
 
 
@@ -4696,6 +5140,8 @@ async def teacher_reset_student_question(
         r for r in (state.get("responses") or [])
         if isinstance(r, dict) and r.get("questionIndex") != req.question_index
     ]
+    if isinstance(state.get("_server_grades"), dict):
+        state["_server_grades"].pop(str(req.question_index), None)
     _recalculate_draft_totals(state)
 
     overrides = state.get("teacher_question_overrides")
@@ -4777,6 +5223,20 @@ async def teacher_grant_extra_attempt(
     q_override["updated_at"] = datetime.now(timezone.utc).isoformat()
     overrides[str(req.question_index)] = q_override
     state["teacher_question_overrides"] = overrides
+
+    server_grades = state.get("_server_grades")
+    if isinstance(server_grades, dict) and isinstance(server_grades.get(str(req.question_index)), dict):
+        sg_q = server_grades[str(req.question_index)]
+        sg_q["completed"] = False
+        sg_steps = sg_q.get("steps")
+        if isinstance(sg_steps, dict):
+            for sg_step in sg_steps.values():
+                if not isinstance(sg_step, dict) or sg_step.get("earned_credit"):
+                    continue
+                used = int(sg_step.get("attempts_used") or 0)
+                cur_max = max(int(sg_step.get("max_attempts") or 1), used)
+                sg_step["max_attempts"] = cur_max + req.extra_attempts
+                sg_step["resolved"] = False
 
     if q_idx < len(q_states) and isinstance(q_states[q_idx], dict):
         q_state = q_states[q_idx]

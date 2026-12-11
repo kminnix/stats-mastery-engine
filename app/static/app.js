@@ -1042,6 +1042,39 @@ function supportsLiveTaskDraft(taskState = activeTaskState) {
     );
 }
 
+function usesServerAssessmentGrading(problem = currentProblem, taskState = activeTaskState) {
+    return Boolean(
+        taskState?.active &&
+        taskState?.taskType === 'test' &&
+        !taskState?.isPreview &&
+        currentSession?.access_token &&
+        problem?._server_graded
+    );
+}
+
+async function gradeAssessmentOnServer(payload) {
+    const response = await fetch(
+        `/api/student/assessments/${encodeURIComponent(activeTaskState.taskId)}/grade`,
+        {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${currentSession.access_token}`
+            },
+            body: JSON.stringify({
+                question_index: activeTaskState.currentIndex,
+                reset_version: activeTaskState.resetVersion ?? null,
+                ...payload
+            })
+        }
+    );
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw new Error(result.detail || `Assessment grading failed (${response.status}).`);
+    }
+    return result;
+}
+
 function updateTaskRunnerUI() {
     updateActiveLevelBadge();
     updateGuidanceControls();
@@ -2643,13 +2676,13 @@ async function completeStudentTask() {
         }
         activeTaskState.responses.sort((left, right) => left.questionIndex - right.questionIndex);
     }
-    const responseCount = activeTaskState.taskType === 'test'
+    let responseCount = activeTaskState.taskType === 'test'
         ? activeTaskState.totalQuestions
         : activeTaskState.responses.length;
-    const earnedPoints = Number.isFinite(activeTaskState.earnedPoints)
+    let earnedPoints = Number.isFinite(activeTaskState.earnedPoints)
         ? activeTaskState.earnedPoints
         : activeTaskState.correctCount;
-    const score = responseCount ? Math.round((earnedPoints / responseCount) * 100) : 0;
+    let score = responseCount ? Math.round((earnedPoints / responseCount) * 100) : 0;
     if (supabaseClient && currentUser && !activeTaskState.isPreview) {
         activeTaskState.isSubmitting = true;
         try {
@@ -2671,14 +2704,26 @@ async function completeStudentTask() {
                     reset_version: activeTaskState.resetVersion
                 })
             });
+            const submitResult = await response.json().catch(() => ({}));
             if (!response.ok) {
-                const result = await response.json();
-                if (response.status === 403 && result.detail === 'Test access code required to submit.') {
+                if (response.status === 403 && submitResult.detail === 'Test access code required to submit.') {
                     const task = await fetchAssignedTask(activeTaskState.taskId);
                     openTestPinModal(task, null, true);
                     return;
                 }
-                throw new Error(result.detail || `Submission failed (${response.status}).`);
+                throw new Error(submitResult.detail || `Submission failed (${response.status}).`);
+            }
+            if (submitResult?.server_graded) {
+                if (Number.isFinite(Number(submitResult.score))) {
+                    score = Number(submitResult.score);
+                }
+                if (Number.isFinite(Number(submitResult.earned_points))) {
+                    earnedPoints = Number(submitResult.earned_points);
+                    activeTaskState.earnedPoints = earnedPoints;
+                }
+                if (Number.isFinite(Number(submitResult.total_questions)) && Number(submitResult.total_questions) > 0) {
+                    responseCount = Number(submitResult.total_questions);
+                }
             }
             activeTaskState.submitted = true;
         } catch (error) {
@@ -2702,7 +2747,8 @@ async function completeStudentTask() {
             const result = question?.stepAttemptStates?.find(step => step.frqEnabled && step.frqResult)?.frqResult;
             if (!result) return;
             const details = document.createElement('p');
-            details.textContent = `Question ${index + 1} (${result.score_code}): ${result.feedback} Model conclusion: ${result.model_conclusion}`;
+            const exemplarSuffix = result.model_conclusion ? ` Model conclusion: ${result.model_conclusion}` : '';
+            details.textContent = `Question ${index + 1} (${result.score_code}): ${result.feedback}${exemplarSuffix}`;
             frqFeedback.appendChild(details);
         });
     }
@@ -4274,8 +4320,10 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
     updateCurrentTopicName();
     if (topic.startsWith('chi_')) {
         const solutionContent = document.getElementById('solution-content');
-        if (solutionContent) solutionContent.innerHTML = currentProblem.solution;
-        triggerKaTeX(solutionCard);
+        if (solutionContent && currentProblem.solution) {
+            solutionContent.innerHTML = currentProblem.solution;
+            triggerKaTeX(solutionCard);
+        }
     }
     coachProblemReady = true;
     resetCoachConversation(true);
@@ -4292,7 +4340,9 @@ function getStageInputDefinitions(step) {
             ? {
                 ...definition,
                 input_type: definition.input_type || (definition.type === 'select' ? 'select' : 'number'),
-                expected: [currentProblem.metadata.expected_pval]
+                ...(currentProblem.metadata?.expected_pval !== undefined
+                    ? { expected: [currentProblem.metadata.expected_pval] }
+                    : {})
             }
             : {
                 ...definition,
@@ -4439,7 +4489,10 @@ function isFrqConclusionStep(step) {
     return /conclusion/i.test(step.label || '') &&
         Array.isArray(step.components) &&
         step.components.some(component => ['conclusion-decision', 'chi-decision'].includes(component.id)) &&
-        Boolean(currentProblem.metadata?.alternative && currentProblem.metadata?.parameter_description);
+        Boolean(
+            currentProblem.metadata?.frq_conclusion_eligible ||
+            (currentProblem.metadata?.alternative && currentProblem.metadata?.parameter_description)
+        );
 }
 
 function getStudentPValue(conclusionIndex) {
@@ -4496,21 +4549,34 @@ async function submitFrqConclusion(idx, regrade = false) {
         showMissingAnswerWarning([textarea], null, idx);
         return false;
     }
-    const metadata = currentProblem.metadata;
+    const serverGraded = typeof usesServerAssessmentGrading === 'function' && usesServerAssessmentGrading();
+    const metadata = currentProblem.metadata || {};
     const studentPVal = getStudentPValue(idx);
-    const ignored = new Set(['the', 'true', 'population', 'proportion', 'proportions', 'mean', 'difference',
-        'between', 'of', 'and', 'for', 'in', 'who', 'paired', 'after', 'before', 'group']);
-    const keywords = (metadata.parameter_description.match(/[a-zA-Z][a-zA-Z0-9'-]*/g) || [])
-        .filter(word => word.length > 2 && !ignored.has(word.toLowerCase()));
-    if (!keywords.length) {
-        showStageInputWarning(idx, 'The question is missing context for FRQ evaluation. Contact your teacher.');
-        return false;
+    let keywords = [];
+    if (!serverGraded) {
+        const ignored = new Set(['the', 'true', 'population', 'proportion', 'proportions', 'mean', 'difference',
+            'between', 'of', 'and', 'for', 'in', 'who', 'paired', 'after', 'before', 'group']);
+        keywords = ((metadata.parameter_description || '').match(/[a-zA-Z][a-zA-Z0-9'-]*/g) || [])
+            .filter(word => word.length > 2 && !ignored.has(word.toLowerCase()));
+        if (!keywords.length) {
+            showStageInputWarning(idx, 'The question is missing context for FRQ evaluation. Contact your teacher.');
+            return false;
+        }
     }
     const button = document.getElementById(`frq-check-${idx}`);
     button.disabled = true;
     activeTaskState.isVerifying = true;
     try {
         const evaluate = async studentText => {
+            if (serverGraded) {
+                return gradeAssessmentOnServer({
+                    mode: 'frq_conclusion',
+                    step_index: idx,
+                    student_text: studentText,
+                    student_p_val: studentPVal,
+                    regrade
+                });
+            }
             const response = await fetch('/api/evaluate/conclusion', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -4533,12 +4599,21 @@ async function submitFrqConclusion(idx, regrade = false) {
         const pValueChanged = stepState.frqResult && stepState.frqCheckedPVal !== studentPVal;
         const firstText = stepState.frqFirstText ||
             (stepState.attemptsUsed === 1 ? stepState.frqCheckedText : '');
-        const firstResult = pValueChanged && firstText && firstText !== text
+        const firstResult = !serverGraded && pValueChanged && firstText && firstText !== text
             ? await evaluate(firstText)
             : result;
-        if (!regrade) stepState.attemptsUsed += 1;
-        stepState.maxAttempts = 2;
-        if (stepState.firstAttemptCorrect === null || (pValueChanged && firstText)) {
+        if (serverGraded) {
+            stepState.attemptsUsed = Number.isFinite(Number(result.attempts_used))
+                ? Number(result.attempts_used)
+                : stepState.attemptsUsed + (regrade ? 0 : 1);
+            stepState.maxAttempts = Number.isFinite(Number(result.max_attempts))
+                ? Number(result.max_attempts)
+                : (2 + getTeacherExtraAttemptsForCurrentQuestion());
+        } else {
+            if (!regrade) stepState.attemptsUsed += 1;
+            stepState.maxAttempts = 2 + getTeacherExtraAttemptsForCurrentQuestion();
+        }
+        if (stepState.firstAttemptCorrect === null || (!serverGraded && pValueChanged && firstText)) {
             stepState.firstAttemptCorrect = firstResult.passed;
             stepState.frqFirstScore = firstResult.score_code === 'E' ? 1 : firstResult.score_code === 'P' ? 0.5 : 0;
             stepState.frqFirstText = firstText || text;
@@ -4546,8 +4621,10 @@ async function submitFrqConclusion(idx, regrade = false) {
         stepState.frqResult = result;
         stepState.frqCheckedText = text;
         stepState.frqCheckedPVal = studentPVal;
-        stepState.resolved = result.passed || stepState.attemptsUsed >= 2;
-        stepState.earnedCredit = result.passed;
+        stepState.resolved = serverGraded
+            ? Boolean(result.resolved)
+            : (result.passed || stepState.attemptsUsed >= stepState.maxAttempts);
+        stepState.earnedCredit = serverGraded ? Boolean(result.earned_credit) : result.passed;
         updateCurrentTopicName();
         updateStageBlueprint(idx, state.selectedTopic);
         currentQuestionAnswers[idx] = text;
@@ -4964,14 +5041,30 @@ async function submitFullFrqResponse() {
     };
     submit.disabled = true;
     try {
-        const response = await fetch('/api/evaluate/frq', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.detail || `FRQ evaluation failed (${response.status}).`);
-        currentFrqAttemptCount += 1;
+        let result;
+        if (typeof usesServerAssessmentGrading === 'function' && usesServerAssessmentGrading()) {
+            result = await gradeAssessmentOnServer({
+                mode: 'full_frq',
+                student_text: responseText,
+                attempt: currentFrqAttemptCount + 1,
+                retry_mode: payload.retry_mode,
+                reading_difficulty: payload.reading_difficulty,
+            });
+        } else {
+            const response = await fetch('/api/evaluate/frq', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            result = await response.json();
+            if (!response.ok) throw new Error(result.detail || `FRQ evaluation failed (${response.status}).`);
+        }
+        currentFrqAttemptCount = Number.isFinite(Number(result.attempts_used))
+            ? Number(result.attempts_used)
+            : currentFrqAttemptCount + 1;
+        const maxFrqAttempts = Number.isFinite(Number(result.max_attempts))
+            ? Number(result.max_attempts)
+            : getFrqMaxAttempts();
         currentFrqEvaluation = result;
         currentFrqReviewSnapshot = {
             topic: currentProblem.data?.topic || currentProblem.type || '',
@@ -4984,7 +5077,7 @@ async function submitFullFrqResponse() {
         const reviewButton = document.getElementById('frq-ask-teacher-review');
         if (reviewButton) reviewButton.hidden = false;
         updateAttemptsBadge(document.getElementById('frq-attempts-badge'),
-            currentFrqAttemptCount, getFrqMaxAttempts());
+            currentFrqAttemptCount, maxFrqAttempts);
         updateFrqGuidance();
         feedback.replaceChildren();
         const rubric = document.createElement('div');
@@ -5014,30 +5107,33 @@ async function submitFullFrqResponse() {
         feedback.appendChild(rubric);
         showKeepPracticingButton(feedback);
         const retryMode = payload.retry_mode;
-        const showExemplar = retryMode === 'one_shot' || result.passed || currentFrqAttemptCount >= 2;
+        const showExemplar = retryMode === 'one_shot' || result.passed || currentFrqAttemptCount >= maxFrqAttempts;
         if (!showExemplar) {
             submit.textContent = 'Revise Missed Parts and Resubmit';
             return;
         }
         const exemplar = document.getElementById('frq-exemplar');
-        exemplar.hidden = false;
+        const hasExemplarContent = Boolean(result.exemplar && Object.values(result.exemplar).some(Boolean));
+        exemplar.hidden = !hasExemplarContent;
         exemplar.replaceChildren();
-        const exemplarHeading = document.createElement('h3');
-        exemplarHeading.textContent = currentProblem.type === 'frq_eda_graphs'
-            ? 'Exemplar: Describing Distributions' : 'Exemplar: State, Plan, Do, Conclude';
-        exemplar.appendChild(exemplarHeading);
-        const exemplarSections = currentProblem.type === 'frq_eda_graphs'
-            ? [['response', 'SOCS in Context']]
-            : [['state', 'State'], ['plan', 'Plan'], ['do', 'Do'], ['conclude', 'Conclude']];
-        exemplarSections.forEach(([key, title]) => {
-            if (!result.exemplar?.[key]) return;
-            const heading = document.createElement('h4');
-            heading.textContent = title;
-            const text = document.createElement('p');
-            text.textContent = result.exemplar[key];
-            exemplar.append(heading, text);
-        });
-        showKeepPracticingButton(exemplar);
+        if (hasExemplarContent) {
+            const exemplarHeading = document.createElement('h3');
+            exemplarHeading.textContent = currentProblem.type === 'frq_eda_graphs'
+                ? 'Exemplar: Describing Distributions' : 'Exemplar: State, Plan, Do, Conclude';
+            exemplar.appendChild(exemplarHeading);
+            const exemplarSections = currentProblem.type === 'frq_eda_graphs'
+                ? [['response', 'SOCS in Context']]
+                : [['state', 'State'], ['plan', 'Plan'], ['do', 'Do'], ['conclude', 'Conclude']];
+            exemplarSections.forEach(([key, title]) => {
+                if (!result.exemplar?.[key]) return;
+                const heading = document.createElement('h4');
+                heading.textContent = title;
+                const text = document.createElement('p');
+                text.textContent = result.exemplar[key];
+                exemplar.append(heading, text);
+            });
+            showKeepPracticingButton(exemplar);
+        }
         submit.hidden = true;
         document.getElementById('frq-next-question').hidden = !activeTaskState.active;
         panel.querySelectorAll('.frq-text-input, [data-frq-number], #frq-equation-builder button')
@@ -5046,8 +5142,10 @@ async function submitFullFrqResponse() {
         if (equationField) equationField.readOnly = true;
         if (activeTaskState.active) {
             const index = activeTaskState.currentIndex - 1;
-            const earned = Object.values(result.sections).reduce((sum, item) =>
-                sum + (item.score_code === 'E' ? 1 : item.score_code === 'P' ? 0.5 : 0), 0) / 4;
+            const earned = Number.isFinite(Number(result.score))
+                ? Number(result.score)
+                : Object.values(result.sections).reduce((sum, item) =>
+                    sum + (item.score_code === 'E' ? 1 : item.score_code === 'P' ? 0.5 : 0), 0) / 4;
             const previousResponse = activeTaskState.responses[index];
             activeTaskState.earnedPoints += earned - (previousResponse?.score ?? 0);
             activeTaskState.correctCount += Number(Boolean(result.passed)) - Number(Boolean(previousResponse?.correct));
@@ -5080,6 +5178,8 @@ async function submitFullFrqResponse() {
                     sections: result.sections
                 },
             };
+            renderTaskNavigationChips();
+            if (supportsLiveTaskDraft()) saveTestDraftToServer();
         }
     } catch (error) {
         feedback.textContent = error.message || 'Could not evaluate this response.';
@@ -5594,7 +5694,28 @@ async function submitTestQuestion() {
     activeTaskState.isVerifying = true;
     const questionState = activeTaskState.questionsState[activeTaskState.currentIndex - 1];
     if (questionState) questionState.attempted = true;
+    const serverGraded = typeof usesServerAssessmentGrading === 'function' && usesServerAssessmentGrading();
     try {
+        let serverStepsByIndex = null;
+        if (serverGraded) {
+            const stepAnswersPayload = {};
+            currentProblem.steps.forEach((step, stepIndex) => {
+                const previous = currentStepAttemptStates[stepIndex];
+                if (previous?.resolved || previous?.frqEnabled) return;
+                const definitions = getStageInputDefinitions(step);
+                stepAnswersPayload[String(stepIndex)] = definitions.map(definition => {
+                    const control = document.getElementById(getStageControlId(stepIndex, definition));
+                    return control ? getStageControlValue(control).trim() : '';
+                });
+            });
+            const serverGrade = await gradeAssessmentOnServer({
+                mode: 'whole_question',
+                step_answers: stepAnswersPayload
+            });
+            serverStepsByIndex = new Map(
+                (serverGrade.steps || []).map(item => [Number(item.step_index), item])
+            );
+        }
         const allowReveal = shouldRevealExhaustedTestStep();
         currentStepAttemptStates = currentProblem.steps.map((step, stepIndex) => {
             const previous = currentStepAttemptStates[stepIndex] || {
@@ -5611,33 +5732,52 @@ async function submitTestQuestion() {
                 document.getElementById(getStageControlId(stepIndex, definition))
             );
             let stepCorrect = true;
-            for (let defIndex = 0; defIndex < definitions.length; defIndex += 1) {
-                const definition = definitions[defIndex];
-                const control = controls[defIndex];
-                const answer = getStageControlValue(control).trim();
-                if (definition.type === 'frq') {
-                    stepCorrect = Boolean(previous.frqResult?.passed);
-                } else if (isSelectDefinition(definition)) {
-                    if (!definition.expected.includes(answer)) stepCorrect = false;
-                } else {
-                    const value = evaluateMathInput(answer);
-                    const tolerance = definition.tolerance ?? step.tolerance ??
-                        (definition.venn_region ? 0.005 : 0);
-                    if (!Number.isFinite(value) || !definition.expected.some(
-                        expected => Math.abs(value - Number(expected)) <= tolerance
-                    )) {
-                        stepCorrect = false;
+            let maxAttempts = previous.maxAttempts || getAllowedStepAttempts(step);
+            let attemptsUsed = previous.frqEnabled ? previous.attemptsUsed : (previous.attemptsUsed || 0) + 1;
+            let exhausted = false;
+            let resolved = false;
+            let earnedCredit = false;
+            let serverRevealExpected = null;
+            if (serverGraded && !previous.frqEnabled) {
+                const outcome = serverStepsByIndex?.get(stepIndex);
+                stepCorrect = Boolean(outcome?.correct);
+                attemptsUsed = Number.isFinite(Number(outcome?.attempts_used))
+                    ? Number(outcome.attempts_used)
+                    : (previous.attemptsUsed || 0) + 1;
+                maxAttempts = Number.isFinite(Number(outcome?.max_attempts))
+                    ? Number(outcome.max_attempts)
+                    : maxAttempts;
+                exhausted = Boolean(outcome?.exhausted);
+                resolved = Boolean(outcome?.resolved);
+                earnedCredit = Boolean(outcome?.earned_credit);
+                serverRevealExpected = outcome?.reveal_expected ?? null;
+            } else {
+                for (let defIndex = 0; defIndex < definitions.length; defIndex += 1) {
+                    const definition = definitions[defIndex];
+                    const control = controls[defIndex];
+                    const answer = getStageControlValue(control).trim();
+                    if (definition.type === 'frq') {
+                        stepCorrect = Boolean(previous.frqResult?.passed);
+                    } else if (isSelectDefinition(definition)) {
+                        if (!definition.expected.includes(answer)) stepCorrect = false;
+                    } else {
+                        const value = evaluateMathInput(answer);
+                        const tolerance = definition.tolerance ?? step.tolerance ??
+                            (definition.venn_region ? 0.005 : 0);
+                        if (!Number.isFinite(value) || !definition.expected.some(
+                            expected => Math.abs(value - Number(expected)) <= tolerance
+                        )) {
+                            stepCorrect = false;
+                        }
                     }
                 }
+                exhausted = !stepCorrect && attemptsUsed >= maxAttempts;
+                resolved = previous.frqEnabled ? Boolean(previous.resolved) : (stepCorrect || exhausted);
+                earnedCredit = previous.frqEnabled ? Boolean(previous.earnedCredit) : stepCorrect;
             }
-            const maxAttempts = previous.maxAttempts || getAllowedStepAttempts(step);
-            const attemptsUsed = previous.frqEnabled ? previous.attemptsUsed : (previous.attemptsUsed || 0) + 1;
             const firstAttemptCorrect = previous.firstAttemptCorrect === null
                 ? (previous.frqEnabled ? previous.firstAttemptCorrect : stepCorrect)
                 : previous.firstAttemptCorrect;
-            const exhausted = !stepCorrect && attemptsUsed >= maxAttempts;
-            const resolved = previous.frqEnabled ? Boolean(previous.resolved) : (stepCorrect || exhausted);
-            const earnedCredit = previous.frqEnabled ? Boolean(previous.earnedCredit) : stepCorrect;
 
             updateAttemptsBadge(document.getElementById(`stage-attempts-${stepIndex}`), attemptsUsed, maxAttempts);
             const statusEl = document.getElementById(`stage-status-${stepIndex}`);
@@ -5683,9 +5823,11 @@ async function submitTestQuestion() {
                         setStageControlDisabled(control, true);
                     });
                     if (revealEl) {
-                        if (allowReveal) {
-                            const expected = definitions.map(definition => definition.expected?.[0]).join(', ');
-                            revealEl.textContent = `Step answer (0 credit): ${expected}.`;
+                        const expectedToReveal = serverGraded
+                            ? serverRevealExpected
+                            : (allowReveal ? definitions.map(definition => definition.expected?.[0]).join(', ') : null);
+                        if (expectedToReveal) {
+                            revealEl.textContent = `Step answer (0 credit): ${expectedToReveal}.`;
                             revealEl.style.display = 'block';
                         } else {
                             revealEl.textContent = '';
@@ -5705,6 +5847,14 @@ async function submitTestQuestion() {
         });
         currentStageIdx = Math.max(0, currentProblem.steps.length - 1);
         hadStageMistake = currentStepAttemptStates.some(step => !step.earnedCredit);
+    } catch (error) {
+        const feedback = document.getElementById('feedback-banner');
+        if (feedback) {
+            feedback.style.display = 'block';
+            feedback.className = 'banner incorrect';
+            feedback.textContent = error.message || 'Could not grade this question. Please try again.';
+        }
+        return;
     } finally {
         activeTaskState.isVerifying = false;
     }
@@ -5796,39 +5946,65 @@ async function submitStage(idx) {
         if (questionState) questionState.attempted = true;
     }
 
+    const serverGraded = typeof usesServerAssessmentGrading === 'function' && usesServerAssessmentGrading();
     let isCorrect;
+    let serverRevealExpected = null;
+    let serverAttemptsUsed = null;
+    let serverMaxAttempts = null;
     const componentResults = [];
     try {
-        isCorrect = true;
-        for (let inputIndex = 0; inputIndex < controls.length; inputIndex += 1) {
-            const { definition } = controls[inputIndex];
-            const answer = answers[inputIndex];
-            let componentCorrect;
-            if (isSelectDefinition(definition)) {
-                componentCorrect = definition.expected.some(expected => String(expected) === answer);
-            } else {
-                const value = numericValues[inputIndex];
-                const tolerance = definition.tolerance ?? step.tolerance ?? 0.005;
-                componentCorrect = Number.isFinite(value) && definition.expected.some(
-                    expected => Number.isFinite(Number(expected))
-                        && Math.abs(value - Number(expected)) <= tolerance
-                );
+        if (serverGraded) {
+            const serverGrade = await gradeAssessmentOnServer({
+                mode: 'step',
+                step_index: idx,
+                answers
+            });
+            isCorrect = Boolean(serverGrade.correct);
+            if (Number.isFinite(Number(serverGrade.attempts_used))) {
+                serverAttemptsUsed = Number(serverGrade.attempts_used);
             }
-            if (!isSelectDefinition(definition) && !isTest) {
-                updateEvaluationDisplay(
-                    controls[inputIndex].control,
-                    answer,
-                    numericValues[inputIndex],
-                    componentCorrect
-                );
+            if (Number.isFinite(Number(serverGrade.max_attempts))) {
+                serverMaxAttempts = Number(serverGrade.max_attempts);
             }
-            componentResults.push(componentCorrect);
-            isCorrect = componentCorrect && isCorrect;
+            serverRevealExpected = serverGrade.reveal_expected ?? null;
+        } else {
+            isCorrect = true;
+            for (let inputIndex = 0; inputIndex < controls.length; inputIndex += 1) {
+                const { definition } = controls[inputIndex];
+                const answer = answers[inputIndex];
+                let componentCorrect;
+                if (isSelectDefinition(definition)) {
+                    componentCorrect = definition.expected.some(expected => String(expected) === answer);
+                } else {
+                    const value = numericValues[inputIndex];
+                    const tolerance = definition.tolerance ?? step.tolerance ?? 0.005;
+                    componentCorrect = Number.isFinite(value) && definition.expected.some(
+                        expected => Number.isFinite(Number(expected))
+                            && Math.abs(value - Number(expected)) <= tolerance
+                    );
+                }
+                if (!isSelectDefinition(definition) && !isTest) {
+                    updateEvaluationDisplay(
+                        controls[inputIndex].control,
+                        answer,
+                        numericValues[inputIndex],
+                        componentCorrect
+                    );
+                }
+                componentResults.push(componentCorrect);
+                isCorrect = componentCorrect && isCorrect;
+            }
         }
+    } catch (error) {
+        showStageInputWarning(idx, error.message || 'Could not grade this step. Please try again.');
+        return;
     } finally {
         activeTaskState.isVerifying = false;
     }
-    stepState.attemptsUsed += 1;
+    stepState.attemptsUsed = serverAttemptsUsed !== null ? serverAttemptsUsed : (stepState.attemptsUsed + 1);
+    if (serverMaxAttempts !== null) {
+        stepState.maxAttempts = serverMaxAttempts;
+    }
     if (stepState.firstAttemptCorrect === null) {
         stepState.firstAttemptCorrect = isCorrect;
     }
@@ -5904,13 +6080,21 @@ async function submitStage(idx) {
         : '<span style="color: #d97706;">&#10008; No attempts remaining</span>';
     box.className = 'stage-box revealed';
     showStageInputWarning(idx, '');
-    const expected = controls
-        .map(({ definition }) => definition.expected?.[0])
-        .join(', ');
-    if (isTest && !shouldRevealExhaustedTestStep()) {
+    if (serverGraded) {
+        if (serverRevealExpected) {
+            revealEl.textContent = `Step answer (0 credit): ${serverRevealExpected}. Continue to the next step.`;
+            revealEl.style.display = 'block';
+        } else {
+            revealEl.textContent = '';
+            revealEl.style.display = 'none';
+        }
+    } else if (isTest && !shouldRevealExhaustedTestStep()) {
         revealEl.textContent = '';
         revealEl.style.display = 'none';
     } else {
+        const expected = controls
+            .map(({ definition }) => definition.expected?.[0])
+            .join(', ');
         revealEl.textContent = isTest
             ? `Step answer (0 credit): ${expected}. Continue to the next step.`
             : `Expected answer: ${expected}. Continue to the next step.`;
@@ -5990,16 +6174,28 @@ async function submitSingleAnswer() {
     }
     let data;
     try {
-        const res = await fetch('/api/verify', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                user_answer: userVal,
-                expected_answers: currentProblem.expected_answers,
-                tolerance: currentProblem.tolerance
-            })
-        });
-        data = await res.json();
+        if (typeof usesServerAssessmentGrading === 'function' && usesServerAssessmentGrading()) {
+            data = await gradeAssessmentOnServer({
+                mode: 'single',
+                user_answer: rawVal
+            });
+        } else {
+            const res = await fetch('/api/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    user_answer: userVal,
+                    expected_answers: currentProblem.expected_answers,
+                    tolerance: currentProblem.tolerance
+                })
+            });
+            data = await res.json();
+        }
+    } catch (error) {
+        feedback.className = 'banner incorrect';
+        feedback.textContent = error.message || 'Could not grade this answer. Please try again.';
+        feedback.style.display = 'block';
+        return;
     } finally {
         activeTaskState.isVerifying = false;
     }
