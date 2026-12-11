@@ -6,6 +6,7 @@
     <title>QEDeram Teacher Dashboard</title>
     <link rel="icon" type="image/png" href="/static/img/ram-icon.png">
     <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+    <script defer src="/static/ui_dialogs.js?v={{ static_version }}"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
@@ -1144,8 +1145,8 @@
                 .single();
             if (currentUser?.id !== nextUserId) return;
             if (error || !data || data.role !== 'teacher') {
-                alert("🔒 Access Restricted: Teacher approval is required to view this area.");
-                window.location.replace('/practice');
+                window.showToast?.('🔒 Access Restricted: Teacher approval is required to view this area.', { type: 'error' });
+                setTimeout(() => window.location.replace('/practice'), 900);
                 return;
             }
 
@@ -1184,10 +1185,10 @@
     async function handleAuthClick() {
         if (!supabaseClient) return;
         if (currentUser) {
-            if (confirm("Sign out of the teacher dashboard?")) {
+            if (await window.showConfirm('Sign out of the teacher dashboard?', { title: 'Sign Out', confirmText: 'Sign Out' })) {
                 const { error } = await supabaseClient.auth.signOut();
                 if (error) {
-                    alert(error.message || 'Could not sign out.');
+                    window.showToast?.(error.message || 'Could not sign out.', { type: 'error' });
                     return;
                 }
                 if (currentUser) {
@@ -1342,18 +1343,18 @@
     }
 
     async function actOnReport(reportId, action, triggerButton = null) {
-        if (action === 'escalate' && !confirm('Forward this report to the creator?')) return;
+        if (action === 'escalate' && !(await window.showConfirm('Forward this report to the creator?', { title: 'Escalate Report', confirmText: 'Forward' }))) return;
         let payload;
         if (action === 'reply') {
             const teacherResponse = document.getElementById(`frq-teacher-response-${reportId}`)?.value.trim() || '';
             if (!teacherResponse) {
-                alert('Write constructive feedback for the student before marking this reviewed.');
+                window.showToast?.('Write constructive feedback for the student before marking this reviewed.', { type: 'warning' });
                 return;
             }
             const scoreText = document.getElementById(`frq-score-override-${reportId}`)?.value.trim() || '';
             const scoreOverride = scoreText === '' ? null : Number(scoreText);
             if (scoreOverride !== null && (!Number.isFinite(scoreOverride) || scoreOverride < 0 || scoreOverride > 4)) {
-                alert('The FRQ credit override must be between 0 and 4 points.');
+                window.showToast?.('The FRQ credit override must be between 0 and 4 points.', { type: 'warning' });
                 return;
             }
             payload = { teacher_response: teacherResponse, score_override: scoreOverride };
@@ -1373,7 +1374,7 @@
             loadStudentReports();
         } catch (error) {
             if (triggerButton) triggerButton.disabled = false;
-            alert(error.message || 'Action failed.');
+            window.showToast?.(error.message || 'Action failed.', { type: 'error' });
         }
     }
 
@@ -1662,7 +1663,7 @@
             }
         } catch (error) {
             if (getActiveClass()?.id === activeClass.id) select.value = previous;
-            alert(error.message || 'Could not save class notation.');
+            window.showToast?.(error.message || 'Could not save class notation.', { type: 'error' });
         } finally {
             pendingNotationSaves.delete(String(activeClass.id));
             const currentClass = getActiveClass();
@@ -1695,7 +1696,7 @@
             }
         } catch (error) {
             if (getActiveClass()?.id === activeClass.id) changed.checked = previous[changed.dataset.tool] !== false;
-            alert(error.message || 'Could not save tool permissions.');
+            window.showToast?.(error.message || 'Could not save tool permissions.', { type: 'error' });
         } finally {
             pendingToolPolicySaves.delete(String(activeClass.id));
             const currentClass = getActiveClass();
@@ -1753,7 +1754,7 @@
                 }
             }
         } catch (error) {
-            alert(error.message || 'Could not save assessment defaults.');
+            window.showToast?.(error.message || 'Could not save assessment defaults.', { type: 'error' });
         } finally {
             pendingToolPolicySaves.delete(id);
             syncClassAssessmentDefaultsUI(getActiveClass());
@@ -1875,7 +1876,7 @@
     async function regenerateActiveJoinCode() {
         const activeClass = getActiveClass();
         if (!activeClass) return showSettingsFeedback('Select a class first.', true);
-        if (!confirm('Regenerate this section’s student join code? The old code will stop working.')) return;
+        if (!(await window.showConfirm('Regenerate this section’s student join code? The old code will stop working.', { title: 'Regenerate Join Code?', confirmText: 'Regenerate', danger: true }))) return;
 
         try {
             const response = await fetch(`/api/teacher/classes/${encodeURIComponent(activeClass.id)}/join-code`, {
@@ -1895,7 +1896,11 @@
     async function deleteActiveClass() {
         const activeClass = getActiveClass();
         if (!activeClass) return showSettingsFeedback('Select a class first.', true);
-        const confirmation = prompt(`This permanently deletes "${activeClass.name}". Type DELETE to confirm.`);
+        const confirmation = await window.showPrompt(
+            `This permanently deletes "${activeClass.name}". Type DELETE to confirm.`,
+            '',
+            { title: 'Delete Class Section?', confirmText: 'Delete Class', placeholder: 'DELETE' }
+        );
         if (confirmation !== 'DELETE') return;
 
         try {
@@ -1973,7 +1978,7 @@
     }
 
     async function removeStudentFromClass(classId, studentId, studentName) {
-        if (!confirm(`Remove ${studentName} from this class section?`)) return;
+        if (!(await window.showConfirm(`Remove ${studentName} from this class section?`, { title: 'Remove Student?', confirmText: 'Remove', danger: true }))) return;
         try {
             const response = await fetch(
                 `/api/teacher/classes/${encodeURIComponent(classId)}/students/${encodeURIComponent(studentId)}`,
@@ -1986,7 +1991,7 @@
                 await Promise.all([refreshRoster(false), loadGradebook(false)]);
             }
         } catch (error) {
-            alert(error.message || 'Could not remove this student.');
+            window.showToast?.(error.message || 'Could not remove this student.', { type: 'error' });
         }
     }
 
@@ -2209,24 +2214,24 @@
                 if (activeView === 'gradebook') loadGradebook(false);
             }
         }
-        if (failure) alert(failure.message || `Could not ${action} this assessment.`);
+        if (failure) window.showToast?.(failure.message || `Could not ${action} this assessment.`, { type: 'error' });
         if (reloadAssessments) loadAssessments(false);
     }
 
-    function archiveAssessment(assessmentId, title) {
-        if (!confirm(`Archive "${title}"? Students will no longer be able to access it.`)) return;
+    async function archiveAssessment(assessmentId, title) {
+        if (!(await window.showConfirm(`Archive "${title}"? Students will no longer be able to access it.`, { title: 'Archive Task?', confirmText: 'Archive', danger: true }))) return;
         return changeAssessmentArchiveState(assessmentId, false);
     }
 
-    function restoreAssessment(assessmentId, title) {
-        if (!confirm(`Restore "${title}" to active assignments?`)) return;
+    async function restoreAssessment(assessmentId, title) {
+        if (!(await window.showConfirm(`Restore "${title}" to active assignments?`, { title: 'Restore Task?', confirmText: 'Restore' }))) return;
         return changeAssessmentArchiveState(assessmentId, true);
     }
 
     async function exportGradebookCSV() {
         const classId = document.getElementById('class-select').value;
         if (!classId) {
-            alert('Select a class before exporting the gradebook.');
+            window.showToast?.('Select a class before exporting the gradebook.', { type: 'warning' });
             return;
         }
         try {
@@ -2244,7 +2249,7 @@
             link.remove();
             URL.revokeObjectURL(downloadUrl);
         } catch (error) {
-            alert(error.message || 'Could not export gradebook.');
+            window.showToast?.(error.message || 'Could not export gradebook.', { type: 'error' });
         }
     }
 
@@ -2252,7 +2257,7 @@
 
     function chooseCanvasTemplate() {
         if (!document.getElementById('class-select').value) {
-            alert('Select a class before exporting the gradebook.');
+            window.showToast?.('Select a class before exporting the gradebook.', { type: 'warning' });
             return;
         }
         document.getElementById('canvas-template-file').click();
@@ -2306,7 +2311,7 @@
             document.getElementById('canvas-export-error').textContent = '';
             document.getElementById('canvas-export-dialog').showModal();
         } catch (error) {
-            alert(error.message || 'Could not read the Canvas CSV.');
+            window.showToast?.(error.message || 'Could not read the Canvas CSV.', { type: 'error' });
         }
     }
 
@@ -2909,9 +2914,10 @@
     }
 
     async function reopenStudentSubmission(assessmentId, studentId, studentName, title, buttonEl) {
-        const confirmed = confirm(
+        const confirmed = await window.showConfirm(
             `Reopen "${title || 'this assessment'}" for ${studentName}?\n\n` +
-            `This removes ${studentName}'s current submission and score so they can retake it. No other students are affected.`
+            `This removes ${studentName}'s current submission and score so they can retake it. No other students are affected.`,
+            { title: 'Reopen Student Attempt?', confirmText: 'Reopen Attempt', danger: true }
         );
         if (!confirmed) return;
         const origText = buttonEl.textContent;
@@ -2941,9 +2947,10 @@
 
     async function resetStudentAssessmentQuestion(assessmentId, studentId, studentName, qNum, buttonEl) {
         const isTest = activeResultsModalContext?.itemType === 'test';
-        const confirmed = confirm(
+        const confirmed = await window.showConfirm(
             `Reset Q${qNum} for ${studentName}?\n\n` +
-            `This clears their answers on Q${qNum} and assigns a brand-new${isTest ? ' locked' : ''} replacement question. All other questions stay intact.`
+            `This clears their answers on Q${qNum} and assigns a brand-new${isTest ? ' locked' : ''} replacement question. All other questions stay intact.`,
+            { title: `Reset Q${qNum}?`, confirmText: 'Reset Question', danger: true }
         );
         if (!confirmed) return;
         const origText = buttonEl.textContent;
@@ -2972,9 +2979,10 @@
     }
 
     async function grantStudentExtraAttempt(assessmentId, studentId, studentName, qNum, buttonEl) {
-        const confirmed = confirm(
+        const confirmed = await window.showConfirm(
             `Grant +1 extra attempt on Q${qNum} for ${studentName}?\n\n` +
-            `The question stays the same and any already-correct steps keep their credit.`
+            `The question stays the same and any already-correct steps keep their credit.`,
+            { title: `Grant +1 Attempt (Q${qNum})`, confirmText: 'Grant +1 Attempt' }
         );
         if (!confirmed) return;
         const origText = buttonEl.textContent;
@@ -3159,7 +3167,11 @@
 
     async function promptCreateClass() {
         if (!currentUser) return;
-        const name = prompt("Enter course section name (e.g., MTH 245 - Period 2):");
+        const name = await window.showPrompt(
+            'Enter course section name (e.g., MTH 245 - Period 2):',
+            '',
+            { title: 'Create New Class Section', confirmText: 'Create Class', placeholder: 'MTH 245 - Period 2' }
+        );
         if (!name || !name.trim()) return;
 
         try {
@@ -3168,10 +3180,15 @@
                 headers: getAuthHeaders(),
                 body: JSON.stringify({ teacher_id: currentUser.id, name: name.trim() })
             });
-            if (res.ok) await loadTeacherClasses();
-            else alert("Error creating section.");
+            if (res.ok) {
+                window.showToast?.(`Created "${name.trim()}".`, { type: 'success' });
+                await loadTeacherClasses();
+            } else {
+                window.showToast?.('Error creating section.', { type: 'error' });
+            }
         } catch (e) {
             console.error(e);
+            window.showToast?.('Error creating section.', { type: 'error' });
         }
     }
 

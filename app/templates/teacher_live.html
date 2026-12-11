@@ -6,6 +6,7 @@
     <title>Live &amp; Results — QEDeram Teacher</title>
     <link rel="icon" type="image/png" href="/static/img/ram-icon.png">
     <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+    <script defer src="/static/ui_dialogs.js?v={{ static_version }}"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
@@ -874,9 +875,10 @@
     }
 
     async function grantStudentExtraAttempt(studentId, studentName, qNum, buttonEl) {
-        const confirmed = confirm(
+        const confirmed = await window.showConfirm(
             `Grant +1 extra attempt on Q${qNum} for ${studentName}?\n\n` +
-            `The question stays the same and any already-correct steps keep their credit.`
+            `The question stays the same and any already-correct steps keep their credit.`,
+            { title: `Grant +1 Attempt (Q${qNum})`, confirmText: 'Grant +1 Attempt' }
         );
         if (!confirmed) return;
         const origText = buttonEl.textContent;
@@ -906,9 +908,10 @@
 
     async function resetStudentAssessmentQuestion(studentId, studentName, qNum, buttonEl) {
         const isTest = currentItemType === 'test';
-        const confirmed = confirm(
+        const confirmed = await window.showConfirm(
             `Reset Q${qNum} for ${studentName}?\n\n` +
-            `This clears their answers on Q${qNum} and assigns a brand-new${isTest ? ' locked' : ''} replacement question. All other questions stay intact.`
+            `This clears their answers on Q${qNum} and assigns a brand-new${isTest ? ' locked' : ''} replacement question. All other questions stay intact.`,
+            { title: `Reset Q${qNum}?`, confirmText: 'Reset Question', danger: true }
         );
         if (!confirmed) return;
         const origText = buttonEl.textContent;
@@ -937,9 +940,10 @@
     }
 
     async function reopenStudentSubmission(studentId, studentName, buttonEl) {
-        const confirmed = confirm(
+        const confirmed = await window.showConfirm(
             `Reopen "${currentTitle || 'this task'}" for ${studentName}?\n\n` +
-            `This removes ${studentName}'s current submission and score so they can retake it. No other students are affected.`
+            `This removes ${studentName}'s current submission and score so they can retake it. No other students are affected.`,
+            { title: 'Reopen Student Attempt?', confirmText: 'Reopen Attempt', danger: true }
         );
         if (!confirmed) return;
         const origText = buttonEl.textContent;
@@ -963,9 +967,10 @@
     }
 
     async function grantStudentExtraTime(studentId, studentName, buttonEl) {
-        const raw = prompt(
+        const raw = await window.showPrompt(
             `How many extra minutes would you like to add for ${studentName}? (1–240)`,
-            '15'
+            '15',
+            { title: 'Grant Extra Time', confirmText: 'Add Time', inputType: 'number', placeholder: '15' }
         );
         if (raw === null) return;
         const minutes = parseInt(String(raw).trim(), 10);

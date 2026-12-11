@@ -1,4 +1,4 @@
-﻿let lastAnswer = 0;
+let lastAnswer = 0;
 let isDegreeMode = true;
 let currentDockMode = 'bottom';
 let calcMaximizedFrom = null;
@@ -136,12 +136,12 @@ function popOutCalculatorWindow() {
         }));
     } catch (error) {
         console.error('Could not save calculator state:', error);
-        alert('Could not save calculator data for the pop-out.');
+        window.showToast?.('Could not save calculator data for the pop-out.', { type: 'error' });
         return;
     }
     const popup = window.open('/calculator-tool', '_blank');
     if (!popup) {
-        alert('The calculator pop-out was blocked. Allow pop-ups and try again.');
+        window.showToast?.('The calculator pop-out was blocked. Allow pop-ups and try again.', { type: 'warning' });
         return;
     }
     popup.opener = null;
@@ -511,14 +511,14 @@ window.addEventListener('DOMContentLoaded', () => {
                 saved = JSON.parse(raw);
             } catch (error) {
                 console.error('Could not read calculator state:', error);
-                alert('Could not read the saved calculator data.');
+                window.showToast?.('Could not read the saved calculator data.', { type: 'error' });
                 return;
             }
             if (typeof saved?.latex !== 'string' || !Array.isArray(saved.history)
                 || !saved.history.every(entry => typeof entry.latex === 'string' && ['number', 'string'].includes(typeof entry.result))
                 || typeof saved.isDegreeMode !== 'boolean') {
                 console.error('Invalid saved calculator state');
-                alert('Saved calculator data is invalid.');
+                window.showToast?.('Saved calculator data is invalid.', { type: 'warning' });
                 return;
             }
             saved.history.forEach(entry => addHistoryEntry(entry.latex, entry.result));

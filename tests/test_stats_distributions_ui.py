@@ -192,13 +192,55 @@ global.document.getElementById('dist-a').value = '7';
 global.document.getElementById('dist-a').dispatch('input');
 assert.equal(errorEl.textContent, 'Min successes (a) must not exceed Max successes (b).');
 
-// Switching to geometric and back preserves binomial p (not overwritten by geometric's 0.25)
+// Switching to geometric and verifying all probability modes & concise labels
 global.document.getElementById('dist-a').value = '3';
 kindSelect.value = 'geometric';
 kindSelect.dispatch('change');
 assert.equal(global.document.getElementById('dist-binomial-help'), null);
 assert.equal(global.document.getElementById('dist-p').value, '0.25');
+assert.equal(labelFor('dist-p').textContent, 'Success prob. (p)');
+assert.equal(labelFor('dist-k').textContent, 'Trial (k)');
+assert(global.document.getElementById('dist-geometric-help').textContent.includes('first success'));
+// Geom(0.25), P(X = 4) = 0.75^3 * 0.25 = 0.10546875 -> 0.1055
+assert.deepEqual(getCards()[0], ['P(X = 4)  geometpdf', '0.1055']);
 
+const gMode1 = global.document.getElementById('dist-geom-mode');
+gMode1.value = 'at_most';
+gMode1.dispatch('change');
+// P(X <= 4) = 1 - 0.75^4 = 0.68359375 -> 0.6836
+assert.deepEqual(getCards()[0], ['P(X ≤ 4)  geometcdf', '0.6836']);
+
+const gMode2 = global.document.getElementById('dist-geom-mode');
+gMode2.value = 'less';
+gMode2.dispatch('change');
+// P(X < 4) = 1 - 0.75^3 = 0.578125 -> 0.5781
+assert.deepEqual(getCards()[0], ['P(X < 4)', '0.5781']);
+
+const gMode3 = global.document.getElementById('dist-geom-mode');
+gMode3.value = 'at_least';
+gMode3.dispatch('change');
+// P(X >= 4) = 0.75^3 = 0.421875 -> 0.4219
+assert.deepEqual(getCards()[0], ['P(X ≥ 4)', '0.4219']);
+
+const gMode4 = global.document.getElementById('dist-geom-mode');
+gMode4.value = 'greater';
+gMode4.dispatch('change');
+// P(X > 4) = 0.75^4 = 0.31640625 -> 0.3164
+assert.deepEqual(getCards()[0], ['P(X > 4)', '0.3164']);
+
+const gMode5 = global.document.getElementById('dist-geom-mode');
+gMode5.value = 'between';
+gMode5.dispatch('change');
+assert.equal(labelFor('dist-a').textContent, 'Min trial (a)');
+assert.equal(labelFor('dist-b').textContent, 'Max trial (b)');
+// Geom(0.25), P(2 <= X <= 5) = (1 - 0.75^5) - (1 - 0.75^1) = 0.75 - 0.75^5 = 0.5126953125 -> 0.5127
+assert.deepEqual(getCards()[0], ['P(2 ≤ X ≤ 5)', '0.5127']);
+
+global.document.getElementById('dist-a').value = '0';
+global.document.getElementById('dist-a').dispatch('input');
+assert(errorEl.textContent.includes('at least 1'));
+
+// Switching back to binomial preserves binomial values
 kindSelect.value = 'binomial';
 kindSelect.dispatch('change');
 assert.equal(global.document.getElementById('dist-p').value, '0.5');

@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -6,6 +6,7 @@
     <title>QEDeram - Procedural Statistics Mastery</title>
     <link rel="icon" type="image/png" href="/static/img/ram-icon.png">
     <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+    <script defer src="/static/ui_dialogs.js?v={{ static_version }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script>
         window.SUPABASE_URL = "{{ supabase_url }}";
@@ -404,8 +405,8 @@
             if (!supabaseClient || !currentUser) return;
 
             if (selectedRole === 'teacher') {
-                alert('Teacher access requires approval. Please contact an administrator.');
-                window.location.href = '/practice';
+                window.showToast?.('Teacher access requires approval. Please contact an administrator.', { type: 'warning' });
+                setTimeout(() => { window.location.href = '/practice'; }, 900);
                 return;
             }
 
@@ -515,7 +516,12 @@
             }
             const emailInput = document.getElementById('auth-email');
             if (!emailInput.value.trim()) {
-                const entered = window.prompt('Enter your email address to reset your password:');
+                const entered = await window.showPrompt('Enter your email address to reset your password:', '', {
+                    title: 'Reset Password',
+                    confirmText: 'Send Reset Link',
+                    placeholder: 'you@example.com',
+                    inputType: 'email'
+                });
                 if (entered === null) return;
                 emailInput.value = entered.trim();
             }
@@ -579,7 +585,7 @@
 
         async function signInWithGoogle() {
             if (!supabaseClient) {
-                alert("Supabase keys are not configured.");
+                window.showToast?.('Supabase keys are not configured.', { type: 'error' });
                 return;
             }
             const redirectTarget = window.location.hostname.includes('127.0.0.1') || window.location.hostname.includes('localhost')

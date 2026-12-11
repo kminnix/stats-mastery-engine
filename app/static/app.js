@@ -929,9 +929,9 @@ function getActivePracticeView() {
 
 function switchPracticeView(targetView, skipHistoryPush = false, shouldPersist = true) {
     if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted && targetView !== 'practice') {
-        alert(targetView === 'catalog'
-            ? 'Skill Directory and worked examples are locked while a test is in progress.'
-            : 'Exit or complete the test before returning to assigned tasks.');
+        window.showToast?.(targetView === 'catalog'
+            ? 'Skill Directory and worked examples are locked while an assessment is in progress.'
+            : 'Exit or complete the assessment before returning to assigned tasks.', { type: 'warning' });
         return;
     }
     if (activeTaskState.active && targetView === 'catalog' && !activeTaskState.examCompleted) return;
@@ -1708,13 +1708,13 @@ async function submitTestPin(event) {
             body: JSON.stringify({ access_code: document.getElementById('test-pin-input').value })
         });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.detail || `Could not unlock test (${response.status}).`);
-        if (result.unlocked !== true) throw new Error('The test could not be unlocked.');
+        if (!response.ok) throw new Error(result.detail || `Could not unlock assessment (${response.status}).`);
+        if (result.unlocked !== true) throw new Error('The assessment could not be unlocked.');
         if (pendingTestUnlock !== pending || currentUser?.id !== pending.userId) return;
         const task = await fetchAssignedTask(pending.task.assessment_id);
         if (pendingTestUnlock !== pending || currentUser?.id !== pending.userId) return;
         if (task.requires_access_code && !task.access_unlocked) {
-            throw new Error('The test code changed. Ask your teacher for the current code.');
+            throw new Error('The assessment code changed. Ask your teacher for the current code.');
         }
         unlockedTestIds.add(String(task.assessment_id));
         pendingTestUnlock = null;
@@ -1731,10 +1731,10 @@ async function submitTestPin(event) {
         }
     } catch (failure) {
         if (starting) {
-            console.error('Could not start unlocked test:', failure);
-            alert(failure.message || 'Could not start the test.');
+            console.error('Could not start unlocked assessment:', failure);
+            window.showToast?.(failure.message || 'Could not start the assessment.', { type: 'error' });
         } else if (pendingTestUnlock === pending) {
-            error.textContent = failure.message || 'Could not unlock the test.';
+            error.textContent = failure.message || 'Could not unlock the assessment.';
             error.hidden = false;
         }
     } finally {
@@ -1744,7 +1744,7 @@ async function submitTestPin(event) {
 
 async function startStudentTask(task) {
     if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
-        throw new Error('Exit or complete the active test before starting another task.');
+        throw new Error('Exit or complete the active assessment before starting another task.');
     }
     if (task.status !== 'preview') task = await fetchAssignedTask(task.assessment_id);
     const taskType = task.task_type === 'test' || task.type === 'test'
@@ -2639,14 +2639,14 @@ async function deleteServerTestDraft(assessmentId) {
 async function exitActiveTask() {
     if (!activeTaskState.active || activeTaskState.isSubmitting || activeTaskState.isVerifying) return;
     if (activeTaskState.isLoadingQuestion) {
-        alert('Please wait for the question to finish loading before exiting.');
+        window.showToast?.('Please wait for the question to finish loading before exiting.', { type: 'warning' });
         return;
     }
     const isTest = activeTaskState.taskType === 'test' && !activeTaskState.examCompleted;
     const message = isTest
         ? 'Are you sure you want to exit this assessment? Your progress will be saved so you can resume later.'
         : 'Exit this assignment and return to your task list? Your progress will be saved so you can resume later.';
-    if (!confirm(message)) return;
+    if (!(await window.showConfirm(message, { title: isTest ? 'Exit Assessment?' : 'Exit Assignment?', confirmText: 'Exit' }))) return;
     if (supportsLiveTaskDraft()) {
         if (testDraftSaveTimer) {
             clearTimeout(testDraftSaveTimer);
@@ -2657,13 +2657,13 @@ async function exitActiveTask() {
             const savedLocal = saveTestDraftLocally();
             const savedCloud = await saveTestDraftToServer();
             if (isTest && !savedLocal && !savedCloud && !activeTaskState.isPreview) {
-                alert('Could not save your assessment progress. You are still in Assessment Mode.');
+                window.showToast?.('Could not save your assessment progress. You are still in Assessment Mode.', { type: 'error' });
                 return;
             }
         } catch (error) {
             console.error('Could not save incomplete task:', error);
             if (isTest) {
-                alert('Could not save your assessment progress. You are still in Assessment Mode.');
+                window.showToast?.('Could not save your assessment progress. You are still in Assessment Mode.', { type: 'error' });
                 return;
             }
         }
@@ -3198,13 +3198,13 @@ async function handleSession(session, event = '') {
 async function toggleAuth() {
     if (currentUser) {
         if (!supabaseClient) {
-            alert("Supabase is not configured.");
+            window.showToast?.('Supabase is not configured.', { type: 'error' });
             return;
         }
-        if (confirm("Sign out of your account?")) {
+        if (await window.showConfirm('Sign out of your account?', { title: 'Sign Out', confirmText: 'Sign Out' })) {
             const { error } = await supabaseClient.auth.signOut();
             if (error) {
-                alert(`Unable to sign out: ${error.message}`);
+                window.showToast?.(`Unable to sign out: ${error.message}`, { type: 'error' });
                 return;
             }
             window.location.reload();
@@ -7249,6 +7249,6 @@ async function initApp() {
 window.addEventListener('load', () => {
     initApp().catch(error => {
         console.error('Could not initialize the student workspace:', error);
-        alert(error.message || 'Could not initialize the student workspace.');
+        window.showToast?.(error.message || 'Could not initialize the student workspace.', { type: 'error' });
     });
 });

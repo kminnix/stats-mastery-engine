@@ -337,7 +337,9 @@ class FoundationsTests(unittest.TestCase):
             advanced_table = generate_foundations_problem("prob_twoway", "advanced")
             self.assertIn("Let A be", standard_table["prompt"])
             self.assertNotIn("Let A be", advanced_table["prompt"])
-            self.assertIn("Using appropriate probabilities from the table", advanced_table["prompt"])
+            self.assertNotIn("P(A | B)", advanced_table["prompt"])
+            self.assertIn("given that", advanced_table["prompt"])
+            self.assertIn("are independent", advanced_table["prompt"])
             row_name = advanced_table["table_data"]["rows"][0][0]
             column_name = advanced_table["table_data"]["headers"][1]
             self.assertEqual(
@@ -408,7 +410,9 @@ class FoundationsTests(unittest.TestCase):
             random.seed(505)
             for _ in range(40):
                 venn = generate_foundations_problem("prob_venn")
-                self.assertIn("<svg", venn["prompt"])
+                self.assertIsInstance(venn.get("venn_diagram"), dict)
+                for key in ("p_a_only", "p_both", "p_b_only", "p_neither", "label_a", "label_b"):
+                    self.assertIn(key, venn["venn_diagram"])
                 given = re.search(
                     r"P\(A\) = ([0-9.]+), P\(B\) = ([0-9.]+), and "
                     r"(P\(A [∩∪] B\)) = ([0-9.]+)",
@@ -443,10 +447,10 @@ class FoundationsTests(unittest.TestCase):
                     venn["steps"][1]["expected"][0],
                     p_union if "∩" in given_label else p_intersection,
                 )
-                self.assertEqual(
-                    [field["expected"][0] for field in venn["steps"][2]["inputs"]],
-                    [1 - p_union, p_a - p_intersection],
-                )
+                step2_expected = [field["expected"][0] for field in venn["steps"][2]["inputs"]]
+                self.assertEqual(len(step2_expected), 2)
+                self.assertAlmostEqual(step2_expected[0], 1 - p_union)
+                self.assertAlmostEqual(step2_expected[1], p_a - p_intersection)
                 self.assertAlmostEqual(
                     venn["steps"][3]["expected"][0], p_intersection / p_b
                 )
@@ -457,7 +461,7 @@ class FoundationsTests(unittest.TestCase):
 
                 empirical = generate_foundations_problem("empirical_rule")
                 values = re.search(
-                    r"\\mu=(\d+).*\\sigma=(\d+).*\\x=(\d+)",
+                    r"\\mu=(\d+).*\\sigma=(\d+).*x=(\d+)",
                     empirical["prompt"],
                 )
                 mu, sigma, observation = map(int, values.groups())

@@ -3,12 +3,14 @@
     const rows = [['1', '0.2'], ['2', '0.3'], ['3', '0.5']];
     let kind = 'discrete';
     let binomialMode = 'exact';
+    let geometricMode = 'exact';
     let normalMode = 'left';
     let normalInverseRegion = 'left';
     let tOperation = 'tcdf';
     let tTail = 'left';
     let tInverseTail = 'left';
     const binomialValues = { n: '10', p: '0.5', k: '4', a: '3', b: '6' };
+    const geometricValues = { p: '0.25', k: '4', a: '2', b: '5' };
     const tValues = { df: '10', area: '0.95', x: '1', lower: '-1', upper: '1' };
     const normalValues = { mu: '0', sigma: '1', x: '1', lower: '-1', upper: '1', area: '0.95' };
 
@@ -439,19 +441,47 @@
         return show(cards);
     }
 
+    function geomPdf(p, k) {
+        if (!Number.isInteger(k) || k < 1) return 0;
+        return (1 - p) ** (k - 1) * p;
+    }
+
+    function geomCdf(p, k) {
+        if (k < 1) return 0;
+        return 1 - (1 - p) ** Math.floor(k);
+    }
+
     function calcGeometric() {
         const p = read('dist-p');
-        const k = read('dist-k');
-        if (!(p > 0 && p <= 1)) return fail('Success probability p must be greater than 0 and at most 1.');
+        if (!(p > 0 && p <= 1)) return fail('Success prob. (p) must be greater than 0 and at most 1.');
         const cards = [];
-        if (Number.isInteger(k) && k >= 1) {
-            cards.push(
-                card(`P(X = ${k})  geometpdf`, (1 - p) ** (k - 1) * p),
-                card(`P(X ≤ ${k})  geometcdf`, 1 - (1 - p) ** k),
-                card(`P(X > ${k})`, (1 - p) ** k),
-            );
-        } else if (Number.isFinite(k)) {
-            return fail('k must be a whole number of at least 1 (the trial of the first success).');
+        if (geometricMode === 'between') {
+            const a = read('dist-a');
+            const b = read('dist-b');
+            if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < 1) {
+                return fail('Min trial (a) and Max trial (b) must be whole numbers of at least 1.');
+            }
+            if (a > b) return fail('Min trial (a) must not exceed Max trial (b).');
+            cards.push(card(`P(${a} ≤ X ≤ ${b})`, Math.max(0, Math.min(1, geomCdf(p, b) - geomCdf(p, a - 1)))));
+        } else {
+            const kRaw = ($('dist-k')?.value ?? '').trim();
+            if (kRaw !== '') {
+                const k = read('dist-k');
+                if (!Number.isInteger(k) || k < 1) {
+                    return fail('Trial (k) must be a whole number of at least 1 (the trial of the first success).');
+                }
+                if (geometricMode === 'exact') {
+                    cards.push(card(`P(X = ${k})  geometpdf`, geomPdf(p, k)));
+                } else if (geometricMode === 'at_most') {
+                    cards.push(card(`P(X ≤ ${k})  geometcdf`, geomCdf(p, k)));
+                } else if (geometricMode === 'less') {
+                    cards.push(card(`P(X < ${k})`, geomCdf(p, k - 1)));
+                } else if (geometricMode === 'at_least') {
+                    cards.push(card(`P(X ≥ ${k})`, (1 - p) ** (k - 1)));
+                } else {
+                    cards.push(card(`P(X > ${k})`, (1 - p) ** k));
+                }
+            }
         }
         cards.push(card('μ = 1/p', 1 / p), card('σ = √((1−p)/p²)', Math.sqrt((1 - p) / (p * p))));
         return show(cards);
@@ -745,6 +775,17 @@
                 const input = $(id);
                 if (input) binomialValues[key] = input.value;
             });
+        } else if ($('dist-geom-mode')) {
+            const geometricInputKeys = {
+                'dist-p': 'p',
+                'dist-k': 'k',
+                'dist-a': 'a',
+                'dist-b': 'b',
+            };
+            Object.entries(geometricInputKeys).forEach(([id, key]) => {
+                const input = $(id);
+                if (input) geometricValues[key] = input.value;
+            });
         }
         const previousNormalValue = id => normalValues[normalInputKeys[id]];
         const previousValue = id => previousValues[id] ?? tValues[tInputKeys[id]];
@@ -801,8 +842,8 @@
         } else if (kind === 'normal') {
             const select = document.createElement('select');
             select.id = 'dist-normal-mode';
-            [['left', 'Left tail P(X ≤ x)'], ['right', 'Right tail P(X ≥ x)'],
-                ['between', 'Between a and b'], ['inverse', 'invNorm (cutoff value(s))']].forEach(([value, label]) => {
+            [['left', 'Left tail: P(X ≤ x)'], ['right', 'Right tail: P(X ≥ x)'],
+                ['between', 'Between: P(a ≤ X ≤ b)'], ['inverse', 'invNorm (cutoff value(s))']].forEach(([value, label]) => {
                 const option = document.createElement('option');
                 option.value = value;
                 option.textContent = label;
@@ -826,11 +867,11 @@
                 });
             }
             const extra = {
-                left: [['dist-x', 'x', previousNormalValue('dist-x') || '1']],
-                right: [['dist-x', 'x', previousNormalValue('dist-x') || '1']],
+                left: [['dist-x', 'Cutoff (x)', previousNormalValue('dist-x') || '1']],
+                right: [['dist-x', 'Cutoff (x)', previousNormalValue('dist-x') || '1']],
                 between: [
-                    ['dist-lower', 'Lower bound', previousNormalValue('dist-lower') || '-1'],
-                    ['dist-upper', 'Upper bound', previousNormalValue('dist-upper') || '1']
+                    ['dist-lower', 'Lower bound (a)', previousNormalValue('dist-lower') || '-1'],
+                    ['dist-upper', 'Upper bound (b)', previousNormalValue('dist-upper') || '1']
                 ],
                 inverse: [['dist-area', ({
                     left: 'Area to the left (0 < area < 1)',
@@ -842,8 +883,8 @@
             container.append(select);
             if (inverseRegionSelect) container.appendChild(inverseRegionSelect);
             container.appendChild(fields([
-                ['dist-mu', 'Mean μ', previousNormalValue('dist-mu') || '0'],
-                ['dist-sigma', 'Standard deviation σ', previousNormalValue('dist-sigma') || '1'],
+                ['dist-mu', 'Mean (μ)', previousNormalValue('dist-mu') || '0'],
+                ['dist-sigma', 'Std. dev. (σ)', previousNormalValue('dist-sigma') || '1'],
                 ...extra
             ]));
         } else if (kind === 't') {
@@ -866,34 +907,78 @@
                     operation,
                     tail,
                     fields([
-                        ['dist-t-df', 'Degrees of freedom (df > 0)', previousValue('dist-t-df') ?? '10'],
+                        ['dist-t-df', 'Degrees of freedom (df)', previousValue('dist-t-df') ?? '10'],
                         ['dist-t-area', 'Area in selected tail (0 < area < 1)', previousValue('dist-t-area') ?? '0.95'],
                     ])
                 );
             } else {
-                const tail = selectField('dist-t-tail', 'Tail / interval', [
-                    ['left', 'Left tail: t ≤ x'],
-                    ['right', 'Right tail: t ≥ x'],
-                    ['between', 'Between a and b'],
-                    ['two', 'Two-tail: |t| ≥ |x|'],
+                const tail = selectField('dist-t-tail', 'Probability', [
+                    ['left', 'Left tail: P(T ≤ x)'],
+                    ['right', 'Right tail: P(T ≥ x)'],
+                    ['between', 'Between: P(a ≤ T ≤ b)'],
+                    ['two', 'Two-tail: P(|T| ≥ |x|)'],
                 ], tTail, value => {
                     tTail = value;
                     renderInputs();
                 });
                 const defs = tTail === 'between'
                     ? [
-                        ['dist-t-df', 'Degrees of freedom (df > 0)', previousValue('dist-t-df') ?? '10'],
-                        ['dist-t-lower', 'Lower bound a', previousValue('dist-t-lower') ?? '-1'],
-                        ['dist-t-upper', 'Upper bound b', previousValue('dist-t-upper') ?? '1'],
+                        ['dist-t-df', 'Degrees of freedom (df)', previousValue('dist-t-df') ?? '10'],
+                        ['dist-t-lower', 'Lower bound (a)', previousValue('dist-t-lower') ?? '-1'],
+                        ['dist-t-upper', 'Upper bound (b)', previousValue('dist-t-upper') ?? '1'],
                     ]
                     : [
-                        ['dist-t-df', 'Degrees of freedom (df > 0)', previousValue('dist-t-df') ?? '10'],
-                        ['dist-t-x', 't value x', previousValue('dist-t-x') ?? '1'],
+                        ['dist-t-df', 'Degrees of freedom (df)', previousValue('dist-t-df') ?? '10'],
+                        ['dist-t-x', 't-value (x)', previousValue('dist-t-x') ?? '1'],
                     ];
                 container.append(operation, tail, fields(defs));
             }
         } else if (kind === 'geometric') {
-            container.appendChild(fields([['dist-p', 'Success probability p', '0.25'], ['dist-k', 'k (first success on trial k)', '4']]));
+            const modeSelect = selectField('dist-geom-mode', 'Probability', [
+                ['exact', 'Exact: P(X = k)  (geometpdf)'],
+                ['at_most', 'At most: P(X ≤ k)  (geometcdf)'],
+                ['less', 'Fewer than: P(X < k)'],
+                ['at_least', 'At least: P(X ≥ k)'],
+                ['greater', 'More than: P(X > k)'],
+                ['between', 'Between: P(a ≤ X ≤ b)'],
+            ], geometricMode, value => {
+                geometricMode = value;
+                renderInputs();
+            });
+            const help = document.createElement('p');
+            help.id = 'dist-geometric-help';
+            help.className = 'dist-help';
+            help.textContent = geometricMode === 'between'
+                ? 'Both endpoints are inclusive: P(a ≤ X ≤ b) is the probability the first success occurs on trial a through b (a, b ≥ 1).'
+                : 'X counts the trial of the first success (whole number ≥ 1).';
+            const extra = geometricMode === 'between'
+                ? [
+                    ['dist-a', 'Min trial (a)', geometricValues.a, {
+                        placeholder: '1 or more',
+                        title: 'Minimum trial number of first success (inclusive, ≥ 1)',
+                        ariaDescribedBy: 'dist-geometric-help',
+                    }],
+                    ['dist-b', 'Max trial (b)', geometricValues.b, {
+                        placeholder: '≥ a',
+                        title: 'Maximum trial number of first success (inclusive, ≥ a)',
+                        ariaDescribedBy: 'dist-geometric-help',
+                    }],
+                ]
+                : [
+                    ['dist-k', 'Trial (k)', geometricValues.k, {
+                        placeholder: '1, 2, 3, ...',
+                        title: 'Trial number of the first success (whole number ≥ 1)',
+                        ariaDescribedBy: 'dist-geometric-help',
+                    }],
+                ];
+            container.append(
+                modeSelect,
+                fields([
+                    ['dist-p', 'Success prob. (p)', geometricValues.p, { placeholder: '0 to 1' }],
+                    ...extra,
+                ]),
+                help
+            );
         } else {
             fail('Select a supported distribution calculator.');
         }

@@ -6,6 +6,7 @@
     <title>Create Assessment - Qederam</title>
     <link rel="icon" type="image/png" href="/static/img/ram-icon.png">
     <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+    <script defer src="/static/ui_dialogs.js?v={{ static_version }}"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
@@ -259,8 +260,11 @@
                 resolve(choice);
             };
             document.getElementById('keep-submissions-btn').onclick = () => finish('keep');
-            document.getElementById('reset-submissions-btn').onclick = () => {
-                if (confirm('Permanently delete all existing submissions and scores? Students must restart.')) finish('reset');
+            document.getElementById('reset-submissions-btn').onclick = async () => {
+                if (await window.showConfirm(
+                    'Permanently delete all existing submissions and scores? Students must restart.',
+                    { title: 'Reset Student Submissions?', confirmText: 'Delete & Reset', danger: true }
+                )) finish('reset');
             };
             document.getElementById('cancel-submissions-btn').onclick = () => finish(null);
             dialog.oncancel = event => { event.preventDefault(); finish(null); };
@@ -1052,8 +1056,8 @@
             .eq('id', currentUser.id)
             .single();
         if (error || !data || data.role !== 'teacher') {
-            alert("🔒 Access Restricted: Teacher approval is required to view this area.");
-            window.location.replace('/practice');
+            window.showToast?.('🔒 Access Restricted: Teacher approval is required to view this area.', { type: 'error' });
+            setTimeout(() => window.location.replace('/practice'), 900);
             return;
         }
 
@@ -1225,8 +1229,8 @@
                 const result = await response.json().catch(() => ({}));
                 throw new Error(result.detail || `Assessment could not be published (${response.status}).`);
             }
-            alert(editId ? 'Assessment changes saved.' : 'Assessment published to your class.');
-            window.location.href = '/teacher';
+            window.showToast?.(editId ? 'Assessment changes saved.' : 'Assessment published to your class.', { type: 'success' });
+            setTimeout(() => { window.location.href = '/teacher'; }, 600);
         } catch (error) {
             showBuilderError(error.message || 'Assessment could not be published.');
         } finally {

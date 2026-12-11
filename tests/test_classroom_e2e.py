@@ -602,7 +602,8 @@ def test_blueprint_and_coach_ui_integration(classroom):
     assert "mode === 'error_blueprint' && currentFrqAttemptCount > 0" in script
     assert "window.renderSamplingCurveOverlay(overlay" in script
     assert "statisticResolved ? Number(" in script
-    assert "assessment_id: activeTaskState.taskId, step_index: step" in script
+    assert "assessment_id: activeTaskState.taskId" in script
+    assert "step_index: step" in script
     assert "window.renderSamplingCurveOverlay = function renderSamplingCurveOverlay" in grapher
     assert "confidence capture region" in grapher
     assert "Numeric values are not shown" in grapher
@@ -770,9 +771,9 @@ assert.equal(box.children[0].className, 'step-blueprint');
 assert.equal(box.children[1], input);
 assert.equal(overlayCalls[0].region, 'capture');
 const badges = box.children[0].querySelector('.step-blueprint-badges');
-assert(badges.children.some(badge => badge.textContent === 'p̂'));
+assert(badges.children.some(badge => badge.textContent === 'SE'));
 badges.children[0].listeners.click();
-assert(box.children[0].querySelector('.step-blueprint-detail').textContent.includes('Sample proportion'));
+assert(box.children[0].querySelector('.step-blueprint-detail').textContent.includes('Standard error'));
 task.questionQueue[0].guidance_mode = 'error_blueprint';
 update(0, 'ci_prop_z');
 assert.equal(box.children.length, 1);

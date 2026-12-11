@@ -1,4 +1,4 @@
-﻿let isSnapped = false;
+let isSnapped = false;
 let isMaximized = false;
 let currentTablesDock = '';
 let savedFloatingRect = { left: 'auto', top: '75px', right: '25px', width: '600px', height: '520px' };
@@ -146,7 +146,7 @@ window.closeFloatingWindow = closeFloatingWindow;
 function popOutTablesWindow() {
     const popup = window.open('/tables-tool', '_blank');
     if (!popup) {
-        alert('The tables pop-out was blocked. Allow pop-ups and try again.');
+        window.showToast?.('The tables pop-out was blocked. Allow pop-ups and try again.', { type: 'warning' });
         return;
     }
     popup.opener = null;

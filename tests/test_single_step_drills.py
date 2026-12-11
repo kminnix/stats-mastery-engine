@@ -349,8 +349,8 @@ class SingleStepDrillTests(unittest.TestCase):
             "eda_mean_sd": "Calculate the sample mean (x̄) and sample standard deviation (s_x).",
             "rv_transform": "Find the mean and standard deviation of W.",
             "rv_combine": "Find the mean and standard deviation of the combined variable.",
-            "prob_marginal_joint": "Find the requested marginal and joint probabilities.",
-            "prob_conditional": "Find the conditional probability and determine whether the events are independent.",
+            "prob_marginal_joint": "Find P(A) and P(A and B).",
+            "prob_conditional": "Find P(A | B) and determine whether A and B are independent.",
         }
         for prefix in ("ci_prop", "ci_mean", "ht_prop", "ht_mean"):
             endings[prefix + "_cond"] = "Verify whether the conditions for inference are met."
@@ -407,9 +407,9 @@ class SingleStepDrillTests(unittest.TestCase):
             ],
         }
         prompt = main.slice_problem_to_step(problem, 3)["prompt"]
+        self.assertIn(r"Given: \(P(X=2) = 0.26\).", prompt)
         self.assertIn(
-            r"Given: \(P(X=2) = 0.26,\; \text{Lower outlier boundary} = 27.2,\; "
-            r"\text{Upper outlier boundary} = 3.6\).",
+            r"Given: \(\text{Lower outlier boundary} = 27.2,\; \text{Upper outlier boundary} = 3.6\).",
             prompt,
         )
         self.assertNotIn("Missing probability", prompt)
@@ -454,7 +454,7 @@ class SingleStepDrillTests(unittest.TestCase):
         }
         prompt = main.slice_problem_to_step(problem, 3)["prompt"]
         self.assertIn(r"Given: \(H_0: p = 0.5,\; H_a: p > 0.5\).", prompt)
-        self.assertIn(r"Given: \(\hat{p} = 0.3875,\; SE_0 = 0.0559\).", prompt)
+        self.assertIn(r"Given: \(\hat{p} = 0.3875,\;SE_0 = 0.0559\).", prompt)
         self.assertNotIn("h0-value", prompt)
 
     def test_distribution_prompts_are_contextual_in_advanced_mode(self):
@@ -511,10 +511,18 @@ class SingleStepDrillTests(unittest.TestCase):
     def test_catalogs_match_routing(self):
         with open("app/static/app.js", encoding="utf-8-sig") as file:
             practice = file.read().split("const TOPIC_REGISTRY = [", 1)[1].split("\n];", 1)[0]
-        with open("app/templates/create_assessment.html", encoding="utf-8") as file:
+        with open("app/templates/create_assessment.html", encoding="utf-8-sig") as file:
             builder = file.read().split("const ASSESSABLE_SKILLS = [", 1)[1].split("\n    ];", 1)[0]
+        legacy_routing_aliases = {
+            "prob_venn_label",
+            "prob_venn_union",
+            "study_sampling",
+            "study_scope",
+            "ht_prop_hypo",
+            "ht_mean_hypo",
+        }
         for topic in main.SINGLE_STEP_TOPICS:
-            if topic.startswith("step__"):
+            if topic.startswith("step__") or topic in legacy_routing_aliases:
                 continue
             self.assertEqual(len(re.findall(r"\bid: '" + re.escape(topic) + r"'", practice)), 1, topic)
             self.assertEqual(len(re.findall(r"\bid: '" + re.escape(topic) + r"'", builder)), 1, topic)

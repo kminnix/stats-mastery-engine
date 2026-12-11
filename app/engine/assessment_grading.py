@@ -76,6 +76,10 @@ def sanitize_problem_for_student_test(problem: Any) -> Any:
     if isinstance(data, dict):
         sanitized["data"] = {k: data[k] for k in _SAFE_DATA_KEYS if k in data}
 
+    venn = sanitized.get("venn_diagram")
+    if isinstance(venn, dict):
+        sanitized["venn_diagram"] = {k: venn[k] for k in ("label_a", "label_b") if k in venn}
+
     sanitized["_server_graded"] = True
     return sanitized
 
