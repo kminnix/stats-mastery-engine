@@ -35,14 +35,15 @@ class FoundationsTests(unittest.TestCase):
                         def choose(options):
                             if graph_type in options:
                                 return graph_type
-                            if isinstance(options[0], tuple):
+                            if isinstance(options[0], tuple) and len(options[0]) == 8:
                                 return options[2 if reverse else 0]
                             if isinstance(options[0], dict):
                                 return options[1 if symmetric else 0]
                             return options[0]
 
                         with self.subTest(graph_type=graph_type, single=single, reverse=reverse, symmetric=symmetric), \
-                                patch("app.engine.foundations.random.choice", side_effect=choose):
+                                patch("app.engine.foundations.random.choice", side_effect=choose), \
+                                patch("app.engine.foundations.random.random", return_value=0.9):
                             topic = "eda_graph_single" if single else "eda_graph_compare"
                             problem = generate_foundations_problem(topic, "advanced")
                             data = problem["metadata"]
@@ -53,8 +54,13 @@ class FoundationsTests(unittest.TestCase):
                             self.assertIn("Key:" if graph_type == "stemplot" else "<svg", problem["prompt"])
                             for group in data["groups"]:
                                 values = group["values"]
+                                middle = len(values) // 2
+                                self.assertEqual(len(values) % 2, 1)
                                 self.assertEqual(group["median"], statistics.median(values))
-                                self.assertEqual(group["iqr"], statistics.median(values[8:]) - statistics.median(values[:7]))
+                                self.assertEqual(
+                                    group["iqr"],
+                                    statistics.median(values[middle + 1:]) - statistics.median(values[:middle]),
+                                )
                                 self.assertEqual(group["range"], values[-1] - values[0])
                                 if group["outliers"]:
                                     self.assertLess(statistics.stdev(values[:-1] if not reverse else values[1:]),
@@ -63,12 +69,23 @@ class FoundationsTests(unittest.TestCase):
                             first = data["groups"][0]
                             fields = problem["steps"][1]["inputs"]
                             if single and graph_type == "histogram":
-                                self.assertEqual([field["expected"][0] for field in fields],
-                                                 [len(first["values"]), first["median"], first["range"]])
-                                self.assertIn(f"{first['median']}–&lt;{first['median'] + 1}", problem["prompt"])
+                                self.assertEqual(
+                                    [field["expected"][0] for field in fields],
+                                    [len(first["values"]), first["median_bin_low"], first["max_possible_range"]],
+                                )
+                                self.assertIn("bin width 5", problem["prompt"])
                             elif single:
                                 self.assertEqual([field["expected"][0] for field in fields],
                                                  [first["median"], first["iqr"], first["range"]])
+                            elif graph_type == "histogram":
+                                second = data["groups"][1]
+                                self.assertEqual(
+                                    [fields[0]["expected"][0], fields[1]["expected"][0]],
+                                    [first["median_bin_low"], second["median_bin_low"]],
+                                )
+                                self.assertEqual(fields[2]["expected"], [
+                                    first["name"] if first["iqr"] > second["iqr"] else second["name"]
+                                ])
                             else:
                                 second = data["groups"][1]
                                 self.assertEqual([fields[0]["expected"][0], fields[1]["expected"][0]],
@@ -90,6 +107,53 @@ class FoundationsTests(unittest.TestCase):
                             if single:
                                 self.assertEqual(effects["eda-graph-sd-effect"],
                                                  "not applicable: no outlier" if symmetric else "a decrease")
+
+    def test_realistic_eda_graph_distributions_and_formatting(self):
+        from app.engine.foundations import _eda_group_valid, _generate_eda_graph_problem
+
+        state = random.getstate()
+        try:
+            random.seed(2026)
+            outlier_positions = set()
+            for graph_type in ("dotplot", "stemplot", "boxplot", "histogram"):
+                for compare in (False, True):
+                    medians = set()
+                    for _ in range(25):
+                        problem = _generate_eda_graph_problem("advanced", compare=compare, graph_types=[graph_type])
+                        groups = problem["metadata"]["groups"]
+                        for group in groups:
+                            min_gap = 10 if graph_type == "stemplot" else 6 if graph_type == "boxplot" else 5 if graph_type == "histogram" else 3
+                            self.assertTrue(_eda_group_valid(group, min_gap=min_gap), f"{graph_type}: {group}")
+                            medians.add(group["median"])
+                            if graph_type == "stemplot":
+                                stems = {v // 10 for v in group["values"]}
+                                self.assertGreaterEqual(len(stems), 4)
+                                max_leaves = max(sum(1 for v in group["values"] if v // 10 == s) for s in stems)
+                                self.assertLessEqual(max_leaves, 6)
+                            elif graph_type == "dotplot" and group["shape"] == "Roughly symmetric":
+                                max_stack = max(group["values"].count(v) for v in set(group["values"]))
+                                self.assertGreaterEqual(max_stack, 3)
+                            elif graph_type == "boxplot":
+                                for key in ("low", "q1", "median", "q3", "high"):
+                                    self.assertEqual(group[key] % 2, 0)
+                        if graph_type == "stemplot":
+                            if compare:
+                                self.assertIn("Left leaves are read outward from the stem.", problem["prompt"])
+                            else:
+                                self.assertNotIn("Left leaves are read outward from the stem.", problem["prompt"])
+                                self.assertIn("text-align: left;", problem["prompt"])
+                        if compare:
+                            a, b = groups
+                            self.assertTrue(
+                                all(a[k] > b[k] for k in ("q1", "median", "q3"))
+                                or all(b[k] > a[k] for k in ("q1", "median", "q3"))
+                            )
+                            self.assertNotEqual(a["iqr"], b["iqr"])
+                            outlier_positions.add(0 if a["outliers"] else 1)
+                    self.assertGreaterEqual(len(medians), 10, f"Expected varied datasets for {graph_type}")
+            self.assertEqual(outlier_positions, {0, 1})
+        finally:
+            random.setstate(state)
 
     def test_graph_drills_and_legacy_alias(self):
         for topic in ("drill_graph_shape", "drill_graph_stats", "drill_graph_compare"):

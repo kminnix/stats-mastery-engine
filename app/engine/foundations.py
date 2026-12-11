@@ -33,84 +33,674 @@ def _select_component(
     }
 
 
+_EDA_GRAPH_SCENARIOS = [
+    ("commute time", "minutes", "Morning", "Afternoon",
+     "A regional employer is reviewing arrival schedules to reduce traffic congestion.", 15, 78, "right"),
+    ("delivery time", "hours", "Express", "Standard",
+     "A regional carrier is reviewing its shipping services before the holiday season.", 12, 74, "right"),
+    ("customer satisfaction score", "points", "New customers", "Repeat customers",
+     "A company is reviewing feedback following a customer-service update.", 40, 98, "left"),
+    ("quiz score", "points", "Section A", "Section B",
+     "An instructor is comparing assessment performance across two lecture sections.", 42, 99, "left"),
+    ("waiting time", "minutes", "Weekday", "Weekend",
+     "A clinic manager is auditing patient check-in wait times.", 10, 72, "right"),
+    ("battery life", "hours", "Model A", "Model B",
+     "An electronics lab is testing continuous video playback duration for two tablets.", 12, 70, "left"),
+    ("daily study time", "minutes", "Midterm week", "Regular week",
+     "An academic advisor is comparing student study logs across two weeks.", 20, 96, "right"),
+    ("order processing time", "minutes", "Online", "Phone",
+     "A fulfillment team is comparing turnaround times across order channels.", 12, 74, "right"),
+]
+
+
+def _summarize_eda_group(
+    name: str,
+    values: list[int],
+    shape: str,
+    bin_width: Optional[int] = None,
+    bin_origin: Optional[int] = None,
+) -> Dict[str, Any]:
+    ordered = sorted(int(v) for v in values)
+    middle = len(ordered) // 2
+    q1 = median(ordered[:middle])
+    q3 = median(ordered[middle + 1:])
+    med = median(ordered)
+    iqr = q3 - q1
+    rng = ordered[-1] - ordered[0]
+    mu = round(mean(ordered), 2)
+    sd = round(stdev(ordered), 2)
+    lower = q1 - 1.5 * iqr
+    upper = q3 + 1.5 * iqr
+    outliers = [value for value in ordered if value < lower or value > upper]
+    non_outliers = [value for value in ordered if lower <= value <= upper]
+    low, high = non_outliers[0], non_outliers[-1]
+    summary: Dict[str, Any] = {
+        "name": name,
+        "values": ordered,
+        "shape": shape,
+        "q1": q1,
+        "q3": q3,
+        "median": med,
+        "iqr": iqr,
+        "range": rng,
+        "mean": mu,
+        "sd": sd,
+        "outliers": outliers,
+        "low": low,
+        "high": high,
+    }
+    if bin_width is not None and bin_origin is not None:
+        med_bin_low = bin_origin + ((int(med) - bin_origin) // bin_width) * bin_width
+        min_bin_low = bin_origin + ((ordered[0] - bin_origin) // bin_width) * bin_width
+        max_bin_low = bin_origin + ((ordered[-1] - bin_origin) // bin_width) * bin_width
+        summary["bin_width"] = bin_width
+        summary["bin_origin"] = bin_origin
+        summary["median_bin_low"] = med_bin_low
+        summary["min_bin_low"] = min_bin_low
+        summary["max_bin_low"] = max_bin_low
+        summary["max_bin_upper"] = max_bin_low + bin_width
+        summary["max_possible_range"] = (max_bin_low + bin_width) - min_bin_low
+    return summary
+
+
+def _eda_group_valid(group: Dict[str, Any], min_gap: int) -> bool:
+    values = group["values"]
+    if len(values) < 15 or len(values) % 2 == 0 or group["iqr"] < 2 or group["sd"] <= 0:
+        return False
+    shape = group["shape"]
+    if shape == "Roughly symmetric":
+        if group["outliers"]:
+            return False
+        if abs(group["mean"] - group["median"]) > max(0.55, 0.14 * group["sd"]):
+            return False
+        if abs((group["q3"] - group["median"]) - (group["median"] - group["q1"])) > max(1, 0.25 * group["iqr"]):
+            return False
+        if abs((group["high"] - group["q3"]) - (group["q1"] - group["low"])) > max(2, 0.35 * group["iqr"]):
+            return False
+        return True
+    if len(group["outliers"]) != 1:
+        return False
+    outlier = group["outliers"][0]
+    if shape == "Skewed right":
+        return (
+            outlier > group["high"]
+            and (outlier - group["high"]) >= min_gap
+            and group["mean"] > group["median"] + max(0.45, 0.18 * group["sd"])
+            and (group["high"] - group["median"]) > (group["median"] - group["low"])
+            and stdev(values[:-1]) < stdev(values)
+        )
+    if shape == "Skewed left":
+        return (
+            outlier < group["low"]
+            and (group["low"] - outlier) >= min_gap
+            and group["mean"] < group["median"] - max(0.45, 0.18 * group["sd"])
+            and (group["median"] - group["low"]) > (group["high"] - group["median"])
+            and stdev(values[1:]) < stdev(values)
+        )
+    return False
+
+
+def _mirror_values(values: list[int], pivot: int) -> list[int]:
+    return sorted(pivot - value for value in values)
+
+
+def _build_dotplot_pair(low_bound: int, high_bound: int, skew_dir: str) -> tuple[list[int], list[int]]:
+    sym_templates = [
+        [1, 2, 3, 5, 3, 2, 1],          # n=17
+        [1, 1, 3, 5, 3, 1, 1],          # n=15
+        [1, 2, 4, 5, 4, 2, 1],          # n=19
+        [1, 2, 3, 4, 4, 3, 2, 1, 1],    # n=21 (slight natural jitter)
+        [1, 1, 2, 4, 5, 4, 2, 1, 1],    # n=21
+    ]
+    skew_templates = [
+        ([2, 4, 4, 3, 2, 1, 0, 1], 5),          # n=17+1=18? wait keep odd total: sum=17 -> +1 outlier = 18; use even main!
+        ([2, 4, 4, 3, 2, 1], 4),                # main=16, +1=17
+        ([1, 4, 4, 3, 2, 1, 1], 4),             # main=16, +1=17
+        ([2, 4, 5, 3, 2, 1, 1], 5),             # main=18, +1=19
+        ([1, 3, 4, 3, 2, 1], 4),                # main=14, +1=15
+        ([2, 5, 4, 3, 2, 2], 5),                # main=18, +1=19
+        ([2, 4, 5, 4, 2, 2, 1], 5),             # main=20, +1=21
+    ]
+    valid_skew_templates = [item for item in skew_templates if sum(item[0]) % 2 == 0]
+    for _ in range(40):
+        sym_counts = list(random.choice(sym_templates))
+        skew_counts, base_gap = random.choice(valid_skew_templates)
+        skew_counts = list(skew_counts)
+
+        # Build right-skewed main cluster with realistic spacing (1 or 2 unit spread)
+        skew_origin = random.randint(low_bound, max(low_bound, min(low_bound + 18, high_bound - 24)))
+        skew_vals: list[int] = []
+        for offset, count in enumerate(skew_counts):
+            skew_vals.extend([skew_origin + offset] * count)
+        # Stretch the upper tail slightly for natural skewness
+        skew_vals[-1] += random.choice([1, 2])
+        if len(skew_vals) >= 4:
+            skew_vals[-2] += random.choice([0, 1])
+        skew_vals.sort()
+        mid = len(skew_vals) // 2
+        q1_est = median(skew_vals[:mid])
+        q3_est = median(skew_vals[mid:])
+        iqr_est = max(2, q3_est - q1_est)
+        gap = max(base_gap, int(math.ceil(q3_est + 1.5 * iqr_est)) - skew_vals[-1] + random.choice([1, 2]))
+        gap = max(4, min(gap, 8))
+        outlier = max(skew_vals[-1] + gap, int(math.floor(q3_est + 1.5 * iqr_est)) + 2)
+        skew_vals.append(outlier)
+
+        # Build unimodal mound-shaped symmetric cluster shifted above the skewed cluster
+        sym_step = random.choice([1, 2])
+        sym_span = (len(sym_counts) - 1) * sym_step
+        sym_origin = skew_origin + random.randint(5, 8)
+        sym_vals: list[int] = []
+        for offset, count in enumerate(sym_counts):
+            sym_vals.extend([sym_origin + offset * sym_step] * count)
+        if sym_vals[-1] > high_bound + 6 or skew_vals[-1] > high_bound + 6:
+            shift = max(sym_vals[-1], skew_vals[-1]) - high_bound
+            skew_vals = [v - shift for v in skew_vals]
+            sym_vals = [v - shift for v in sym_vals]
+
+        if skew_dir == "left":
+            pivot = max(skew_vals[-1], sym_vals[-1]) + low_bound
+            if pivot < 2 * low_bound + 10:
+                pivot = high_bound + low_bound
+            skew_vals = _mirror_values(skew_vals, pivot)
+            sym_vals = _mirror_values(sym_vals, pivot)
+
+        if min(skew_vals[0], sym_vals[0]) < 1:
+            bump = 1 - min(skew_vals[0], sym_vals[0])
+            skew_vals = [v + bump for v in skew_vals]
+            sym_vals = [v + bump for v in sym_vals]
+
+        g_skew = _summarize_eda_group("A", skew_vals, "Skewed left" if skew_dir == "left" else "Skewed right")
+        g_sym = _summarize_eda_group("B", sym_vals, "Roughly symmetric")
+        dominates = (
+            all(g_sym[k] > g_skew[k] for k in ("q1", "median", "q3"))
+            or all(g_skew[k] > g_sym[k] for k in ("q1", "median", "q3"))
+        )
+        if _eda_group_valid(g_skew, min_gap=3) and _eda_group_valid(g_sym, min_gap=3) and dominates and abs(g_sym["iqr"] - g_skew["iqr"]) >= 1.5:
+            return skew_vals, sym_vals
+
+    # Guaranteed realistic mounded fallback (never flat uniform)
+    skew_vals = [18, 18, 19, 19, 19, 19, 20, 20, 20, 20, 21, 21, 21, 22, 22, 24, 30]
+    sym_vals = [22, 23, 23, 24, 24, 24, 25, 25, 25, 25, 25, 26, 26, 26, 27, 27, 28]
+    if skew_dir == "left":
+        skew_vals = _mirror_values(skew_vals, 100)
+        sym_vals = _mirror_values(sym_vals, 100)
+    return skew_vals, sym_vals
+
+
+def _sample_stem_leaves(stem: int, count: int, low_digit: int = 0, high_digit: int = 9) -> list[int]:
+    digits = sorted(random.randint(low_digit, high_digit) for _ in range(count))
+    return [stem * 10 + d for d in digits]
+
+
+def _build_stemplot_pair(low_bound: int, high_bound: int, skew_dir: str) -> tuple[list[int], list[int]]:
+    min_stem = max(1, low_bound // 10)
+    max_stem = min(9, high_bound // 10)
+    if max_stem - min_stem < 5:
+        min_stem, max_stem = 2, 8
+
+    # Profiles across 5–6 stems with <= 6 leaves per stem (clear mound / skew + empty gap stem)
+    sym_profiles = [
+        [2, 3, 5, 3, 2],       # n=15, 5 stems
+        [1, 4, 5, 4, 1],       # n=15, 5 stems
+        [2, 4, 5, 4, 2],       # n=17, 5 stems
+        [1, 3, 5, 5, 3, 2],    # n=19, 6 stems
+    ]
+    skew_profiles = [
+        [5, 5, 3, 1],          # main=14 + 1 outlier = 15, + empty gap stem -> 6 stems
+        [4, 5, 3, 2],          # main=14 + 1 outlier = 15
+        [5, 5, 4, 2],          # main=16 + 1 outlier = 17
+        [4, 6, 4, 2],          # main=16 + 1 outlier = 17
+        [5, 6, 4, 2, 1],       # main=18 + 1 outlier = 19 -> 7 stems with gap
+    ]
+
+    for _ in range(60):
+        base_stem = random.randint(min_stem, max(min_stem, max_stem - 5))
+        s_prof = random.choice(skew_profiles)
+        skew_vals: list[int] = []
+        for idx, cnt in enumerate(s_prof):
+            if idx == 0:
+                skew_vals.extend(_sample_stem_leaves(base_stem + idx, cnt, 1, 9))
+            elif idx == len(s_prof) - 1:
+                skew_vals.extend(_sample_stem_leaves(base_stem + idx, cnt, 0, 5))
+            else:
+                skew_vals.extend(_sample_stem_leaves(base_stem + idx, cnt, 0, 9))
+        skew_vals.sort()
+        mid = len(skew_vals) // 2
+        q1_est = median(skew_vals[:mid])
+        q3_est = median(skew_vals[mid:])
+        iqr_est = max(6, q3_est - q1_est)
+        fence = q3_est + 1.5 * iqr_est
+        # Leave at least one completely empty gap stem before the outlier
+        outlier_stem = max(base_stem + len(s_prof) + 1, int(fence // 10))
+        if outlier_stem > 9:
+            continue
+        min_leaf = max(2, int(math.ceil(fence - outlier_stem * 10)) + 1) if outlier_stem == int(fence // 10) else 2
+        if min_leaf > 9:
+            outlier_stem += 1
+            if outlier_stem > 9:
+                continue
+            outlier_leaf = random.randint(1, 6)
+        else:
+            outlier_leaf = random.randint(min_leaf, 9)
+        outlier_val = outlier_stem * 10 + outlier_leaf
+        if outlier_val <= fence + 2 or outlier_val - skew_vals[-1] < 12:
+            continue
+        skew_vals.append(outlier_val)
+
+        # Build symmetric mound across 5–6 stems shifted above skewed median
+        sym_prof = random.choice(sym_profiles)
+        sym_start = min(9 - len(sym_prof) + 1, base_stem + random.choice([1, 2]))
+        if sym_start < 1 or sym_start + len(sym_prof) - 1 > 9:
+            continue
+        sym_vals: list[int] = []
+        center_idx = len(sym_prof) // 2
+        for idx, cnt in enumerate(sym_prof):
+            if idx == 0:
+                sym_vals.extend(_sample_stem_leaves(sym_start + idx, cnt, 4, 9))
+            elif idx == len(sym_prof) - 1:
+                sym_vals.extend(_sample_stem_leaves(sym_start + idx, cnt, 0, 5))
+            elif idx == center_idx:
+                sym_vals.extend(_sample_stem_leaves(sym_start + idx, cnt, 2, 7))
+            else:
+                sym_vals.extend(_sample_stem_leaves(sym_start + idx, cnt, 1, 8))
+        sym_vals.sort()
+
+        if skew_dir == "left":
+            pivot = 109
+            skew_vals = _mirror_values(skew_vals, pivot)
+            sym_vals = _mirror_values(sym_vals, pivot)
+            if min(skew_vals[0], sym_vals[0]) < 10 or max(skew_vals[-1], sym_vals[-1]) > 99:
+                continue
+
+        g_skew = _summarize_eda_group("A", skew_vals, "Skewed left" if skew_dir == "left" else "Skewed right")
+        g_sym = _summarize_eda_group("B", sym_vals, "Roughly symmetric")
+        dominates = (
+            all(g_sym[k] > g_skew[k] for k in ("q1", "median", "q3"))
+            or all(g_skew[k] > g_sym[k] for k in ("q1", "median", "q3"))
+        )
+        skew_stems = {v // 10 for v in skew_vals}
+        sym_stems = {v // 10 for v in sym_vals}
+        max_skew_leaf_count = max(sum(1 for v in skew_vals if v // 10 == s) for s in skew_stems)
+        max_sym_leaf_count = max(sum(1 for v in sym_vals if v // 10 == s) for s in sym_stems)
+        if (
+            len(skew_stems) >= 4
+            and len(sym_stems) >= 4
+            and max_skew_leaf_count <= 6
+            and max_sym_leaf_count <= 6
+            and _eda_group_valid(g_skew, min_gap=10)
+            and _eda_group_valid(g_sym, min_gap=10)
+            and dominates
+            and abs(g_sym["iqr"] - g_skew["iqr"]) >= 4
+        ):
+            return skew_vals, sym_vals
+
+    # Guaranteed multi-stem fallback (5–6 stems, <= 5 leaves per stem, empty gap stem)
+    skew_vals = [21, 22, 24, 25, 27, 30, 31, 33, 35, 38, 41, 44, 46, 52, 74]
+    sym_vals = [36, 38, 41, 44, 46, 48, 51, 53, 55, 57, 59, 62, 64, 66, 68, 71, 73]
+    if skew_dir == "left":
+        skew_vals = _mirror_values(skew_vals, 105)
+        sym_vals = _mirror_values(sym_vals, 105)
+    return skew_vals, sym_vals
+
+
+def _values_from_five_num(low: int, q1: int, med: int, q3: int, high: int, outlier: Optional[int] = None) -> list[int]:
+    """Build an n=19 (odd) dataset whose exact five-number summary + optional outlier match the inputs."""
+    # Half size = 9; median of lower 9 is index 4 (5th element) = q1; median of upper 9 is index 4 = q3.
+    def interp(a: int, b: int, k: int) -> list[int]:
+        return [int(round(a + (b - a) * (i + 1) / (k + 1))) for i in range(k)]
+
+    if outlier is not None and outlier > high:
+        # Upper 9: 4 values in [med..q3], q3, 3 values in [q3..high] ending at high, plus outlier
+        lower_half = [low] + interp(low, q1, 3) + [q1] + interp(q1, med, 4)
+        upper_half = interp(med, q3, 4) + [q3] + interp(q3, high, 2) + [high, outlier]
+    elif outlier is not None and outlier < low:
+        lower_half = [outlier, low] + interp(low, q1, 2) + [q1] + interp(q1, med, 4)
+        upper_half = interp(med, q3, 4) + [q3] + interp(q3, high, 3) + [high]
+    else:
+        lower_half = [low] + interp(low, q1, 3) + [q1] + interp(q1, med, 4)
+        upper_half = interp(med, q3, 4) + [q3] + interp(q3, high, 3) + [high]
+    return sorted(lower_half + [med] + upper_half)
+
+
+def _build_boxplot_pair(low_bound: int, high_bound: int, skew_dir: str) -> tuple[list[int], list[int]]:
+    even_low = low_bound + (low_bound % 2)
+    even_high = high_bound - (high_bound % 2)
+    for _ in range(50):
+        # Right-skewed five-number summary on clean even-integer gridlines
+        base = random.randrange(even_low, max(even_low + 2, min(even_low + 16, even_high - 36)), 2)
+        left_w = random.choice([4, 6])
+        left_b = random.choice([2, 4])
+        right_b = left_b + random.choice([4, 6])
+        right_w = left_w + random.choice([4, 6, 8])
+        low = base
+        q1 = low + left_w
+        med = q1 + left_b
+        q3 = med + right_b
+        iqr = q3 - q1
+        high = q3 + right_w
+        if high > q3 + 1.5 * iqr - 2:
+            high = int(q3 + 1.5 * iqr) - 2
+            high -= high % 2
+        if high - q3 <= q1 - low:
+            continue
+        fence = q3 + 1.5 * iqr
+        outlier = int(math.ceil(fence / 2.0) * 2) + random.choice([4, 6])
+        if outlier - high < 6:
+            outlier = high + 6
+            outlier += outlier % 2
+        skew_vals = _values_from_five_num(low, q1, med, q3, high, outlier)
+
+        # Symmetric five-number summary shifted clearly above skewed group with distinct IQR
+        sym_half_iqr = random.choice([h for h in (4, 6, 8, 10) if abs(2 * h - iqr) >= 4])
+        sym_whisker = random.choice([6, 8, 10])
+        sym_med = med + random.choice([10, 12, 14])
+        sym_q1 = sym_med - sym_half_iqr
+        sym_q3 = sym_med + sym_half_iqr
+        sym_low = sym_q1 - sym_whisker
+        sym_high = sym_q3 + sym_whisker
+        sym_vals = _values_from_five_num(sym_low, sym_q1, sym_med, sym_q3, sym_high)
+
+        if skew_dir == "left":
+            pivot = max(skew_vals[-1], sym_vals[-1]) + even_low
+            pivot += pivot % 2
+            skew_vals = _mirror_values(skew_vals, pivot)
+            sym_vals = _mirror_values(sym_vals, pivot)
+
+        g_skew = _summarize_eda_group("A", skew_vals, "Skewed left" if skew_dir == "left" else "Skewed right")
+        g_sym = _summarize_eda_group("B", sym_vals, "Roughly symmetric")
+        dominates = (
+            all(g_sym[k] > g_skew[k] for k in ("q1", "median", "q3"))
+            or all(g_skew[k] > g_sym[k] for k in ("q1", "median", "q3"))
+        )
+        if _eda_group_valid(g_skew, min_gap=6) and _eda_group_valid(g_sym, min_gap=6) and dominates and abs(g_sym["iqr"] - g_skew["iqr"]) >= 4:
+            return skew_vals, sym_vals
+
+    skew_vals = _values_from_five_num(16, 20, 24, 30, 42, 50)
+    sym_vals = _values_from_five_num(22, 30, 38, 46, 54)
+    if skew_dir == "left":
+        skew_vals = _mirror_values(skew_vals, 96)
+        sym_vals = _mirror_values(sym_vals, 96)
+    return skew_vals, sym_vals
+
+
+def _populate_bin(bin_low: int, bin_width: int, count: int, position: str = "spread") -> list[int]:
+    if count <= 0:
+        return []
+    if position == "high":
+        return [bin_low + bin_width - 1 - (i % 2) for i in range(count)]
+    if position == "low":
+        return [bin_low + (i % 2) for i in range(count)]
+    if count == 1:
+        return [bin_low + bin_width // 2]
+    return [bin_low + int(round((bin_width - 1) * i / max(1, count - 1))) for i in range(count)]
+
+
+def _build_histogram_pair(low_bound: int, high_bound: int, skew_dir: str) -> tuple[list[int], list[int], int, int]:
+    bin_width = 5
+    origin = (low_bound // bin_width) * bin_width
+    max_origin = max(origin, ((high_bound - 45) // bin_width) * bin_width)
+    origin_choices = list(range(origin, max_origin + 1, bin_width)) or [origin]
+    # Realistic unimodal bell-curve bin counts across tight (5-bin) and wider (7- to 9-bin) shapes (odd n)
+    sym_profiles = [
+        [2, 6, 9, 6, 2],                 # n=25, narrow bell (IQR ~ 6)
+        [1, 5, 9, 5, 1],                 # n=21, narrow bell (IQR ~ 5.5)
+        [2, 4, 5, 7, 5, 4, 2],           # n=29, wider bell (IQR ~ 13)
+        [2, 4, 6, 7, 6, 4, 2],           # n=31, wider bell (IQR ~ 13)
+        [1, 2, 4, 5, 7, 5, 4, 2, 1],     # n=31, broad bell (IQR ~ 14)
+        [2, 3, 5, 6, 7, 6, 5, 3, 2],     # n=39, broad bell (IQR ~ 15)
+    ]
+    # Realistic skewed profiles with clear left/right peak, tapering tail, 2 empty gap bins, and isolated outlier
+    skew_profiles = [
+        [7, 10, 5, 3, 1, 0, 0, 1],       # n=27, 8 bins
+        [6, 9, 6, 3, 2, 0, 0, 0, 1],     # n=27, 9 bins
+        [5, 9, 7, 4, 2, 1, 0, 0, 1],     # n=29, 9 bins
+        [6, 10, 7, 4, 2, 1, 0, 0, 1],    # n=31, 9 bins
+        [7, 11, 6, 3, 1, 0, 0, 1],       # n=29, 8 bins
+        [8, 10, 6, 3, 1, 0, 0, 0, 1],    # n=29, 9 bins
+    ]
+
+    for _ in range(50):
+        base_origin = random.choice(origin_choices)
+        s_prof = random.choice(skew_profiles)
+        skew_vals: list[int] = []
+        for idx, count in enumerate(s_prof):
+            pos = "high" if idx == len(s_prof) - 1 else "spread"
+            skew_vals.extend(_populate_bin(base_origin + idx * bin_width, bin_width, count, pos))
+        skew_vals.sort()
+
+        sym_prof = random.choice(sym_profiles)
+        sym_shift_bins = random.choice([2, 3])
+        sym_vals: list[int] = []
+        for idx, count in enumerate(sym_prof):
+            sym_vals.extend(_populate_bin(base_origin + (idx + sym_shift_bins) * bin_width, bin_width, count, "spread"))
+        sym_vals.sort()
+
+        if skew_dir == "left":
+            max_edge = base_origin + max(len(s_prof), len(sym_prof) + sym_shift_bins) * bin_width
+            pivot = max_edge + base_origin - 1
+            skew_vals = _mirror_values(skew_vals, pivot)
+            sym_vals = _mirror_values(sym_vals, pivot)
+            min_edge = (min(skew_vals[0], sym_vals[0]) // bin_width) * bin_width
+        else:
+            min_edge = base_origin
+
+        g_skew = _summarize_eda_group("A", skew_vals, "Skewed left" if skew_dir == "left" else "Skewed right", bin_width, min_edge)
+        g_sym = _summarize_eda_group("B", sym_vals, "Roughly symmetric", bin_width, min_edge)
+        dominates = (
+            all(g_sym[k] > g_skew[k] for k in ("q1", "median", "q3"))
+            or all(g_skew[k] > g_sym[k] for k in ("q1", "median", "q3"))
+        )
+        if (
+            _eda_group_valid(g_skew, min_gap=bin_width)
+            and _eda_group_valid(g_sym, min_gap=bin_width)
+            and dominates
+            and g_skew["median_bin_low"] != g_sym["median_bin_low"]
+            and abs(g_sym["iqr"] - g_skew["iqr"]) >= 3
+        ):
+            return skew_vals, sym_vals, bin_width, min_edge
+
+    # Guaranteed realistic multi-unit histogram fallback
+    base_origin = origin
+    s_prof = [5, 9, 7, 4, 2, 1, 0, 0, 1]
+    sym_prof = [2, 4, 5, 7, 5, 4, 2]
+    skew_vals = [v for i, c in enumerate(s_prof) for v in _populate_bin(base_origin + i * 5, 5, c, "high" if i == len(s_prof) - 1 else "spread")]
+    sym_vals = [v for i, c in enumerate(sym_prof) for v in _populate_bin(base_origin + (i + 2) * 5, 5, c, "spread")]
+    if skew_dir == "left":
+        pivot = (base_origin + 9 * 5) + base_origin - 1
+        skew_vals = _mirror_values(skew_vals, pivot)
+        sym_vals = _mirror_values(sym_vals, pivot)
+        base_origin = (min(skew_vals[0], sym_vals[0]) // 5) * 5
+    return sorted(skew_vals), sorted(sym_vals), 5, base_origin
+
+
 def _eda_graph_visual(groups: list[Dict[str, Any]], graph_type: str, unit: str) -> str:
     if graph_type == "stemplot":
-        rows = []
         stems = [value // 10 for group in groups for value in group["values"]]
-        for stem in range(min(stems), max(stems) + 1):
-            leaves = [
-                [str(value % 10) for value in group["values"] if value // 10 == stem]
-                for group in groups
-            ]
-            left = " ".join(reversed(leaves[0])) if len(groups) == 2 else ""
-            right = " ".join(leaves[-1])
-            rows.append(f"<tr><td>{left}</td><th scope=\"row\">{stem}</th><td>{right}</td></tr>")
-        left_header = groups[0]["name"] if len(groups) == 2 else ""
+        min_stem, max_stem = min(stems), max(stems)
         key_value = groups[-1]["values"][0]
+        if len(groups) == 1:
+            rows = []
+            for stem in range(min_stem, max_stem + 1):
+                leaves = " ".join(str(value % 10) for value in groups[0]["values"] if value // 10 == stem)
+                rows.append(
+                    f'<tr>'
+                    f'<th scope="row" style="text-align: right; padding: 2px 10px 2px 4px; border-right: 2px solid #334155;">{stem}</th>'
+                    f'<td style="text-align: left; padding: 2px 4px 2px 10px; letter-spacing: 0.08em;">{leaves}</td>'
+                    f'</tr>'
+                )
+            return (
+                '<figure><figcaption>Stem-and-leaf plot</figcaption>'
+                '<table style="border-collapse: collapse; font-family: monospace; font-size: 0.95rem;">'
+                f'<thead><tr><th style="text-align: right; padding: 2px 10px 4px 4px; border-right: 2px solid #334155; border-bottom: 1px solid #94a3b8;">Stem</th>'
+                f'<th style="text-align: left; padding: 2px 4px 4px 10px; border-bottom: 1px solid #94a3b8;">{groups[0]["name"]}</th></tr></thead>'
+                f'<tbody>{"".join(rows)}</tbody></table>'
+                f'<p>Key: {key_value // 10} | {key_value % 10} = {key_value} {unit}; '
+                'each leaf is one observation.</p></figure>'
+            )
+        rows = []
+        for stem in range(min_stem, max_stem + 1):
+            left_leaves = " ".join(reversed([str(value % 10) for value in groups[0]["values"] if value // 10 == stem]))
+            right_leaves = " ".join(str(value % 10) for value in groups[1]["values"] if value // 10 == stem)
+            rows.append(
+                f'<tr>'
+                f'<td style="text-align: right; padding: 2px 10px 2px 4px; letter-spacing: 0.08em;">{left_leaves}</td>'
+                f'<th scope="row" style="text-align: center; padding: 2px 10px; border-left: 2px solid #334155; border-right: 2px solid #334155;">{stem}</th>'
+                f'<td style="text-align: left; padding: 2px 4px 2px 10px; letter-spacing: 0.08em;">{right_leaves}</td>'
+                f'</tr>'
+            )
         return (
-            '<figure><figcaption>Stem-and-leaf plot</figcaption>'
-            '<table style="border-spacing: 12px 2px; font-family: monospace; text-align: right;">'
-            f'<thead><tr><th>{left_header}</th><th>Stem</th><th>{groups[-1]["name"]}</th></tr></thead>'
+            '<figure><figcaption>Back-to-back stem-and-leaf plot</figcaption>'
+            '<table style="border-collapse: collapse; font-family: monospace; font-size: 0.95rem;">'
+            f'<thead><tr><th style="text-align: right; padding: 2px 10px 4px 4px; border-bottom: 1px solid #94a3b8;">{groups[0]["name"]}</th>'
+            f'<th style="text-align: center; padding: 2px 10px 4px; border-left: 2px solid #334155; border-right: 2px solid #334155; border-bottom: 1px solid #94a3b8;">Stem</th>'
+            f'<th style="text-align: left; padding: 2px 4px 4px 10px; border-bottom: 1px solid #94a3b8;">{groups[1]["name"]}</th></tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table>'
             f'<p>Key: {key_value // 10} | {key_value % 10} = {key_value} {unit}; '
             'each leaf is one observation. Left leaves are read outward from the stem.</p></figure>'
         )
 
+    if graph_type == "histogram":
+        bin_width = int(groups[0].get("bin_width") or 5)
+        bin_origin = int(groups[0].get("bin_origin") or ((min(g["values"][0] for g in groups) // bin_width) * bin_width))
+        min_bin = min(g["min_bin_low"] for g in groups)
+        max_bin_upper = max(g["max_bin_upper"] for g in groups)
+        bin_starts = list(range(min_bin, max_bin_upper, bin_width))
+        all_counts = [
+            sum(1 for v in g["values"] if b <= v < b + bin_width)
+            for g in groups for b in bin_starts
+        ]
+        max_freq = max(all_counts) if all_counts else 1
+        y_top = max(6, int(math.ceil(max_freq / 2.0) * 2))
+        y_step = 2 if y_top <= 12 else 5
+
+        left_pad, right_edge = 128, 728
+        plot_width = right_edge - left_pad
+        panel_h = 175
+        bar_area_h = 108
+        height = 24 + panel_h * len(groups)
+        bin_px = plot_width / max(1, len(bin_starts))
+
+        parts = [
+            f'<figure style="max-width: 780px;"><svg viewBox="0 0 760 {height}" role="img" '
+            f'aria-label="histogram of {unit} by group" '
+            'style="display:block;width:100%;height:auto;font-family:system-ui,sans-serif;">',
+        ]
+        for index, group in enumerate(groups):
+            top_y = 26 + panel_h * index
+            baseline = top_y + bar_area_h + 18
+            parts.append(f'<text x="8" y="{top_y + 6}" font-size="13" font-weight="600" fill="#1e293b">{group["name"]}</text>')
+            # Horizontal frequency gridlines + y-axis labels
+            for freq_tick in range(0, y_top + 1, y_step):
+                y = baseline - (freq_tick / y_top) * bar_area_h
+                parts.append(f'<line x1="{left_pad}" y1="{y:.1f}" x2="{right_edge}" y2="{y:.1f}" stroke="#e2e8f0" stroke-width="1"/>')
+                parts.append(f'<text x="{left_pad - 8}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="#475569">{freq_tick}</text>')
+            parts.append(f'<text x="{left_pad - 36}" y="{baseline - bar_area_h / 2:.1f}" text-anchor="middle" font-size="10" fill="#475569" transform="rotate(-90 {left_pad - 36} {baseline - bar_area_h / 2:.1f})">Freq</text>')
+            # Bars
+            for b_idx, b_start in enumerate(bin_starts):
+                freq = sum(1 for v in group["values"] if b_start <= v < b_start + bin_width)
+                x = left_pad + b_idx * bin_px
+                bar_h = (freq / y_top) * bar_area_h
+                if freq > 0:
+                    parts.append(
+                        f'<rect x="{x:.1f}" y="{baseline - bar_h:.1f}" width="{bin_px:.1f}" height="{bar_h:.1f}" '
+                        'fill="#93c5fd" stroke="#1d4ed8" stroke-width="1.2"/>'
+                    )
+                    parts.append(
+                        f'<text x="{x + bin_px / 2:.1f}" y="{baseline - bar_h - 4:.1f}" text-anchor="middle" '
+                        f'font-size="10" font-weight="600" fill="#1e3a8a">{freq}</text>'
+                    )
+            # Axes and bin boundary ticks
+            parts.append(f'<line x1="{left_pad}" y1="{baseline - bar_area_h}" x2="{left_pad}" y2="{baseline}" stroke="#334155" stroke-width="1.2"/>')
+            parts.append(f'<line x1="{left_pad}" y1="{baseline}" x2="{right_edge}" y2="{baseline}" stroke="#334155" stroke-width="1.2"/>')
+            for edge_idx in range(len(bin_starts) + 1):
+                edge_val = min_bin + edge_idx * bin_width
+                x = left_pad + edge_idx * bin_px
+                parts.append(f'<line x1="{x:.1f}" y1="{baseline}" x2="{x:.1f}" y2="{baseline + 5}" stroke="#334155"/>')
+                parts.append(f'<text x="{x:.1f}" y="{baseline + 18}" text-anchor="middle" font-size="11" fill="#334155">{edge_val}</text>')
+        parts.append(
+            f'</svg><figcaption>{unit} (bin width {bin_width}). Each bin includes its lower bound and excludes its upper bound '
+            '(for example, '
+            f'{min_bin}–&lt;{min_bin + bin_width}); bar labels give frequency.</figcaption></figure>'
+        )
+        return "".join(parts)
+
     minimum = min(group["values"][0] for group in groups)
     maximum = max(group["values"][-1] for group in groups)
-    axis_min = minimum - 1
-    axis_max = maximum + 2
-    scale = 600 / (axis_max - axis_min)
+    if graph_type == "boxplot":
+        axis_min = (minimum - 2) - ((minimum - 2) % 2)
+        axis_max = (maximum + 2) + ((maximum + 2) % 2)
+        grid_step = 2
+        span = axis_max - axis_min
+        label_step = 2 if span <= 28 else 4 if span <= 56 else 6
+    else:
+        axis_min = minimum - 1
+        axis_max = maximum + 1
+        grid_step = 1
+        span = axis_max - axis_min
+        label_step = 1 if span <= 22 else 2
+
+    left_pad, right_edge = 128, 728
+    scale = (right_edge - left_pad) / max(1, (axis_max - axis_min))
 
     def x_position(value: float) -> float:
-        return 120 + scale * (value - axis_min)
+        return left_pad + scale * (value - axis_min)
 
-    height = 70 + 140 * len(groups)
+    if graph_type == "dotplot":
+        max_stack = max(
+            group["values"].count(v) for group in groups for v in set(group["values"])
+        )
+        panel_h = max(115, 56 + max_stack * 11)
+    else:
+        panel_h = 115
+    height = 30 + panel_h * len(groups)
     parts = [
-        f'<figure style="max-width: 760px;"><svg viewBox="0 0 760 {height}" role="img" '
+        f'<figure style="max-width: 780px;"><svg viewBox="0 0 760 {height}" role="img" '
         f'aria-label="{graph_type} of {unit} by group" '
         'style="display:block;width:100%;height:auto;font-family:system-ui,sans-serif;">',
     ]
     for index, group in enumerate(groups):
-        baseline = 125 + 140 * index
-        parts.append(f'<text x="5" y="{baseline - 90}" font-size="14">{group["name"]}</text>')
-        parts.append(f'<line x1="120" y1="{baseline}" x2="720" y2="{baseline}" stroke="#334155"/>')
+        top_y = 18 + panel_h * index
+        baseline = top_y + panel_h - 32
+        parts.append(f'<text x="8" y="{baseline - 34}" font-size="13" font-weight="600" fill="#1e293b">{group["name"]}</text>')
         if graph_type == "boxplot":
-            y = baseline - 35
+            # Subtle vertical gridlines aligned to grid_step so quartiles/whiskers/outliers are exact and readable
+            first_tick = axis_min
+            for tick in range(first_tick, axis_max + 1, grid_step):
+                x = x_position(tick)
+                is_major = (tick - first_tick) % label_step == 0
+                parts.append(
+                    f'<line x1="{x:.1f}" y1="{top_y + 6}" x2="{x:.1f}" y2="{baseline}" '
+                    f'stroke="{"#cbd5e1" if is_major else "#eef2f7"}" stroke-width="1"/>'
+                )
+            y = baseline - 36
             low, q1, med, q3, high = (x_position(group[key]) for key in ("low", "q1", "median", "q3", "high"))
             parts.extend([
-                f'<line x1="{low}" y1="{y}" x2="{high}" y2="{y}" stroke="#334155" stroke-width="2"/>',
-                f'<line x1="{low}" y1="{y-9}" x2="{low}" y2="{y+9}" stroke="#334155" stroke-width="2"/>',
-                f'<line x1="{high}" y1="{y-9}" x2="{high}" y2="{y+9}" stroke="#334155" stroke-width="2"/>',
-                f'<rect x="{q1}" y="{y-12}" width="{q3-q1}" height="24" fill="#bfdbfe" stroke="#2563eb"/>',
-                f'<line x1="{med}" y1="{y-12}" x2="{med}" y2="{y+12}" stroke="#b91c1c" stroke-width="3"/>',
+                f'<line x1="{low:.1f}" y1="{y}" x2="{high:.1f}" y2="{y}" stroke="#334155" stroke-width="2"/>',
+                f'<line x1="{low:.1f}" y1="{y - 10}" x2="{low:.1f}" y2="{y + 10}" stroke="#334155" stroke-width="2"/>',
+                f'<line x1="{high:.1f}" y1="{y - 10}" x2="{high:.1f}" y2="{y + 10}" stroke="#334155" stroke-width="2"/>',
+                f'<rect x="{q1:.1f}" y="{y - 14}" width="{max(2.0, q3 - q1):.1f}" height="28" fill="#bfdbfe" stroke="#1d4ed8" stroke-width="1.5"/>',
+                f'<line x1="{med:.1f}" y1="{y - 14}" x2="{med:.1f}" y2="{y + 14}" stroke="#b91c1c" stroke-width="3"/>',
             ])
             for value in group["outliers"]:
-                parts.append(f'<circle cx="{x_position(value)}" cy="{y}" r="5" fill="white" stroke="#b91c1c" stroke-width="2"/>')
-        elif graph_type == "dotplot":
+                parts.append(f'<circle cx="{x_position(value):.1f}" cy="{y}" r="5" fill="white" stroke="#b91c1c" stroke-width="2"/>')
+        else:
             for value in sorted(set(group["values"])):
                 for level in range(group["values"].count(value)):
-                    parts.append(f'<circle cx="{x_position(value)}" cy="{baseline - 7 - level * 10}" r="4" fill="#2563eb"/>')
-        else:
-            for bin_start in range(minimum, maximum + 1):
-                frequency = group["values"].count(bin_start)
-                x = x_position(bin_start)
-                bar_height = frequency * 18
-                parts.append(
-                    f'<rect x="{x}" y="{baseline - bar_height}" width="{scale}" height="{bar_height}" '
-                    'fill="#93c5fd" stroke="#2563eb"/>'
-                )
-                parts.append(f'<text x="{x + scale / 2}" y="{baseline + 15}" text-anchor="middle" font-size="9">{bin_start}–&lt;{bin_start + 1}</text>')
-                parts.append(f'<text x="{x + scale / 2}" y="{baseline - bar_height - 4}" text-anchor="middle" font-size="10">{frequency}</text>')
-        if graph_type != "histogram":
-            for tick in range(minimum, maximum + 1):
-                x = x_position(tick)
-                parts.append(f'<line x1="{x}" y1="{baseline}" x2="{x}" y2="{baseline + 4}" stroke="#334155"/>')
-                parts.append(f'<text x="{x}" y="{baseline + 17}" text-anchor="middle" font-size="11">{tick}</text>')
+                    parts.append(f'<circle cx="{x_position(value):.1f}" cy="{baseline - 7 - level * 10}" r="4" fill="#2563eb"/>')
+        parts.append(f'<line x1="{left_pad}" y1="{baseline}" x2="{right_edge}" y2="{baseline}" stroke="#334155" stroke-width="1.2"/>')
+        tick_start = axis_min if graph_type == "boxplot" else minimum
+        tick_end = axis_max if graph_type == "boxplot" else maximum
+        for tick in range(tick_start, tick_end + 1, grid_step):
+            x = x_position(tick)
+            show_label = ((tick - tick_start) % label_step == 0)
+            tick_len = 5 if show_label else 3
+            parts.append(f'<line x1="{x:.1f}" y1="{baseline}" x2="{x:.1f}" y2="{baseline + tick_len}" stroke="#334155"/>')
+            if show_label:
+                parts.append(f'<text x="{x:.1f}" y="{baseline + 18}" text-anchor="middle" font-size="11" fill="#334155">{tick}</text>')
     description = {
-        "boxplot": "Boxes span Q1 to Q3; lines mark medians, whiskers reach non-outliers, and circles mark outliers.",
+        "boxplot": "Boxes span Q1 to Q3; lines mark medians, whiskers reach non-outliers, and circles mark outliers. Gridlines are spaced every 2 units.",
         "dotplot": "Each dot represents one observation; repeated values are stacked.",
-        "histogram": "Values are whole numbers. Each bin includes its lower bound and excludes its upper bound; bar labels give frequency.",
     }[graph_type]
     parts.append(f'</svg><figcaption>{unit}. {description}</figcaption></figure>')
     return "".join(parts)
@@ -119,44 +709,37 @@ def _eda_graph_visual(groups: list[Dict[str, Any]], graph_type: str, unit: str) 
 def _generate_eda_graph_problem(
     reading_difficulty: str, compare: bool, graph_types: Optional[list[str]] = None,
 ) -> Dict[str, Any]:
-    scenarios = [
-        ("commute time", "minutes", "Morning", "Afternoon",
-         "A regional employer is reviewing arrival schedules to reduce traffic congestion.", False),
-        ("delivery time", "hours", "Express", "Standard",
-         "A regional carrier is reviewing its shipping services before the holiday season.", False),
-        ("customer satisfaction score", "points", "New customers", "Repeat customers",
-         "A company is reviewing feedback following a customer-service update.", True),
-    ]
-    variable, unit, first_name, second_name, applied_context, reverse = random.choice(scenarios)
-    skewed = [10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 18, 25]
-    symmetric = list(range(13, 28))
-    if reverse:
-        skewed = sorted(90 - value for value in skewed)
-        symmetric = sorted(90 - value for value in symmetric)
-    groups = [
-        {"name": first_name, "values": skewed, "shape": "Skewed left" if reverse else "Skewed right"},
-        {"name": second_name, "values": symmetric, "shape": "Roughly symmetric"},
-    ]
-    if not compare:
-        groups = [random.choice(groups)]
-    for group in groups:
-        values = group["values"]
-        middle = len(values) // 2
-        group["q1"] = median(values[:middle])
-        group["q3"] = median(values[middle + 1:])
-        group["median"] = median(values)
-        group["iqr"] = group["q3"] - group["q1"]
-        group["range"] = values[-1] - values[0]
-        group["mean"] = round(mean(values), 2)
-        group["sd"] = round(stdev(values), 2)
-        lower = group["q1"] - 1.5 * group["iqr"]
-        upper = group["q3"] + 1.5 * group["iqr"]
-        group["outliers"] = [value for value in values if value < lower or value > upper]
-        non_outliers = [value for value in values if lower <= value <= upper]
-        group["low"], group["high"] = non_outliers[0], non_outliers[-1]
+    scenario = random.choice(_EDA_GRAPH_SCENARIOS)
+    variable, unit, first_name, second_name, applied_context, low_bound, high_bound, default_skew = scenario
     graph_type = random.choice(
         graph_types if graph_types is not None else ["boxplot", "histogram", "dotplot", "stemplot"]
     )
+    skew_dir = default_skew
+    bin_width: Optional[int] = None
+    bin_origin: Optional[int] = None
+    if graph_type == "dotplot":
+        skew_vals, sym_vals = _build_dotplot_pair(low_bound, high_bound, skew_dir)
+    elif graph_type == "stemplot":
+        skew_vals, sym_vals = _build_stemplot_pair(low_bound, high_bound, skew_dir)
+    elif graph_type == "boxplot":
+        skew_vals, sym_vals = _build_boxplot_pair(low_bound, high_bound, skew_dir)
+    else:
+        skew_vals, sym_vals, bin_width, bin_origin = _build_histogram_pair(low_bound, high_bound, skew_dir)
+
+    skew_label = "Skewed left" if skew_dir == "left" else "Skewed right"
+    skew_group = _summarize_eda_group(first_name, skew_vals, skew_label, bin_width, bin_origin)
+    sym_group = _summarize_eda_group(second_name, sym_vals, "Roughly symmetric", bin_width, bin_origin)
+    groups = [skew_group, sym_group]
+    if compare:
+        # Randomize which group appears first so students cannot assume the top group always has the outlier
+        if random.random() < 0.5:
+            groups = [
+                {**sym_group, "name": first_name},
+                {**skew_group, "name": second_name},
+            ]
+    else:
+        groups = [random.choice(groups)]
+
     visual = _eda_graph_visual(groups, graph_type, unit)
     first = groups[0]
     shape_choices = ["Skewed right", "Skewed left", "Roughly symmetric"]
@@ -168,9 +751,10 @@ def _generate_eda_graph_problem(
     for index, group in enumerate(groups):
         shape_parts.extend([f"{group['name']} is ", {"component": f"eda-graph-shape-{index}"}, ". "])
     if compare:
+        outlier_group = next((g for g in groups if g["outliers"]), first)
         shape_components.append(_select_component(
             "eda-graph-unusual", "Group with an isolated outlier",
-            [first["name"], groups[1]["name"], "Neither group"], first["name"],
+            [first["name"], groups[1]["name"], "Neither group"], outlier_group["name"],
         ))
         shape_parts.extend(["An isolated outlier appears in ", {"component": "eda-graph-unusual"}, ". "])
     else:
@@ -198,16 +782,24 @@ def _generate_eda_graph_problem(
         def larger(key: str) -> str:
             return first["name"] if first[key] > second[key] else second["name"] if second[key] > first[key] else "About the same"
 
-        steps.append(_step(2, "Read and Compare Center and Spread:", [
-            _field("eda-graph-median-0", f"{first['name']} median ({unit})", first["median"]),
-            _field("eda-graph-median-1", f"{second['name']} median ({unit})", second["median"]),
-            _select_component("eda-graph-iqr-comparison", "Larger IQR", choices, larger("iqr")),
-        ], "Read the medians and quartiles from the plot; compare Q3 minus Q1 for the two groups."))
+        if graph_type == "histogram":
+            steps.append(_step(2, "Read and Compare Center and Spread:", [
+                _field("eda-graph-median-0", f"{first['name']} median bin lower bound ({unit})", first["median_bin_low"]),
+                _field("eda-graph-median-1", f"{second['name']} median bin lower bound ({unit})", second["median_bin_low"]),
+                _select_component("eda-graph-iqr-comparison", "Larger IQR", choices, larger("iqr")),
+            ], "Add the bar frequencies to locate each group's median bin lower bound, and compare the middle-50% spread (IQR) of the two groups."))
+        else:
+            steps.append(_step(2, "Read and Compare Center and Spread:", [
+                _field("eda-graph-median-0", f"{first['name']} median ({unit})", first["median"]),
+                _field("eda-graph-median-1", f"{second['name']} median ({unit})", second["median"]),
+                _select_component("eda-graph-iqr-comparison", "Larger IQR", choices, larger("iqr")),
+            ], "Read the medians and quartiles from the plot; compare Q3 minus Q1 for the two groups."))
         higher_quartiles = (
             first["name"] if all(first[key] > second[key] for key in ("q1", "median", "q3"))
             else second["name"]
         )
-        mean_effect = MEAN_LESS if first["shape"] == "Skewed left" else MEAN_GREATER
+        outlier_group = next((g for g in groups if g["outliers"]), first)
+        mean_effect = MEAN_LESS if outlier_group["shape"] == "Skewed left" else MEAN_GREATER
         steps.append({
             "step_num": 3, "label": "Context and Outlier Effect:", "input_type": "cloze",
             "components": [
@@ -218,7 +810,7 @@ def _generate_eda_graph_problem(
                                   ["decreases", "increases", "stays the same"], "decreases"),
             ],
             "parts": [f"For {variable} in {unit}, Q1, the median, and Q3 are all higher for ",
-                      {"component": "eda-graph-higher-quartiles"}, f". In {first['name']}, the mean is ",
+                      {"component": "eda-graph-higher-quartiles"}, f". In {outlier_group['name']}, the mean is ",
                       {"component": "eda-graph-mean-effect"}, "; removing that outlier makes the standard deviation ",
                       {"component": "eda-graph-sd-effect"}, "."],
             "hint": "Compare the quartiles in context and consider how the outlier affects non-resistant measures.",
@@ -227,10 +819,13 @@ def _generate_eda_graph_problem(
         if graph_type == "histogram":
             fields = [
                 _field("eda-graph-n", "Total sample size n", len(first["values"])),
-                _field("eda-graph-median-bin", f"Median bin lower bound ({unit})", first["median"]),
-                _field("eda-graph-range", f"Overall range ({unit})", first["range"]),
+                _field("eda-graph-median-bin", f"Median bin lower bound ({unit})", first["median_bin_low"]),
+                _field("eda-graph-range", f"Maximum possible range ({unit})", first["max_possible_range"]),
             ]
-            stats_hint = "Add the bin frequencies, locate the middle observation, and use the smallest and largest occupied bins."
+            stats_hint = (
+                "Add the bar frequencies for n, locate the bin containing the middle observation, "
+                "and subtract the lowest occupied bin's lower bound from the highest occupied bin's upper bound."
+            )
         else:
             fields = [
                 _field("eda-graph-median", f"Median ({unit})", first["median"]),
@@ -261,9 +856,14 @@ def _generate_eda_graph_problem(
         })
     context = f"{applied_context} " if reading_difficulty == "advanced" else ""
     names = " and ".join(group["name"] for group in groups)
+    quartile_rule = (
+        "Each histogram bar spans a fixed interval; use the bar frequencies to locate the median bin. "
+        if graph_type == "histogram"
+        else "All observations are whole numbers. For quartiles, exclude the overall median before finding the median of each half. "
+    )
     prompt = (
         f"{context}The {graph_type} shows {variable} in {unit} for {names}. "
-        "All observations are whole numbers. For quartiles, exclude the overall median before finding the median of each half. "
+        f"{quartile_rule}"
         "Use the plot to describe shape, center, spread, and unusual features."
         f"{visual}"
     )
@@ -291,7 +891,11 @@ def _generate_eda_graph_problem(
     if compare:
         solution += f"<p>{higher_quartiles} has higher Q1, median, and Q3.</p>"
     elif graph_type == "histogram":
-        solution += f"<p>The sample size is {len(first['values'])}, and the median bin starts at {first['median']:g} {unit}.</p>"
+        solution += (
+            f"<p>The sample size is {len(first['values'])}, the median bin starts at "
+            f"{first['median_bin_low']:g} {unit}, and the maximum possible range is "
+            f"{first['max_possible_range']:g} {unit}.</p>"
+        )
     return {
         "type": "eda_graph_compare" if compare else "eda_graph_single",
         "title": "Comparing Two Distributions (Graphs)" if compare else "Describing a Single Distribution (Graphs)",
@@ -300,12 +904,16 @@ def _generate_eda_graph_problem(
     }
 
 
-def generate_eda_graph_single_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
-    return _generate_eda_graph_problem(reading_difficulty, compare=False)
+def generate_eda_graph_single_problem(
+    reading_difficulty: str = "standard", graph_types: Optional[list[str]] = None,
+) -> Dict[str, Any]:
+    return _generate_eda_graph_problem(reading_difficulty, compare=False, graph_types=graph_types)
 
 
-def generate_eda_graph_compare_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
-    return _generate_eda_graph_problem(reading_difficulty, compare=True)
+def generate_eda_graph_compare_problem(
+    reading_difficulty: str = "standard", graph_types: Optional[list[str]] = None,
+) -> Dict[str, Any]:
+    return _generate_eda_graph_problem(reading_difficulty, compare=True, graph_types=graph_types)
 
 
 def generate_eda_graphs_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:

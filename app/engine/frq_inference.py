@@ -412,7 +412,7 @@ def generate_frq_problem(topic: str, reading_difficulty: str = "standard") -> Di
     source_topic, title = FRQ_TOPICS[topic]
     if source_topic == "eda_graphs":
         generator = generate_eda_graph_single_problem if random.random() < 0.4 else generate_eda_graph_compare_problem
-        problem = generator(reading_difficulty)
+        problem = generator(reading_difficulty, graph_types=["boxplot", "dotplot", "stemplot"])
         data = dict(problem["metadata"])
         data["topic"] = source_topic
         data["frq_kind"] = "eda_graphs"
