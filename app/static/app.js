@@ -1288,8 +1288,13 @@ function captureCurrentQuestionState(existing = {}) {
 
 function restoreTaskQuestionState(questionState) {
     currentQuestionAnswers = questionState.stageInputs?.slice() || [];
-    if (questionState.stepAttemptStates) {
+    const expectedStepCount = Array.isArray(currentProblem?.steps) ? currentProblem.steps.length : 0;
+    if (Array.isArray(questionState.stepAttemptStates) &&
+        expectedStepCount > 0 &&
+        questionState.stepAttemptStates.length === expectedStepCount) {
         currentStepAttemptStates = questionState.stepAttemptStates.map(step => ({ ...step }));
+    } else if (expectedStepCount > 0 && currentStepAttemptStates.length === expectedStepCount) {
+        questionState.stepAttemptStates = currentStepAttemptStates.map(step => ({ ...step }));
     }
     if (currentProblem.steps) {
         questionState.stageStates?.forEach((stage, index) => {
@@ -1352,7 +1357,8 @@ function restoreTaskQuestionState(questionState) {
         });
         const testSubmitButton = document.getElementById('test-submit-answer');
         if (testSubmitButton) {
-            const allResolved = currentStepAttemptStates.length === currentProblem.steps.length &&
+            const allResolved = expectedStepCount > 0 &&
+                currentStepAttemptStates.length === expectedStepCount &&
                 currentStepAttemptStates.every(step => step.resolved);
             const completed = Boolean(questionState.completed || allResolved);
             testSubmitButton.disabled = completed;
@@ -1363,10 +1369,14 @@ function restoreTaskQuestionState(questionState) {
         }
     } else {
         const input = document.getElementById('answer-input');
+        const submitBtn = document.getElementById('submit-btn');
         if (input) {
             input.value = questionState.answer || '';
             input.disabled = Boolean(questionState.answerDisabled || questionState.completed);
-            document.getElementById('submit-btn').style.display = questionState.completed ? 'none' : 'inline-block';
+        }
+        if (submitBtn) {
+            submitBtn.disabled = Boolean(questionState.completed);
+            submitBtn.style.display = questionState.completed ? 'none' : 'inline-block';
         }
     }
 
@@ -5410,8 +5420,15 @@ async function submitTestQuestion() {
     try {
         const allowReveal = shouldRevealExhaustedTestStep();
         currentStepAttemptStates = currentProblem.steps.map((step, stepIndex) => {
-            const previous = currentStepAttemptStates[stepIndex];
-            if (previous?.resolved) return previous;
+            const previous = currentStepAttemptStates[stepIndex] || {
+                attemptsUsed: 0,
+                maxAttempts: getAllowedStepAttempts(step),
+                firstAttemptCorrect: null,
+                resolved: false,
+                earnedCredit: false,
+                frqEnabled: false
+            };
+            if (previous.resolved) return previous;
             const definitions = getStageInputDefinitions(step);
             const controls = definitions.map(definition =>
                 document.getElementById(getStageControlId(stepIndex, definition))

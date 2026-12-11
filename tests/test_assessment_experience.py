@@ -806,3 +806,165 @@ assert.equal(api.getFrqMaxAttempts(), 2);        // 1 one_shot + 1 teacher extra
     assert result.returncode == 0, result.stderr
 
 
+def test_reset_question_with_empty_step_states_submits_cleanly():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for app.js unit tests")
+
+    with open("app/static/app.js", encoding="utf-8") as fh:
+        app_js = fh.read()
+
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const src = fs.readFileSync(0, 'utf8');
+
+function sliceFn(startMarker, endMarker) {
+    const start = src.indexOf(startMarker);
+    assert(start >= 0, 'Missing ' + startMarker);
+    const end = src.indexOf(endMarker, start);
+    assert(end > start, 'Missing ' + endMarker);
+    return src.slice(start, end);
+}
+
+const restoreCode = sliceFn('function restoreTaskQuestionState(questionState)', 'function showTaskAdvanceButton()');
+const submitTestCode = sliceFn('async function submitTestQuestion()', 'async function submitStage(idx)');
+
+class FakeEl {
+    constructor(id = '', value = '') {
+        this.id = id;
+        this.value = value;
+        this.disabled = false;
+        this.textContent = '';
+        this.innerHTML = '';
+        this.className = '';
+        this.style = {};
+    }
+    matches() { return false; }
+}
+
+const dom = new Map();
+const makeEl = (id, value = '') => { const el = new FakeEl(id, value); dom.set(id, el); return el; };
+
+const currentProblem = {
+    steps: [
+        { step_num: 1, label: 'Step 1', tolerance: 0, inputs: [{ id: 's1', expected: [15] }] },
+        { step_num: 2, label: 'Step 2', tolerance: 0, inputs: [{ id: 's2', expected: [30] }] },
+    ]
+};
+makeEl('s0-s1', '15');
+makeEl('s1-s2', '30');
+for (const i of [0, 1]) {
+    makeEl(`stage-attempts-${i}`);
+    makeEl(`stage-status-${i}`);
+    makeEl(`stage-box-${i}`);
+    makeEl(`stage-reveal-${i}`);
+    makeEl(`stage-input-warning-${i}`);
+}
+const submitBtn = makeEl('test-submit-answer');
+makeEl('feedback-banner');
+makeEl('solution-card');
+makeEl('solution-content');
+
+let finalized = null;
+const resetQuestionState = {
+    problem: currentProblem,
+    attempted: false,
+    completed: false,
+    correct: null,
+    stageInputs: [],
+    stepAttemptStates: [], // Exactly what teacher_reset_student_question & lock-questions write!
+    stageStates: [],
+    feedbackHtml: '',
+    feedbackClass: 'banner',
+    feedbackDisplay: 'none',
+    solutionHtml: '',
+    solutionDisplay: 'none'
+};
+const activeTaskState = {
+    active: true,
+    taskType: 'test',
+    isVerifying: false,
+    currentIndex: 1,
+    questionsState: [resetQuestionState]
+};
+
+const runner = new Function(
+    'activeTaskState', 'currentProblem', 'document',
+    'getStageControlElements', 'updateLongSelectText', 'updateAttemptsBadge', 'showFrqResult',
+    'bindOptionalStepButtons', 'showTaskAdvanceButton', 'hideTaskAdvanceButton',
+    'validateProbabilityTreeInputs', 'getStageInputDefinitions', 'getStageControlId',
+    'trackAnswerControl', 'isUnansweredRequiredControl', 'showMissingAnswerWarning',
+    'showStageInputWarning', 'isSelectDefinition', 'getStageControlValue', 'evaluateMathInput',
+    'shouldRevealExhaustedTestStep', 'getAllowedStepAttempts',
+    'setStageControlDisabled', 'captureTaskQuestionState', 'renderTaskNavigationChips',
+    'persistActiveSession', 'saveTestDraftToServer', 'updateCurrentTopicName', 'finalizeProblem',
+    `let currentQuestionAnswers = [];
+     let currentStageIdx = 0;
+     let hadStageMistake = false;
+     // Initialized by renderMultiStageUI before restoreTaskQuestionState runs
+     let currentStepAttemptStates = [
+         { attemptsUsed: 0, maxAttempts: 2, firstAttemptCorrect: null, resolved: false, earnedCredit: false, frqEnabled: false },
+         { attemptsUsed: 0, maxAttempts: 2, firstAttemptCorrect: null, resolved: false, earnedCredit: false, frqEnabled: false }
+     ];
+     ${restoreCode}
+     ${submitTestCode}
+     return { restoreTaskQuestionState, submitTestQuestion, getStates: () => currentStepAttemptStates };`
+)(
+    activeTaskState,
+    currentProblem,
+    { getElementById: id => dom.get(id) || null },
+    () => [],
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => true,
+    step => step.inputs,
+    (stepIdx, def) => `s${stepIdx}-${def.id}`,
+    () => {},
+    el => !el.value.trim(),
+    () => {},
+    () => {},
+    () => false,
+    el => el.value,
+    v => Number(v),
+    () => false,
+    () => 2,
+    (el, disabled) => { el.disabled = disabled; },
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    async (ok, answers, score) => { finalized = { ok, answers, score }; resetQuestionState.completed = true; }
+);
+
+(async () => {
+    runner.restoreTaskQuestionState(resetQuestionState);
+    assert.equal(runner.getStates().length, 2, 'Empty stepAttemptStates on reset question must NOT wipe initialized step states');
+    assert.equal(submitBtn.disabled, false);
+    assert.equal(submitBtn.style.display, 'inline-block');
+
+    await runner.submitTestQuestion();
+    assert(finalized, 'Reset question should submit and finalize cleanly');
+    assert.equal(finalized.ok, true);
+    assert.equal(finalized.score, 1);
+})().catch(err => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    result = subprocess.run(
+        [node, "-e", script],
+        input=app_js,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+
