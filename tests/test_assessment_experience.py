@@ -414,3 +414,131 @@ const runner = new Function(
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_assessment_topic_display_not_clobbered_by_saved_state_or_auth_refresh():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for app.js unit tests")
+
+    with open("app/static/app.js", encoding="utf-8") as fh:
+        app_js = fh.read()
+
+    # Verify auth callback guards exist in source
+    assert "if (event === 'INITIAL_SESSION') return;" in app_js
+    assert "if (sameUser && event === 'TOKEN_REFRESHED')" in app_js
+
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const src = fs.readFileSync(0, 'utf8');
+
+function sliceFn(startMarker, endMarker) {
+    const start = src.indexOf(startMarker);
+    assert(start >= 0, 'Missing ' + startMarker);
+    const end = src.indexOf(endMarker, start);
+    assert(end > start, 'Missing ' + endMarker);
+    return src.slice(start, end);
+}
+
+const getActiveTopicCode = sliceFn('function getActiveTopicId()', 'function syncFreePracticeDifficulty()');
+const updateTopicNameCode = sliceFn('function updateCurrentTopicName()', 'function renderTopicCatalog()');
+const loadSavedCode = sliceFn('function loadSavedState()', 'function saveState()');
+
+const topicNameEl = { textContent: '' };
+const levelBadgeEl = {
+    textContent: '',
+    hidden: true,
+    classes: new Set(),
+    classList: {
+        toggle(cls, on) { if (on) levelBadgeEl.classes.add(cls); else levelBadgeEl.classes.delete(cls); }
+    }
+};
+const dom = {
+    'current-skill-name': topicNameEl,
+    'active-level-badge': levelBadgeEl
+};
+
+const state = { selectedTopic: 'eda_graph_single', readingDifficulty: 'standard' };
+const activeTaskState = {
+    active: true,
+    taskType: 'test',
+    currentIndex: 1,
+    currentBlockIndex: 0,
+    selectedTopic: 'eda_graph_single',
+    blocks: [{ id: 'b1', topic: 'eda_graph_single', reading_difficulty: 'advanced' }],
+    currentBlock: { id: 'b1', topic: 'eda_graph_single', reading_difficulty: 'advanced' },
+    questionQueue: [{ topic: 'eda_graph_single', reading_difficulty: 'advanced' }]
+};
+const currentProblem = {
+    type: 'eda_graph_single',
+    title: 'Describing a Single Distribution (Graphs)',
+    steps: [{ label: 'Shape, Outliers and Summary Choice:' }]
+};
+const currentStepAttemptStates = [{ resolved: false }];
+const localStorageData = {
+    qederam_stats_state: JSON.stringify({
+        selectedTopic: 'step__reg_raw_data__1',
+        readingDifficulty: 'advanced'
+    })
+};
+const topicMap = {
+    eda_graph_single: { id: 'eda_graph_single', title: 'Describing a Single Distribution (Graphs)' },
+    step__reg_raw_data__1: { id: 'step__reg_raw_data__1', title: 'Regression from Raw Data Table: Correlation and R-squared' }
+};
+let saveStateCalls = 0;
+
+const helpers = new Function(
+    'state', 'activeTaskState', 'currentProblem', 'currentStepAttemptStates',
+    'document', 'localStorage', 'STORAGE_KEY', 'LEGACY_TOPIC_TITLES',
+    'getTopicEntry', 'supportsAdvancedReading', 'getActiveReadingDifficulty',
+    'syncFreePracticeDifficulty', 'saveState',
+    `${getActiveTopicCode}\n${updateTopicNameCode}\n${loadSavedCode}
+     return { getActiveTopicId, updateCurrentTopicName, updateActiveLevelBadge, loadSavedState };`
+)(
+    state,
+    activeTaskState,
+    currentProblem,
+    currentStepAttemptStates,
+    { getElementById: id => dom[id] || null },
+    { getItem: k => localStorageData[k] ?? null },
+    'qederam_stats_state',
+    { eda_graphs: 'Comparing Two Distributions (Graphs)' },
+    id => topicMap[id] || null,
+    () => true,
+    () => activeTaskState.active
+        ? activeTaskState.questionQueue[activeTaskState.currentIndex - 1].reading_difficulty
+        : state.readingDifficulty,
+    () => {},
+    () => { saveStateCalls += 1; }
+);
+
+// 1. Background loadSavedState() during an active assessment must NOT clobber topic or state
+helpers.loadSavedState();
+assert.equal(state.selectedTopic, 'eda_graph_single');
+assert.equal(topicNameEl.textContent, 'Describing a Single Distribution (Graphs)');
+assert.equal(levelBadgeEl.textContent, 'Apply');
+assert.equal(levelBadgeEl.hidden, false);
+assert.equal(saveStateCalls, 0);
+
+// 2. Even if state.selectedTopic were stale, updateCurrentTopicName() prioritizes active task question
+state.selectedTopic = 'step__reg_raw_data__1';
+helpers.updateCurrentTopicName();
+assert.equal(topicNameEl.textContent, 'Describing a Single Distribution (Graphs)');
+
+// 3. Outside an active task, loadSavedState() restores the saved free-practice topic normally
+activeTaskState.active = false;
+helpers.loadSavedState();
+assert.equal(state.selectedTopic, 'step__reg_raw_data__1');
+assert.equal(topicNameEl.textContent, 'Regression from Raw Data Table: Correlation and R-squared');
+assert.equal(saveStateCalls, 1);
+"""
+    result = subprocess.run(
+        [node, "-e", script],
+        input=app_js,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+

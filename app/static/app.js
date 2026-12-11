@@ -609,7 +609,7 @@ function updateGuidanceControls() {
         if (conclusion) conclusion.placeholder = mode === 'independent'
             ? 'Write your conclusion in context...'
             : 'Write your conclusion in context (compare P-value to α, state decision on H₀, and state evidence in context)...';
-        if (currentProblem?.steps && currentStepAttemptStates[idx]) updateStageBlueprint(idx, state.selectedTopic);
+        if (currentProblem?.steps && currentStepAttemptStates[idx]) updateStageBlueprint(idx, getActiveTopicId());
     });
     updateFrqGuidance();
     updateCoachAvailability();
@@ -622,15 +622,26 @@ function toggleGuidedBlueprints() {
     updateGuidanceControls();
 }
 
+function getActiveTopicId() {
+    if (activeTaskState.active) {
+        const queuedTopic = activeTaskState.questionQueue?.[activeTaskState.currentIndex - 1]?.topic;
+        const blockTopic = activeTaskState.currentBlock?.topic
+            || activeTaskState.blocks?.[activeTaskState.currentBlockIndex]?.topic;
+        return queuedTopic || activeTaskState.selectedTopic || blockTopic || state.selectedTopic || 'random';
+    }
+    return state.selectedTopic || 'random';
+}
+
 function updateActiveLevelBadge() {
     const badge = document.getElementById('active-level-badge');
     if (!badge) return;
-    if (!supportsAdvancedReading(state.selectedTopic)) {
+    const activeTopic = getActiveTopicId();
+    if (!supportsAdvancedReading(activeTopic)) {
         badge.hidden = true;
         return;
     }
     const difficulty = getActiveReadingDifficulty();
-    const frq = state.selectedTopic.startsWith('frq_');
+    const frq = activeTopic.startsWith('frq_');
     badge.textContent = `${frq ? 'FRQ ' : ''}${difficulty === 'advanced' ? 'Apply' : 'Compute'}`;
     badge.classList.toggle('level-2', difficulty === 'advanced');
     badge.hidden = false;
@@ -721,11 +732,25 @@ function getTaskTopics(task) {
 
 function updateCurrentTopicName() {
     const topicName = document.getElementById('current-skill-name');
-    const activeTopicId = [
-        state.selectedTopic !== 'random' ? state.selectedTopic : null,
-        currentProblem?.data?.topic, currentProblem?.topic_id, currentProblem?.topic
-    ].find(candidate => typeof candidate === 'string' && candidate && getTopicEntry(candidate)) ||
-        state.selectedTopic;
+    const resolvedTopic = getActiveTopicId();
+    const candidates = activeTaskState.active
+        ? [
+            resolvedTopic !== 'random' ? resolvedTopic : null,
+            currentProblem?.topic_id,
+            currentProblem?.data?.topic,
+            currentProblem?.topic,
+            currentProblem?.type
+        ]
+        : [
+            resolvedTopic !== 'random' ? resolvedTopic : null,
+            currentProblem?.data?.topic,
+            currentProblem?.topic_id,
+            currentProblem?.topic,
+            currentProblem?.type
+        ];
+    const activeTopicId = candidates.find(candidate =>
+        typeof candidate === 'string' && candidate && (getTopicEntry(candidate) || LEGACY_TOPIC_TITLES[candidate])
+    ) || resolvedTopic;
     const topic = getTopicEntry(activeTopicId);
     const hasUnresolvedProcedureStep = currentProblem?.steps?.some((step, index) => {
         const stepContent = [
@@ -748,7 +773,7 @@ function updateCurrentTopicName() {
     });
     const title = hasUnresolvedProcedureStep
         ? 'Inference Procedure Selection'
-        : topic?.title || LEGACY_TOPIC_TITLES[activeTopicId] || LEGACY_TOPIC_TITLES[state.selectedTopic] || 'All Normal Types (Mixed)';
+        : topic?.title || LEGACY_TOPIC_TITLES[activeTopicId] || LEGACY_TOPIC_TITLES[resolvedTopic] || 'All Normal Types (Mixed)';
     if (topicName) topicName.textContent = title;
     updateActiveLevelBadge();
 }
@@ -2392,10 +2417,11 @@ async function initAuth() {
     if (!supabaseClient) return;
 
     const { data: { session } } = await supabaseClient.auth.getSession();
-    await handleSession(session);
+    await handleSession(session, 'INITIAL_SESSION');
 
-    supabaseClient.auth.onAuthStateChange((_event, session) => {
-        handleSession(session);
+    supabaseClient.auth.onAuthStateChange((event, session) => {
+        if (event === 'INITIAL_SESSION') return;
+        handleSession(session, event);
     });
 }
 
@@ -2565,7 +2591,13 @@ async function loadStudentFrqReviews() {
     }
 }
 
-async function handleSession(session) {
+async function handleSession(session, event = '') {
+    const sameUser = Boolean(currentUser?.id && currentUser.id === session?.user?.id);
+    if (sameUser && event === 'TOKEN_REFRESHED') {
+        window.currentSession = session;
+        currentSession = session;
+        return;
+    }
     if (currentUser?.id !== session?.user?.id) {
         unlockedTestIds.clear();
         pendingTestUnlock = null;
@@ -2613,7 +2645,7 @@ async function handleSession(session) {
             if (teacherFilterBar) teacherFilterBar.style.display = 'none';
         }
 
-        loadSavedState();
+        if (!activeTaskState.active) loadSavedState();
         if (typeof fetchStudentTasks === 'function') fetchStudentTasks();
         if (window.currentUserRole === 'student') loadStudentFrqReviews();
         else renderStudentFrqReviews([]);
@@ -2623,7 +2655,7 @@ async function handleSession(session) {
         if (joinClassBtn) joinClassBtn.style.display = 'none';
         window.currentUserRole = 'student';
         if (teacherFilterBar) teacherFilterBar.style.display = 'none';
-        loadSavedState();
+        if (!activeTaskState.active) loadSavedState();
         renderStudentFrqReviews([]);
     }
 }
@@ -2648,6 +2680,10 @@ async function toggleAuth() {
 }
 
 function loadSavedState() {
+    if (activeTaskState.active) {
+        updateCurrentTopicName();
+        return;
+    }
     try {
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved) {
@@ -2792,6 +2828,8 @@ async function restoreActiveSession(saved) {
     applyStudentToolPermissions(saved.activeStudentToolPolicy || activeTaskState.toolPolicy || {});
     pendingActiveSessionRestore = saved;
     if (activeTaskState.active) {
+        state.selectedTopic = getActiveTopicId();
+        updateCurrentTopicName();
         updateTaskRunnerUI();
         const navBar = document.getElementById('task-nav-bar');
         if (navBar) navBar.style.display = 'flex';
