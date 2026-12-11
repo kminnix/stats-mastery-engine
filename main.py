@@ -59,7 +59,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "250"
+STATIC_VERSION = "251"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -1188,6 +1188,22 @@ async def get_teacher_assessment_builder(request: Request):
             "static_version": STATIC_VERSION,
             "targeted_step_labels": TARGETED_STEP_LABELS
         }
+    )
+
+
+@app.get("/teacher/assessments/{assessment_id}/live", response_class=HTMLResponse)
+async def serve_teacher_assessment_live(request: Request, assessment_id: str):
+    """Dedicated full-page Live & Results console for monitoring and helping large classes."""
+    return templates.TemplateResponse(
+        request=request,
+        name="teacher_live.html",
+        context={
+            "assessment_id": assessment_id,
+            "supabase_url": SUPABASE_URL,
+            "supabase_key": SUPABASE_ANON_KEY,
+            "v": STATIC_VERSION,
+            "static_version": STATIC_VERSION,
+        },
     )
 
 # --- PROBLEM & VERIFICATION APIS ---
@@ -4518,12 +4534,22 @@ async def get_teacher_assessment_in_progress(assessment_id: str, authorization: 
         )
     except Exception as exc:
         if _is_missing_draft_table_error(exc):
-            return {"drafts": [], "server_drafts_available": False}
+            return {
+                "drafts": [],
+                "assessment_title": task.get("title") or "",
+                "task_type": task.get("type") or "assignment",
+                "server_drafts_available": False,
+            }
         raise HTTPException(status_code=400, detail=f"Could not load in-progress assessments: {exc}") from exc
 
     rows = [r for r in (draft_res.data or []) if r.get("reset_version") == current_reset_version]
     if not rows:
-        return {"drafts": [], "server_drafts_available": True}
+        return {
+            "drafts": [],
+            "assessment_title": task.get("title") or "",
+            "task_type": task.get("type") or "assignment",
+            "server_drafts_available": True,
+        }
 
     student_ids = [r["student_id"] for r in rows]
     prof_res = db.table("profiles").select("id, full_name, email").in_("id", student_ids).execute()
@@ -4554,7 +4580,12 @@ async def get_teacher_assessment_in_progress(assessment_id: str, authorization: 
             "completed_count": completed_count,
             "questions": questions,
         })
-    return {"drafts": drafts_out, "task_type": task.get("type") or "assignment", "server_drafts_available": True}
+    return {
+        "drafts": drafts_out,
+        "assessment_title": task.get("title") or "",
+        "task_type": task.get("type") or "assignment",
+        "server_drafts_available": True,
+    }
 
 
 @app.post("/api/teacher/assessments/{assessment_id}/students/{student_id}/reset-question")

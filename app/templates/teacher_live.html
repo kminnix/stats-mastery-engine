@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live &amp; Results — QEDeram Teacher</title>
+    <link rel="icon" type="image/png" href="/static/img/ram-icon.png">
+    <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+    <style>
+        body {
+            background: #f1f5f9;
+            margin: 0;
+        }
+        .live-page-wrap {
+            max-width: 1380px;
+            margin: 0 auto;
+            padding: 20px 24px 48px;
+            box-sizing: border-box;
+        }
+        .live-topbar {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            flex-wrap: wrap;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 14px 20px;
+            margin-bottom: 16px;
+            box-shadow: 0 4px 10px rgba(15, 23, 42, 0.05);
+        }
+        .live-title-group {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            min-width: 0;
+        }
+        .live-title-group h1 {
+            margin: 0;
+            font-size: 1.25rem;
+            color: #0f172a;
+        }
+        .live-controls {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .live-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-bottom: 16px;
+        }
+        .live-kpis {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .live-search-input {
+            min-width: 240px;
+            padding: 8px 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            background: #ffffff;
+            font-size: 0.9rem;
+            color: #0f172a;
+        }
+        .live-panel {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 18px 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+            overflow-x: auto;
+        }
+        .live-panel h2 {
+            margin: 0 0 4px;
+            font-size: 1.08rem;
+            color: #0f172a;
+        }
+        .live-panel-sub {
+            margin: 0 0 14px;
+            font-size: 0.86rem;
+            color: #64748b;
+        }
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+        .data-table th, .data-table td {
+            padding: 10px 12px;
+            border-bottom: 1px solid #e2e8f0;
+            text-align: center;
+            vertical-align: middle;
+        }
+        .data-table th {
+            background: #f8fafc;
+            color: #475569;
+            font-weight: 600;
+            font-size: 0.82rem;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+        .data-table .col-left {
+            text-align: left;
+        }
+        .progress-track-inline {
+            display: inline-block;
+            width: 84px;
+            height: 7px;
+            background: #e2e8f0;
+            border-radius: 999px;
+            overflow: hidden;
+            vertical-align: middle;
+            margin-right: 8px;
+        }
+        .progress-fill-inline {
+            height: 100%;
+            background: #2563eb;
+            border-radius: 999px;
+        }
+        .badge-type {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 700;
+        }
+        .badge-type-test {
+            background: #fef3c7;
+            color: #92400e;
+        }
+        .badge-type-assignment {
+            background: #dbeafe;
+            color: #1e40af;
+        }
+        .badge-type-correction {
+            background: #f3e8ff;
+            color: #6b21a8;
+        }
+        .badge-status {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 9px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            background: #dcfce7;
+            color: #166534;
+        }
+        .auto-refresh-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.84rem;
+            color: #334155;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 6px 10px;
+            cursor: pointer;
+            user-select: none;
+        }
+        .btn-danger-subtle {
+            background: #fef2f2;
+            color: #b91c1c;
+            border: 1px solid #fecaca;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+        .btn-danger-subtle:hover:not(:disabled) {
+            background: #fee2e2;
+        }
+        .btn-sm {
+            padding: 5px 10px;
+            font-size: 0.82rem;
+        }
+        #live-manage-status {
+            display: none;
+            padding: 10px 14px;
+            border: 1px solid #bbf7d0;
+            border-radius: 8px;
+            margin-bottom: 14px;
+            font-size: 0.88rem;
+        }
+        #auth-banner {
+            display: none;
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            color: #991b1b;
+            border-radius: 10px;
+            padding: 14px 18px;
+            margin-bottom: 16px;
+        }
+    </style>
+</head>
+<body>
+<div class="live-page-wrap">
+    <header class="live-topbar">
+        <div class="live-title-group">
+            <a href="/teacher" class="btn-secondary btn-sm" style="text-decoration: none;">← Teacher Dashboard</a>
+            <h1 id="live-page-title">Loading Live &amp; Results…</h1>
+            <span id="live-type-badge" class="badge-type badge-type-assignment" style="display: none;">Assignment</span>
+        </div>
+        <div class="live-controls">
+            <span id="live-last-updated" style="font-size: 0.82rem; color: #64748b;"></span>
+            <label class="auto-refresh-label" title="Automatically refreshes every 15 seconds (pauses while you have a question preview open)">
+                <input type="checkbox" id="live-auto-refresh-toggle" checked>
+                <span id="live-auto-refresh-label">Auto-refresh (15s)</span>
+            </label>
+            <button type="button" class="btn-secondary btn-sm" onclick="refreshAll(true)">↻ Refresh Now</button>
+        </div>
+    </header>
+
+    <div id="auth-banner" role="alert"></div>
+
+    <div class="live-toolbar">
+        <div class="live-kpis">
+            <span class="badge-streak">In Progress: <strong id="results-in-progress-count">0</strong></span>
+            <span class="badge-streak">Submitted: <strong id="results-submission-count">0</strong></span>
+            <span class="badge-streak">Average Score: <strong id="results-average-score">—</strong></span>
+        </div>
+        <input
+            type="search"
+            id="live-student-filter"
+            class="live-search-input"
+            placeholder="Filter by student name…"
+            aria-label="Filter students by name"
+        >
+    </div>
+
+    <div id="live-manage-status" role="status"></div>
+
+    <section class="live-panel" id="results-live-section">
+        <h2 id="results-live-heading">In-Progress Students (Live Feed &amp; Remote Help)</h2>
+        <p id="results-live-subtitle" class="live-panel-sub">
+            Watch students' live progress and current question as they work. Click "👁 View Q#" to jump straight to their screen, inspect entered answers, or reveal the teacher answer key.
+        </p>
+        <table class="data-table" id="results-live-table">
+            <thead>
+                <tr>
+                    <th class="col-left">Student Name</th>
+                    <th>Progress</th>
+                    <th>Last Saved</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="results-live-tbody">
+                <tr><td colspan="4" style="color: #94a3b8; padding: 20px;">Loading live sessions…</td></tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section class="live-panel" id="results-submitted-section">
+        <h2>Submitted Results</h2>
+        <p class="live-panel-sub">
+            Completed student submissions. Expand any row for a per-question breakdown, or click "↺ Reopen" to let a single student retake without affecting anyone else.
+        </p>
+        <table class="data-table" id="results-table">
+            <thead>
+                <tr>
+                    <th class="col-left">Student Name</th>
+                    <th>Status</th>
+                    <th>Score &amp; Actions</th>
+                    <th>Submitted At</th>
+                </tr>
+            </thead>
+            <tbody id="results-tbody">
+                <tr><td colspan="4" style="color: #94a3b8; padding: 20px;">Loading submitted results…</td></tr>
+            </tbody>
+        </table>
+    </section>
+</div>
+
+<script>
+    const ASSESSMENT_ID = {{ assessment_id | tojson }};
+    const SUPABASE_URL = {{ supabase_url | tojson }};
+    const SUPABASE_KEY = {{ supabase_key | tojson }};
+
+    let supabaseClient = null;
+    let currentSession = null;
+    let currentTitle = '';
+    let currentItemType = 'assignment';
+    let cachedDrafts = [];
+    let cachedSubmissions = [];
+    let serverDraftsAvailable = true;
+    let expandedStudentId = null;
+    let openPreviewKeys = new Set();
+    let autoRefreshTimer = null;
+    const AUTO_REFRESH_MS = 15000;
+
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text == null ? '' : String(text);
+        return div.innerHTML;
+    }
+
+    function getAuthHeaders() {
+        return {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${currentSession?.access_token || ''}`
+        };
+    }
+
+    function showAuthError(message) {
+        const banner = document.getElementById('auth-banner');
+        if (!banner) return;
+        banner.style.display = 'block';
+        banner.textContent = message;
+    }
+
+    function setLiveManageStatus(message, isError = false) {
+        const banner = document.getElementById('live-manage-status');
+        if (!banner) return;
+        if (!message) {
+            banner.style.display = 'none';
+            banner.textContent = '';
+            return;
+        }
+        banner.style.display = 'block';
+        banner.style.background = isError ? '#fef2f2' : '#f0fdf4';
+        banner.style.borderColor = isError ? '#fecaca' : '#bbf7d0';
+        banner.style.color = isError ? '#991b1b' : '#166534';
+        banner.textContent = message;
+    }
+
+    function updateAutoRefreshIndicator() {
+        const label = document.getElementById('live-auto-refresh-label');
+        const toggle = document.getElementById('live-auto-refresh-toggle');
+        if (!label || !toggle) return;
+        if (!toggle.checked) {
+            label.textContent = 'Auto-refresh (off)';
+        } else if (openPreviewKeys.size > 0) {
+            label.textContent = 'Auto-refresh (paused — preview open)';
+        } else {
+            label.textContent = 'Auto-refresh (15s)';
+        }
+    }
+
+    function updateHeaderMeta(title, itemType) {
+        if (title) currentTitle = title;
+        if (itemType) currentItemType = itemType;
+        const displayTitle = currentTitle || 'Live & Results';
+        document.title = `${displayTitle} — Live & Results`;
+        const titleEl = document.getElementById('live-page-title');
+        if (titleEl) titleEl.textContent = `${displayTitle} — Live & Results`;
+
+        const badge = document.getElementById('live-type-badge');
+        if (badge) {
+            badge.style.display = 'inline-flex';
+            if (currentItemType === 'test') {
+                badge.className = 'badge-type badge-type-test';
+                badge.textContent = 'Assessment';
+            } else if (currentItemType === 'test_correction') {
+                badge.className = 'badge-type badge-type-correction';
+                badge.textContent = 'Test Corrections';
+            } else {
+                badge.className = 'badge-type badge-type-assignment';
+                badge.textContent = 'Assignment';
+            }
+        }
+
+        const heading = document.getElementById('results-live-heading');
+        const subtitle = document.getElementById('results-live-subtitle');
+        if (heading) {
+            heading.textContent = currentItemType === 'test'
+                ? 'In-Progress Students (Locked Questions & Live Overrides)'
+                : 'In-Progress Students (Live Feed & Remote Help)';
+        }
+        if (subtitle) {
+            subtitle.textContent = currentItemType === 'test'
+                ? 'Questions lock automatically once a student starts. Click "👁 View Q#" to inspect their screen, reset a question, or grant an extra attempt.'
+                : 'Watch students\' live progress and current question as they work. Click "👁 View Q#" to see their exact prompt, entered answers, and teacher answer key for remote help.';
+        }
+    }
+
+    function formatLiveQuestionStatus(status) {
+        const map = {
+            completed_correct: { label: 'Completed ✔', bg: '#dcfce7', fg: '#166534' },
+            completed_partial: { label: 'Partial ◐', bg: '#fef3c7', fg: '#92400e' },
+            completed_incorrect: { label: 'Incorrect ✘', bg: '#fee2e2', fg: '#991b1b' },
+            in_progress: { label: 'In Progress …', bg: '#dbeafe', fg: '#1e40af' },
+            locked_unattempted: { label: 'Locked (Not Started)', bg: '#f1f5f9', fg: '#475569' },
+            not_opened: { label: 'Not Opened', bg: '#f8fafc', fg: '#64748b' },
+        };
+        return map[status] || map.not_opened;
+    }
+
+    function getStudentFilterQuery() {
+        return (document.getElementById('live-student-filter')?.value || '').trim().toLowerCase();
+    }
+
+    function renderInProgressTable() {
+        const tbody = document.getElementById('results-live-tbody');
+        const countEl = document.getElementById('results-in-progress-count');
+        if (!tbody) return;
+        if (countEl) countEl.textContent = String(cachedDrafts.length);
+        openPreviewKeys.clear();
+        updateAutoRefreshIndicator();
+        tbody.replaceChildren();
+
+        if (!serverDraftsAvailable) {
+            tbody.innerHTML = '<tr><td colspan="4" style="color: #92400e; background: #fffbeb; padding: 14px; text-align: left;">Server live drafts are not enabled in this database yet. Apply the <code>assessment_drafts</code> Supabase migrations to enable live student progress, question previews, and overrides.</td></tr>';
+            return;
+        }
+        const query = getStudentFilterQuery();
+        const filtered = query
+            ? cachedDrafts.filter(d => String(d.student_name || '').toLowerCase().includes(query))
+            : cachedDrafts;
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="4" style="color: #94a3b8; padding: 20px;">${query ? 'No in-progress students match that filter.' : 'No students currently in progress.'}</td></tr>`;
+            return;
+        }
+
+        filtered.forEach(draft => {
+            const row = document.createElement('tr');
+            const updatedDate = draft.updated_at ? new Date(draft.updated_at) : null;
+            const updatedText = updatedDate && !Number.isNaN(updatedDate.getTime())
+                ? updatedDate.toLocaleString()
+                : '—';
+            const currentQNum = Number.isInteger(draft.current_index) && draft.current_index >= 1
+                ? draft.current_index
+                : 1;
+            const totalQ = Number(draft.total_questions || 0);
+            const completedQ = Number(draft.completed_count || 0);
+            const pct = totalQ > 0 ? Math.min(100, Math.round((completedQ / totalQ) * 100)) : 0;
+            const currentPill = totalQ > 0
+                ? `<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-size:0.76rem;font-weight:700;margin-left:8px;white-space:nowrap;">On Q${currentQNum}</span>`
+                : '';
+
+            row.innerHTML = `
+                <td class="col-left"><strong>${escapeHtml(draft.student_name || 'Unknown Student')}</strong></td>
+                <td>
+                    <span class="progress-track-inline" aria-hidden="true"><span class="progress-fill-inline" style="width:${pct}%;"></span></span>
+                    <span>${completedQ} / ${totalQ} completed</span>${currentPill}
+                </td>
+                <td>${escapeHtml(updatedText)}</td>
+                <td class="live-actions-cell" style="white-space: nowrap;"></td>
+            `;
+
+            const drawer = document.createElement('tr');
+            const initiallyOpen = expandedStudentId && String(expandedStudentId) === String(draft.student_id);
+            drawer.hidden = !initiallyOpen;
+            const cell = document.createElement('td');
+            cell.colSpan = 4;
+            cell.className = 'col-left';
+            cell.style.background = '#f8fafc';
+            cell.style.padding = '12px 16px';
+
+            const qTable = document.createElement('table');
+            qTable.style.width = '100%';
+            qTable.style.borderCollapse = 'collapse';
+            qTable.style.fontSize = '0.86rem';
+            qTable.innerHTML = `
+                <thead>
+                    <tr style="border-bottom: 1px solid #cbd5e1; color: #475569;">
+                        <th style="text-align: left; padding: 6px 8px;">Question</th>
+                        <th style="text-align: left; padding: 6px 8px;">Status</th>
+                        <th style="text-align: left; padding: 6px 8px;">Attempts</th>
+                        <th style="text-align: right; padding: 6px 8px;">Teacher Actions</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            `;
+            const qBody = qTable.querySelector('tbody');
+            const previewTriggers = new Map();
+
+            (draft.questions || []).forEach(q => {
+                const qRow = document.createElement('tr');
+                qRow.style.borderBottom = '1px solid #e2e8f0';
+                if (q.is_current) qRow.style.background = '#eff6ff';
+                const stInfo = formatLiveQuestionStatus(q.status);
+                const stepSummary = Array.isArray(q.steps) && q.steps.length
+                    ? q.steps.map(s => `S${s.step_num}: ${s.attempts_used}/${s.max_attempts}${s.earned_credit ? ' ✔' : s.resolved ? ' ✘' : ''}`).join(' · ')
+                    : (q.attempted ? '1 attempt' : '—');
+                const extraTags = [];
+                if (q.is_current) extraTags.push('<span style="background:#dbeafe;color:#1d4ed8;padding:1px 7px;border-radius:999px;font-size:0.74rem;font-weight:700;margin-left:6px;">Current</span>');
+                if (q.extra_attempts > 0) extraTags.push(`<span style="background:#e0f2fe;color:#0369a1;padding:1px 6px;border-radius:999px;font-size:0.75rem;margin-left:4px;">+${q.extra_attempts} extra</span>`);
+                if (q.reset_count > 0) extraTags.push(`<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:999px;font-size:0.75rem;margin-left:4px;">Reset ×${q.reset_count}</span>`);
+
+                qRow.innerHTML = `
+                    <td style="padding: 8px;"><strong>Q${q.q_num}</strong>: ${escapeHtml(q.title || q.topic || 'Question')}${extraTags.join('')}</td>
+                    <td style="padding: 8px;"><span style="background:${stInfo.bg};color:${stInfo.fg};padding:2px 8px;border-radius:999px;font-weight:600;font-size:0.76rem;white-space:nowrap;">${escapeHtml(stInfo.label)}</span></td>
+                    <td style="padding: 8px; color: #475569;">${escapeHtml(stepSummary)}</td>
+                    <td class="q-action-cell" style="padding: 8px; text-align: right; white-space: nowrap;"></td>
+                `;
+
+                const previewRow = document.createElement('tr');
+                previewRow.hidden = true;
+                const previewCell = document.createElement('td');
+                previewCell.colSpan = 4;
+                previewCell.style.padding = '12px 14px';
+                previewCell.style.background = '#ffffff';
+                previewCell.style.borderBottom = '1px solid #cbd5e1';
+                previewRow.appendChild(previewCell);
+
+                const actionCell = qRow.querySelector('.q-action-cell');
+                const viewBtn = document.createElement('button');
+                viewBtn.type = 'button';
+                viewBtn.className = 'btn-secondary btn-sm';
+                viewBtn.textContent = '👁 View';
+                viewBtn.title = `Preview Q${q.q_num} prompt, entered answers, and teacher answer key for ${draft.student_name}`;
+                viewBtn.setAttribute('aria-expanded', 'false');
+                const openPreview = () => toggleStudentQuestionPreview(
+                    draft.student_id, q.q_num, previewRow, previewCell, viewBtn
+                );
+                viewBtn.addEventListener('click', openPreview);
+                previewTriggers.set(q.q_num, { openPreview, previewRow });
+
+                const extraBtn = document.createElement('button');
+                extraBtn.type = 'button';
+                extraBtn.className = 'btn-secondary btn-sm';
+                extraBtn.style.marginLeft = '6px';
+                extraBtn.textContent = '+1 Attempt';
+                extraBtn.title = `Grant +1 extra attempt on Q${q.q_num} without changing the question or losing earned credit`;
+                extraBtn.addEventListener('click', () => grantStudentExtraAttempt(draft.student_id, draft.student_name, q.q_num, extraBtn));
+
+                const resetBtn = document.createElement('button');
+                resetBtn.type = 'button';
+                resetBtn.className = 'btn-danger-subtle btn-sm';
+                resetBtn.style.marginLeft = '6px';
+                resetBtn.textContent = '↺ Reset Question';
+                resetBtn.title = currentItemType === 'test'
+                    ? `Clear Q${q.q_num} and assign a fresh locked replacement problem`
+                    : `Clear Q${q.q_num} and assign a fresh replacement problem`;
+                resetBtn.addEventListener('click', () => resetStudentAssessmentQuestion(draft.student_id, draft.student_name, q.q_num, resetBtn));
+
+                actionCell.append(viewBtn, extraBtn, resetBtn);
+                qBody.appendChild(qRow);
+                qBody.appendChild(previewRow);
+            });
+            cell.appendChild(qTable);
+            drawer.appendChild(cell);
+
+            const actionsCell = row.querySelector('.live-actions-cell');
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'btn-secondary btn-sm';
+            toggle.textContent = initiallyOpen ? 'Hide Questions ▴' : 'Manage Questions ▾';
+            toggle.setAttribute('aria-expanded', String(Boolean(initiallyOpen)));
+            toggle.addEventListener('click', () => {
+                drawer.hidden = !drawer.hidden;
+                expandedStudentId = drawer.hidden ? null : draft.student_id;
+                toggle.setAttribute('aria-expanded', String(!drawer.hidden));
+                toggle.textContent = drawer.hidden ? 'Manage Questions ▾' : 'Hide Questions ▴';
+            });
+
+            if (previewTriggers.has(currentQNum)) {
+                const quickViewBtn = document.createElement('button');
+                quickViewBtn.type = 'button';
+                quickViewBtn.className = 'btn-primary btn-sm';
+                quickViewBtn.style.marginRight = '6px';
+                quickViewBtn.textContent = `👁 View Q${currentQNum}`;
+                quickViewBtn.title = `Jump straight to ${draft.student_name}'s active Q${currentQNum} to help remotely`;
+                quickViewBtn.addEventListener('click', () => {
+                    if (drawer.hidden) {
+                        drawer.hidden = false;
+                        expandedStudentId = draft.student_id;
+                        toggle.setAttribute('aria-expanded', 'true');
+                        toggle.textContent = 'Hide Questions ▴';
+                    }
+                    const target = previewTriggers.get(currentQNum);
+                    if (target && target.previewRow.hidden) {
+                        target.openPreview();
+                    }
+                });
+                actionsCell.appendChild(quickViewBtn);
+            }
+
+            actionsCell.appendChild(toggle);
+            tbody.appendChild(row);
+            tbody.appendChild(drawer);
+        });
+    }
+
+    function renderSubmittedTable() {
+        const tbody = document.getElementById('results-tbody');
+        if (!tbody) return;
+        const scoredSubmissions = cachedSubmissions.filter(s =>
+            s.score !== null && s.score !== undefined && Number.isFinite(Number(s.score))
+        );
+        const average = scoredSubmissions.length
+            ? Math.round(scoredSubmissions.reduce((sum, s) => sum + Number(s.score), 0) / scoredSubmissions.length)
+            : null;
+        document.getElementById('results-average-score').textContent = average === null ? '—' : `${average}%`;
+        document.getElementById('results-submission-count').textContent = String(cachedSubmissions.length);
+
+        tbody.replaceChildren();
+        const query = getStudentFilterQuery();
+        const filtered = query
+            ? cachedSubmissions.filter(s => String(s.student_name || '').toLowerCase().includes(query))
+            : cachedSubmissions;
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="4" style="color: #94a3b8; padding: 20px;">${query ? 'No submitted students match that filter.' : 'No submissions yet.'}</td></tr>`;
+            return;
+        }
+
+        filtered.forEach(submission => {
+            const row = document.createElement('tr');
+            const submittedDate = submission.submitted_at ? new Date(submission.submitted_at) : null;
+            const dateText = submittedDate && !Number.isNaN(submittedDate.getTime())
+                ? submittedDate.toLocaleString()
+                : '—';
+            const scoreText = submission.score === null || submission.score === undefined
+                ? '—'
+                : `${submission.score}%`;
+            row.innerHTML = `
+                <td class="col-left"><strong>${escapeHtml(submission.student_name || 'Unknown Student')}</strong></td>
+                <td><span class="badge-status">${escapeHtml(submission.status || 'submitted')}</span></td>
+                <td><strong>${escapeHtml(scoreText)}</strong></td>
+                <td>${escapeHtml(dateText)}</td>
+            `;
+
+            const drawer = document.createElement('tr');
+            drawer.hidden = true;
+            const cell = document.createElement('td');
+            cell.colSpan = 4;
+            cell.className = 'col-left';
+            cell.style.background = '#f8fafc';
+            cell.style.padding = '12px 18px';
+            const breakdown = submission.details?.question_breakdown;
+            if (!Array.isArray(breakdown) || breakdown.length === 0) {
+                cell.textContent = 'Detailed question breakdown is not available for this submission.';
+            } else {
+                const list = document.createElement('ul');
+                list.style.margin = '0';
+                list.style.paddingLeft = '20px';
+                breakdown.forEach(question => {
+                    const item = document.createElement('li');
+                    const firstTry = question.steps_first_try == null || question.total_steps == null
+                        ? '—' : `${question.steps_first_try}/${question.total_steps}`;
+                    item.textContent = `Q${question.q_num}: ${question.title || question.topic || 'Question'} — ${question.mode || '—'} — ${question.points_earned ?? '—'}/${question.max_points ?? '—'} points — ${firstTry} first-try steps — ${question.attempts_used ?? '—'} attempts`;
+                    list.appendChild(item);
+                });
+                cell.appendChild(list);
+            }
+            drawer.appendChild(cell);
+
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'btn-secondary btn-sm';
+            toggle.style.marginLeft = '10px';
+            toggle.textContent = 'View Breakdown ▾';
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.addEventListener('click', () => {
+                drawer.hidden = !drawer.hidden;
+                toggle.setAttribute('aria-expanded', String(!drawer.hidden));
+                toggle.textContent = drawer.hidden ? 'View Breakdown ▾' : 'Hide Breakdown ▴';
+            });
+            row.children[2].append(toggle);
+
+            if (submission.student_id) {
+                const reopenBtn = document.createElement('button');
+                reopenBtn.type = 'button';
+                reopenBtn.className = 'btn-danger-subtle btn-sm';
+                reopenBtn.style.marginLeft = '6px';
+                reopenBtn.textContent = '↺ Reopen';
+                reopenBtn.title = `Remove ${submission.student_name || 'this student'}'s submission so they can retake without affecting other students`;
+                reopenBtn.addEventListener('click', () => reopenStudentSubmission(
+                    submission.student_id,
+                    submission.student_name || 'this student',
+                    reopenBtn
+                ));
+                row.children[2].append(reopenBtn);
+            }
+            tbody.appendChild(row);
+            tbody.appendChild(drawer);
+        });
+    }
+
+    async function toggleStudentQuestionPreview(studentId, qNum, previewRow, previewCell, buttonEl) {
+        const key = `${studentId}:${qNum}`;
+        if (!previewRow.hidden) {
+            previewRow.hidden = true;
+            openPreviewKeys.delete(key);
+            updateAutoRefreshIndicator();
+            buttonEl.textContent = '👁 View';
+            buttonEl.setAttribute('aria-expanded', 'false');
+            return;
+        }
+        previewRow.hidden = false;
+        openPreviewKeys.add(key);
+        updateAutoRefreshIndicator();
+        buttonEl.textContent = 'Hide';
+        buttonEl.setAttribute('aria-expanded', 'true');
+        previewCell.innerHTML = '<span style="color: #64748b; font-size: 0.86rem;">Loading question preview…</span>';
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/students/${encodeURIComponent(studentId)}/questions/${encodeURIComponent(qNum)}`,
+                { headers: getAuthHeaders() }
+            );
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.detail || `Could not load Q${qNum} preview (${res.status}).`);
+
+            const container = document.createElement('div');
+            container.style.cssText = 'border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; background: #f8fafc; font-size: 0.88rem; color: #1e293b;';
+
+            const heading = document.createElement('div');
+            heading.style.cssText = 'font-weight: 700; margin-bottom: 10px; color: #0f172a; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;';
+            const prefix = data.task_type === 'test' ? 'Locked' : 'Live';
+            heading.textContent = `${prefix} Q${data.q_num}: ${data.title || data.topic || 'Question'}`;
+            if (data.is_current) {
+                const curBadge = document.createElement('span');
+                curBadge.style.cssText = 'background:#dbeafe;color:#1d4ed8;padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:700;';
+                curBadge.textContent = 'Student is viewing this now';
+                heading.appendChild(curBadge);
+            }
+            container.appendChild(heading);
+
+            const promptBox = document.createElement('div');
+            promptBox.className = 'problem-text';
+            promptBox.style.cssText = 'background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px 14px; margin-bottom: 10px; overflow-x: auto; line-height: 1.55;';
+            promptBox.innerHTML = data.prompt || '<em>No prompt available.</em>';
+            container.appendChild(promptBox);
+
+            if (data.table_data && Array.isArray(data.table_data.headers) && Array.isArray(data.table_data.rows)) {
+                const tbl = document.createElement('table');
+                tbl.style.cssText = 'border-collapse: collapse; margin: 0 0 10px; font-size: 0.84rem; background: #ffffff;';
+                const thead = document.createElement('thead');
+                const hRow = document.createElement('tr');
+                data.table_data.headers.forEach(h => {
+                    const th = document.createElement('th');
+                    th.style.cssText = 'border: 1px solid #cbd5e1; padding: 5px 10px; background: #f1f5f9; text-align: left;';
+                    th.textContent = String(h);
+                    hRow.appendChild(th);
+                });
+                thead.appendChild(hRow);
+                tbl.appendChild(thead);
+                const tb = document.createElement('tbody');
+                data.table_data.rows.forEach(r => {
+                    const tr = document.createElement('tr');
+                    (Array.isArray(r) ? r : [r]).forEach(cellVal => {
+                        const td = document.createElement('td');
+                        td.style.cssText = 'border: 1px solid #cbd5e1; padding: 5px 10px;';
+                        td.textContent = String(cellVal);
+                        tr.appendChild(td);
+                    });
+                    tb.appendChild(tr);
+                });
+                tbl.appendChild(tb);
+                container.appendChild(tbl);
+            }
+
+            if (Array.isArray(data.steps) && data.steps.length) {
+                const stepList = document.createElement('div');
+                stepList.style.cssText = 'display: flex; flex-direction: column; gap: 6px;';
+                data.steps.forEach(s => {
+                    const rowDiv = document.createElement('div');
+                    rowDiv.style.cssText = 'display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 7px 12px;';
+                    const left = document.createElement('span');
+                    left.innerHTML = `<strong>Step ${s.step_num}:</strong> ${escapeHtml(s.label || '')}`;
+                    const entered = Array.isArray(s.student_values) && s.student_values.filter(v => v !== '').length
+                        ? `Entered: ${s.student_values.filter(v => v !== '').join(', ')}`
+                        : 'No answer entered yet';
+                    const right = document.createElement('span');
+                    right.style.cssText = 'color: #475569; font-family: monospace; font-size: 0.82rem;';
+                    const statusTag = s.earned_credit ? ' ✔ Correct' : s.resolved ? ' ✘ Locked' : '';
+                    const attTxt = s.max_attempts ? ` (${s.attempts_used}/${s.max_attempts})` : '';
+                    right.textContent = `${entered}${attTxt}${statusTag}`;
+                    rowDiv.append(left, right);
+                    stepList.appendChild(rowDiv);
+                });
+                container.appendChild(stepList);
+            } else if (data.answer) {
+                const ans = document.createElement('div');
+                ans.style.cssText = 'font-family: monospace; color: #334155;';
+                ans.textContent = `Student entered: ${data.answer}`;
+                container.appendChild(ans);
+            }
+
+            const hasStepExpected = Array.isArray(data.steps) && data.steps.some(s => Array.isArray(s.expected) && s.expected.length > 0);
+            if (hasStepExpected || data.expected_answer || data.solution) {
+                const keyDetails = document.createElement('details');
+                keyDetails.style.cssText = 'margin-top: 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 8px 12px;';
+                const keySummary = document.createElement('summary');
+                keySummary.style.cssText = 'cursor: pointer; font-weight: 700; color: #92400e; font-size: 0.84rem;';
+                keySummary.textContent = '🔑 Teacher Answer Key & Worked Solution (click to reveal)';
+                keyDetails.appendChild(keySummary);
+
+                const keyBody = document.createElement('div');
+                keyBody.style.cssText = 'margin-top: 8px; display: flex; flex-direction: column; gap: 6px; color: #1e293b;';
+                if (hasStepExpected) {
+                    data.steps.forEach(s => {
+                        if (!Array.isArray(s.expected) || !s.expected.length) return;
+                        const expRow = document.createElement('div');
+                        expRow.style.cssText = 'font-size: 0.83rem; background: #ffffff; border: 1px solid #fde68a; border-radius: 5px; padding: 6px 10px;';
+                        expRow.innerHTML = `<strong>Step ${s.step_num} expected:</strong> <code>${escapeHtml(s.expected.join(' | '))}</code>`;
+                        keyBody.appendChild(expRow);
+                    });
+                } else if (data.expected_answer) {
+                    const expRow = document.createElement('div');
+                    expRow.style.cssText = 'font-size: 0.83rem; background: #ffffff; border: 1px solid #fde68a; border-radius: 5px; padding: 6px 10px;';
+                    expRow.innerHTML = `<strong>Expected answer:</strong> <code>${escapeHtml(String(data.expected_answer))}</code>`;
+                    keyBody.appendChild(expRow);
+                }
+                if (data.solution) {
+                    const solBox = document.createElement('div');
+                    solBox.style.cssText = 'font-size: 0.84rem; background: #ffffff; border: 1px solid #fde68a; border-radius: 5px; padding: 10px 12px; line-height: 1.55;';
+                    solBox.innerHTML = data.solution;
+                    keyBody.appendChild(solBox);
+                }
+                keyDetails.appendChild(keyBody);
+                container.appendChild(keyDetails);
+            }
+
+            previewCell.replaceChildren(container);
+            if (window.renderMathInElement) {
+                window.renderMathInElement(container, {
+                    delimiters: [
+                        { left: '$$', right: '$$', display: true },
+                        { left: '\\[', right: '\\]', display: true },
+                        { left: '\\(', right: '\\)', display: false },
+                        { left: '$', right: '$', display: false }
+                    ],
+                    throwOnError: false
+                });
+            }
+        } catch (error) {
+            previewCell.innerHTML = `<span style="color: #dc2626; font-size: 0.86rem;">${escapeHtml(error.message || 'Could not load question preview.')}</span>`;
+        }
+    }
+
+    async function grantStudentExtraAttempt(studentId, studentName, qNum, buttonEl) {
+        const confirmed = confirm(
+            `Grant +1 extra attempt on Q${qNum} for ${studentName}?\n\n` +
+            `The question stays the same and any already-correct steps keep their credit.`
+        );
+        if (!confirmed) return;
+        const origText = buttonEl.textContent;
+        buttonEl.disabled = true;
+        buttonEl.textContent = 'Saving…';
+        setLiveManageStatus('');
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/students/${encodeURIComponent(studentId)}/extra-attempt`,
+                {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ question_index: qNum, extra_attempts: 1 })
+                }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.detail || `Could not grant extra attempt (${res.status}).`);
+            setLiveManageStatus(`Granted +1 extra attempt on Q${qNum} for ${studentName}. Their view will refresh automatically within ~15s (or immediately via "Check updates").`);
+            expandedStudentId = studentId;
+            await loadInProgress();
+        } catch (error) {
+            setLiveManageStatus(error.message || 'Could not grant extra attempt.', true);
+            buttonEl.disabled = false;
+            buttonEl.textContent = origText;
+        }
+    }
+
+    async function resetStudentAssessmentQuestion(studentId, studentName, qNum, buttonEl) {
+        const isTest = currentItemType === 'test';
+        const confirmed = confirm(
+            `Reset Q${qNum} for ${studentName}?\n\n` +
+            `This clears their answers on Q${qNum} and assigns a brand-new${isTest ? ' locked' : ''} replacement question. All other questions stay intact.`
+        );
+        if (!confirmed) return;
+        const origText = buttonEl.textContent;
+        buttonEl.disabled = true;
+        buttonEl.textContent = 'Resetting…';
+        setLiveManageStatus('');
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/students/${encodeURIComponent(studentId)}/reset-question`,
+                {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ question_index: qNum })
+                }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.detail || `Could not reset Q${qNum} (${res.status}).`);
+            setLiveManageStatus(`Reset Q${qNum} for ${studentName} with a fresh problem. Their view will refresh automatically within ~15s (or immediately via "Check updates").`);
+            expandedStudentId = studentId;
+            await loadInProgress();
+        } catch (error) {
+            setLiveManageStatus(error.message || `Could not reset Q${qNum}.`, true);
+            buttonEl.disabled = false;
+            buttonEl.textContent = origText;
+        }
+    }
+
+    async function reopenStudentSubmission(studentId, studentName, buttonEl) {
+        const confirmed = confirm(
+            `Reopen "${currentTitle || 'this task'}" for ${studentName}?\n\n` +
+            `This removes ${studentName}'s current submission and score so they can retake it. No other students are affected.`
+        );
+        if (!confirmed) return;
+        const origText = buttonEl.textContent;
+        buttonEl.disabled = true;
+        buttonEl.textContent = 'Reopening…';
+        setLiveManageStatus('');
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/students/${encodeURIComponent(studentId)}/reopen`,
+                { method: 'POST', headers: getAuthHeaders() }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.detail || `Could not reopen submission (${res.status}).`);
+            await refreshAll(true);
+            setLiveManageStatus(`Reopened "${currentTitle || 'task'}" for ${studentName}. They can now start it again from Assigned Tasks.`);
+        } catch (error) {
+            setLiveManageStatus(error.message || 'Could not reopen submission.', true);
+            buttonEl.disabled = false;
+            buttonEl.textContent = origText;
+        }
+    }
+
+    async function loadInProgress() {
+        const res = await fetch(
+            `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/in-progress`,
+            { headers: getAuthHeaders() }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Could not load in-progress students (${res.status}).`);
+        serverDraftsAvailable = data.server_drafts_available !== false;
+        cachedDrafts = Array.isArray(data.drafts) ? data.drafts : [];
+        updateHeaderMeta(data.assessment_title || currentTitle, data.task_type || currentItemType);
+        renderInProgressTable();
+    }
+
+    async function loadSubmitted() {
+        const res = await fetch(
+            `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/results`,
+            { headers: getAuthHeaders() }
+        );
+        const data = await res.json().catch(() => []);
+        if (!res.ok) throw new Error(data.detail || `Could not load submitted results (${res.status}).`);
+        cachedSubmissions = Array.isArray(data) ? data : [];
+        renderSubmittedTable();
+    }
+
+    async function refreshAll(manual = false) {
+        if (!currentSession?.access_token) return;
+        if (!manual && openPreviewKeys.size > 0) return;
+        try {
+            await Promise.all([loadInProgress(), loadSubmitted()]);
+            const updatedEl = document.getElementById('live-last-updated');
+            if (updatedEl) updatedEl.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+        } catch (error) {
+            setLiveManageStatus(error.message || 'Could not refresh live data.', true);
+        }
+    }
+
+    function startAutoRefresh() {
+        if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+        autoRefreshTimer = setInterval(() => {
+            const toggle = document.getElementById('live-auto-refresh-toggle');
+            if (!toggle?.checked) return;
+            if (document.visibilityState !== 'visible') return;
+            if (openPreviewKeys.size > 0) return;
+            refreshAll(false);
+        }, AUTO_REFRESH_MS);
+    }
+
+    async function initLivePage() {
+        const params = new URLSearchParams(window.location.search);
+        updateHeaderMeta(params.get('title') || '', params.get('type') || 'assignment');
+
+        document.getElementById('live-student-filter')?.addEventListener('input', () => {
+            renderInProgressTable();
+            renderSubmittedTable();
+        });
+        document.getElementById('live-auto-refresh-toggle')?.addEventListener('change', updateAutoRefreshIndicator);
+
+        if (!window.supabase || !SUPABASE_URL || !SUPABASE_KEY) {
+            showAuthError('Supabase configuration is missing.');
+            return;
+        }
+        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        const { data, error } = await supabaseClient.auth.getSession();
+        if (error || !data?.session) {
+            const next = encodeURIComponent(window.location.pathname + window.location.search);
+            window.location.href = `/login?next=${next}`;
+            return;
+        }
+        currentSession = data.session;
+        supabaseClient.auth.onAuthStateChange((_event, session) => {
+            currentSession = session;
+        });
+
+        await refreshAll(true);
+        startAutoRefresh();
+    }
+
+    window.addEventListener('load', () => {
+        initLivePage().catch(error => {
+            console.error('Could not initialize Live & Results page:', error);
+            showAuthError(error.message || 'Could not load Live & Results.');
+        });
+    });
+</script>
+</body>
+</html>

@@ -2113,13 +2113,16 @@
             if (!showArchivedAssessments && item.type === 'test') {
                 addActionButton(titleCell, '🩹 Corrections', 'btn-secondary btn-sm btn-icon-inline', 'Create test corrections', () => createTestCorrections(item.id, title));
             }
-            addActionButton(
-                tr.querySelector('.results-cell'),
-                'Live & Results',
-                'btn-primary btn-sm',
-                'View live in-progress students (remote help, question preview, extra attempt, reset) and submitted results',
-                () => viewAssessmentResults(item.id, title, item.type)
-            );
+            const liveUrl = `/teacher/assessments/${encodeURIComponent(item.id)}/live?title=${encodeURIComponent(title)}&type=${encodeURIComponent(item.type || 'assignment')}`;
+            const liveLink = document.createElement('a');
+            liveLink.href = liveUrl;
+            liveLink.target = '_blank';
+            liveLink.rel = 'noopener noreferrer';
+            liveLink.className = 'btn-primary btn-sm';
+            liveLink.style.cssText = 'text-decoration: none; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;';
+            liveLink.textContent = 'Live & Results ↗';
+            liveLink.title = 'Open Live & Results in a full-page tab (in-progress students, remote help preview, overrides, and submitted results)';
+            tr.querySelector('.results-cell').appendChild(liveLink);
             addActionButton(tr.querySelector('.duplicate-cell'), '📋', 'btn-secondary btn-sm', 'Duplicate assignment', () => duplicateAssessment(item.id));
             if (!showArchivedAssessments) {
                 addActionButton(tr.querySelector('.archive-cell'), '🗑', 'btn-danger-subtle btn-sm', 'Move to Trash', () => archiveAssessment(item.id, title));

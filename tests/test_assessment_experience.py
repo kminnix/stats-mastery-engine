@@ -1304,11 +1304,20 @@ def test_live_assignment_feed_and_remote_help(monkeypatch):
     assert extra.status_code == 200, extra.text
     assert extra.json()["teacher_revision"] == 1
 
-    # 6. Teacher UI & Student frontend wiring checks
+    # 6. Standalone Live & Results full-page route and Teacher UI wiring checks
+    assert in_prog_body["assessment_title"] == "Unit 4 Practice Assignment"
+    live_page = client.get("/teacher/assessments/assess-1/live")
+    assert live_page.status_code == 200
+    assert "assess-1" in live_page.text
+    assert "live-student-filter" in live_page.text
+    assert "🔑 Teacher Answer Key & Worked Solution" in live_page.text
+
     with open("app/templates/teacher.html", encoding="utf-8-sig") as fh:
         teacher_html = fh.read()
     with open("app/static/app.js", encoding="utf-8-sig") as fh:
         app_js = fh.read()
+    assert "liveLink.target = '_blank';" in teacher_html
+    assert "/teacher/assessments/${encodeURIComponent(item.id)}/live" in teacher_html
     assert "In-Progress Students (Live Feed & Remote Help)" in teacher_html
     assert "🔑 Teacher Answer Key & Worked Solution" in teacher_html
     assert "👁 View Q${currentQNum}" in teacher_html
