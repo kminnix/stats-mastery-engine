@@ -15,6 +15,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.assessment_drafts TO authenticate
 
 ALTER TABLE public.assessment_drafts ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS assessment_drafts_student_select ON public.assessment_drafts;
 CREATE POLICY assessment_drafts_student_select ON public.assessment_drafts
 FOR SELECT TO authenticated
 USING (
@@ -27,9 +28,9 @@ USING (
           AND a.is_active IS TRUE
           AND e.student_id = auth.uid()
     )
-    AND public.test_submission_allowed(assessment_id)
 );
 
+DROP POLICY IF EXISTS assessment_drafts_student_insert ON public.assessment_drafts;
 CREATE POLICY assessment_drafts_student_insert ON public.assessment_drafts
 FOR INSERT TO authenticated
 WITH CHECK (
@@ -42,9 +43,9 @@ WITH CHECK (
           AND a.is_active IS TRUE
           AND e.student_id = auth.uid()
     )
-    AND public.test_submission_allowed(assessment_id)
 );
 
+DROP POLICY IF EXISTS assessment_drafts_student_update ON public.assessment_drafts;
 CREATE POLICY assessment_drafts_student_update ON public.assessment_drafts
 FOR UPDATE TO authenticated
 USING (
@@ -57,7 +58,6 @@ USING (
           AND a.is_active IS TRUE
           AND e.student_id = auth.uid()
     )
-    AND public.test_submission_allowed(assessment_id)
 )
 WITH CHECK (
     student_id = auth.uid()
@@ -69,15 +69,16 @@ WITH CHECK (
           AND a.is_active IS TRUE
           AND e.student_id = auth.uid()
     )
-    AND public.test_submission_allowed(assessment_id)
 );
 
+DROP POLICY IF EXISTS assessment_drafts_student_delete ON public.assessment_drafts;
 CREATE POLICY assessment_drafts_student_delete ON public.assessment_drafts
 FOR DELETE TO authenticated
 USING (
     student_id = auth.uid()
 );
 
+DROP POLICY IF EXISTS assessment_drafts_teacher_delete ON public.assessment_drafts;
 CREATE POLICY assessment_drafts_teacher_delete ON public.assessment_drafts
 FOR DELETE TO authenticated
 USING (

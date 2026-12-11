@@ -15,6 +15,7 @@ class FakeDraftTable:
         self.missing_table = missing_table
         self._op = "select"
         self._filters = []
+        self._in_filters = []
         self._payload = None
 
     def select(self, *_args, **_kwargs):
@@ -23,6 +24,18 @@ class FakeDraftTable:
 
     def eq(self, key, value):
         self._filters.append((key, value))
+        return self
+
+    def in_(self, key, values):
+        self._in_filters.append((key, set(str(v) for v in values)))
+        return self
+
+    def order(self, *_args, **_kwargs):
+        return self
+
+    def update(self, payload):
+        self._op = "update"
+        self._payload = dict(payload)
         return self
 
     def upsert(self, payload, **_kwargs):
@@ -35,13 +48,22 @@ class FakeDraftTable:
         return self
 
     def _matches(self, row):
-        return all(str(row.get(k)) == str(v) for k, v in self._filters)
+        eq_ok = all(str(row.get(k)) == str(v) for k, v in self._filters)
+        in_ok = all(str(row.get(k)) in vals for k, vals in self._in_filters)
+        return eq_ok and in_ok
 
     def execute(self):
         if self.missing_table:
             raise RuntimeError('relation "public.assessment_drafts" does not exist')
         if self._op == "select":
             return SimpleNamespace(data=[dict(r) for r in self.rows if self._matches(r)])
+        if self._op == "update":
+            updated = []
+            for row in self.rows:
+                if self._matches(row):
+                    row.update(self._payload)
+                    updated.append(dict(row))
+            return SimpleNamespace(data=updated)
         if self._op == "upsert":
             key = (str(self._payload["assessment_id"]), str(self._payload["student_id"]))
             for idx, row in enumerate(self.rows):
@@ -58,12 +80,15 @@ class FakeDraftTable:
 
 
 class FakeDB:
-    def __init__(self, *, enrolled=True, locked=False, reset_version=None, missing_draft_table=False):
+    def __init__(self, *, enrolled=True, locked=False, reset_version=None, missing_draft_table=False, config=None):
         self.enrolled = enrolled
         self.locked = locked
         self.reset_version = reset_version
         self.missing_draft_table = missing_draft_table
         self.drafts = []
+        self.submissions = []
+        self.profiles = [{"id": "student-1", "full_name": "Ada Lovelace", "email": "ada@example.com"}]
+        self.config = dict(config) if isinstance(config, dict) else {}
         self.class_row = {
             "id": "cls-1",
             "teacher_id": "teacher-1",
@@ -74,12 +99,21 @@ class FakeDB:
     def table(self, name):
         if name == "assessment_drafts":
             return FakeDraftTable(self.drafts, missing_table=self.missing_draft_table)
+        if name == "assessment_submissions":
+            return FakeDraftTable(self.submissions)
+        if name == "profiles":
+            return FakeDraftTable(self.profiles)
         if name == "assessments":
+            cfg = dict(self.config)
+            if self.reset_version:
+                cfg["_submission_reset_version"] = self.reset_version
             rows = [] if self.locked else [{
                 "id": "assess-1",
                 "class_id": "cls-1",
+                "title": "Midterm Exam",
+                "type": "test",
                 "is_active": True,
-                "config": {"_submission_reset_version": self.reset_version} if self.reset_version else {},
+                "config": cfg,
             }]
             return FakeDraftTable(rows)
         if name == "enrollments":
@@ -541,4 +575,234 @@ assert.equal(saveStateCalls, 1);
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_locked_assessment_questions_and_teacher_live_overrides(monkeypatch):
+    config = {
+        "blocks": [
+            {"id": "b1", "topic": "eda_graph_single", "count": 1, "mode": "no_hints", "reading_difficulty": "standard"},
+            {"id": "b2", "topic": "ci_prop_z", "count": 1, "mode": "no_hints", "reading_difficulty": "standard"},
+        ]
+    }
+    db = FakeDB(reset_version="rev-1", config=config)
+    student = SimpleNamespace(id="student-1")
+    teacher = SimpleNamespace(id="teacher-1")
+    monkeypatch.setattr(main, "verify_student_session", lambda _auth: (db, student))
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": teacher})
+    monkeypatch.setattr(main, "get_scoped_supabase", lambda _auth: db)
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_args: db.class_row)
+
+    client = TestClient(main.app)
+    headers = {"Authorization": "Bearer tok"}
+
+    # 1. Student starts assessment -> server generates and permanently locks Q1 and Q2
+    lock_res_1 = client.post(
+        "/api/student/assessments/assess-1/lock-questions",
+        headers=headers,
+        json={"reset_version": "rev-1"},
+    )
+    assert lock_res_1.status_code == 200, lock_res_1.text
+    locked_1 = lock_res_1.json()["locked_problems"]
+    assert set(locked_1.keys()) == {"1", "2"}
+    q1_orig_prompt = locked_1["1"]["problem"]["prompt"]
+    q2_orig_prompt = locked_1["2"]["problem"]["prompt"]
+
+    # 2. Calling lock-questions again (e.g. after clearing localStorage or changing device)
+    # MUST return the exact same locked questions
+    lock_res_2 = client.post(
+        "/api/student/assessments/assess-1/lock-questions",
+        headers=headers,
+        json={"reset_version": "rev-1"},
+    )
+    assert lock_res_2.status_code == 200
+    locked_2 = lock_res_2.json()["locked_problems"]
+    assert locked_2["1"]["problem"]["prompt"] == q1_orig_prompt
+    assert locked_2["2"]["problem"]["prompt"] == q2_orig_prompt
+
+    # 3. Student cannot delete active unsubmitted draft to fish for new questions
+    del_before = client.delete("/api/student/assessments/assess-1/draft", headers=headers)
+    assert del_before.status_code == 403
+
+    # 4. Student PUT /draft attempting to tamper with Q1's problem is blocked (server keeps locked Q1)
+    tampered_state = dict(db.drafts[0]["state"])
+    tampered_state["questionsState"][0]["problem"] = {"prompt": "TAMPERED QUESTION", "title": "Spoof"}
+    tampered_state["questionsState"][0]["completed"] = True
+    tampered_state["questionsState"][0]["attempted"] = True
+    tampered_state["questionsState"][0]["score"] = 0.0
+    tampered_state["questionsState"][1]["completed"] = True
+    tampered_state["questionsState"][1]["attempted"] = True
+    tampered_state["questionsState"][1]["score"] = 0.5
+    tampered_state["questionsState"][1]["stepAttemptStates"] = [
+        {"attemptsUsed": 1, "maxAttempts": 2, "resolved": True, "earnedCredit": True},
+        {"attemptsUsed": 2, "maxAttempts": 2, "resolved": True, "earnedCredit": False},
+    ]
+    tampered_state["questionsState"][1]["stageStates"] = [
+        {"disabled": True, "disabledStates": [True], "buttonDisabled": True, "className": "stage-box completed"},
+        {"disabled": True, "disabledStates": [True], "buttonDisabled": True, "className": "stage-box revealed", "status": "Incorrect — No attempts remaining"},
+    ]
+    tampered_state["responses"] = [
+        {"questionIndex": 1, "correct": False, "score": 0.0},
+        {"questionIndex": 2, "correct": False, "score": 0.5},
+    ]
+    put_res = client.put(
+        "/api/student/assessments/assess-1/draft",
+        headers=headers,
+        json={"state": tampered_state, "reset_version": "rev-1"},
+    )
+    assert put_res.status_code == 200, put_res.text
+    # Server preserved the original locked Q1 problem despite client tampering!
+    assert db.drafts[0]["state"]["questionsState"][0]["problem"]["prompt"] == q1_orig_prompt
+    assert db.drafts[0]["state"]["locked_problems"]["1"]["problem"]["prompt"] == q1_orig_prompt
+
+    # 5. Teacher views in-progress students & question statuses
+    live_res = client.get("/api/teacher/assessments/assess-1/in-progress", headers=headers)
+    assert live_res.status_code == 200, live_res.text
+    live_data = live_res.json()
+    assert live_data["server_drafts_available"] is True
+    assert len(live_data["drafts"]) == 1
+    assert live_data["drafts"][0]["student_name"] == "Ada Lovelace"
+    assert live_data["drafts"][0]["completed_count"] == 2
+    assert live_data["drafts"][0]["questions"][0]["status"] == "completed_incorrect"
+    assert live_data["drafts"][0]["questions"][1]["status"] == "completed_partial"
+
+    # 6. Teacher resets Q1 -> fresh locked problem for Q1, Q1 cleared, Q2 untouched, revision bumped
+    reset_res = client.post(
+        "/api/teacher/assessments/assess-1/students/student-1/reset-question",
+        headers=headers,
+        json={"question_index": 1},
+    )
+    assert reset_res.status_code == 200, reset_res.text
+    assert reset_res.json()["teacher_revision"] == 1
+    assert reset_res.json()["question"]["reset_count"] == 1
+    assert reset_res.json()["question"]["completed"] is False
+    # Q1 response removed; Q2 response & locked problem preserved!
+    assert db.drafts[0]["state"]["questionsState"][0]["completed"] is False
+    assert db.drafts[0]["state"]["questionsState"][1]["problem"]["prompt"] == q2_orig_prompt
+    assert [r["questionIndex"] for r in db.drafts[0]["state"]["responses"]] == [2]
+
+    # 7. Stale student PUT (with teacher_revision=0) returns 409 teacher_updated and does NOT clobber reset
+    stale_put = client.put(
+        "/api/student/assessments/assess-1/draft",
+        headers=headers,
+        json={"state": {**tampered_state, "teacher_revision": 0}, "reset_version": "rev-1"},
+    )
+    assert stale_put.status_code == 409
+    assert stale_put.json()["code"] == "teacher_updated"
+    assert stale_put.json()["teacher_revision"] == 1
+
+    # 8. Teacher grants +1 extra attempt on Q2 -> Q2 stays SAME problem, Step 1 stays credited/locked,
+    #    Step 2 gets maxAttempts=3 & unlocked, Q2 reopened!
+    extra_res = client.post(
+        "/api/teacher/assessments/assess-1/students/student-1/extra-attempt",
+        headers=headers,
+        json={"question_index": 2, "extra_attempts": 1},
+    )
+    assert extra_res.status_code == 200, extra_res.text
+    assert extra_res.json()["teacher_revision"] == 2
+    assert extra_res.json()["extra_attempts"] == 1
+    q2_after = db.drafts[0]["state"]["questionsState"][1]
+    assert q2_after["problem"]["prompt"] == q2_orig_prompt
+    assert q2_after["completed"] is False
+    assert q2_after["stepAttemptStates"][0]["earnedCredit"] is True
+    assert q2_after["stepAttemptStates"][0]["resolved"] is True
+    assert q2_after["stepAttemptStates"][1]["maxAttempts"] == 3
+    assert q2_after["stepAttemptStates"][1]["resolved"] is False
+    assert q2_after["stageStates"][1]["disabled"] is False
+    assert q2_after["stageStates"][1]["disabledStates"] == [False]
+    assert db.drafts[0]["state"]["responses"] == []
+
+    # 9. After submission exists, student draft deletion is allowed
+    db.submissions.append({"id": "sub-1", "assessment_id": "assess-1", "student_id": "student-1"})
+    del_after = client.delete("/api/student/assessments/assess-1/draft", headers=headers)
+    assert del_after.status_code == 200
+    assert del_after.json()["status"] == "deleted"
+
+
+def test_frontend_locked_draft_reconciliation_and_extra_attempts():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for app.js unit tests")
+
+    with open("app/static/app.js", encoding="utf-8") as fh:
+        app_js = fh.read()
+
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const src = fs.readFileSync(0, 'utf8');
+
+function sliceFn(startMarker, endMarker) {
+    const start = src.indexOf(startMarker);
+    assert(start >= 0, 'Missing ' + startMarker);
+    const end = src.indexOf(endMarker, start);
+    assert(end > start, 'Missing ' + endMarker);
+    return src.slice(start, end);
+}
+
+const lockHelpersCode = sliceFn('function applyLockedProblemsToTaskState(', 'function incompleteTestStorageKey(');
+const attemptsHelpersCode = sliceFn('function getTeacherExtraAttemptsForCurrentQuestion()', 'function isSelectDefinition(');
+
+const activeTaskState = {
+    active: true,
+    taskType: 'test',
+    currentIndex: 2,
+    frqRetryMode: 'one_shot',
+    currentBlock: { max_step_attempts: 2 },
+    teacher_question_overrides: { '2': { extra_attempts: 1 } }
+};
+
+const api = new Function(
+    'activeTaskState', 'getTaskProblemContext', 'getStageInputDefinitions', 'isSelectDefinition',
+    `${lockHelpersCode}\n${attemptsHelpersCode}
+     return { applyLockedProblemsToTaskState, pickNewerTestDraft, getTeacherExtraAttemptsForCurrentQuestion, getFrqMaxAttempts, getAllowedStepAttempts };`
+)(
+    activeTaskState,
+    (ts, qIdx) => ({ taskId: ts.taskId || 'a1', questionIndex: qIdx, topic: 'eda_graph_single', blockId: null, blockIndex: null }),
+    () => [{ id: 'x', type: 'number' }],
+    () => false
+);
+
+// 1. Server draft with higher teacher_revision wins even if local draft timestamp is newer
+const localNewer = {
+    taskId: 'a1',
+    teacher_revision: 0,
+    draftUpdatedAt: '2026-12-10T12:10:00Z',
+    questionsState: [{ problem: { prompt: 'OLD Q1' } }]
+};
+const serverReset = {
+    taskId: 'a1',
+    teacher_revision: 1,
+    draftUpdatedAt: '2026-12-10T12:05:00Z',
+    locked_problems: { '1': { problem: { prompt: 'FRESH TEACHER RESET Q1' } } },
+    questionsState: [{ problem: { prompt: 'FRESH TEACHER RESET Q1' } }]
+};
+const chosen1 = api.pickNewerTestDraft(localNewer, serverReset);
+assert.equal(chosen1.teacher_revision, 1);
+assert.equal(chosen1.questionsState[0].problem.prompt, 'FRESH TEACHER RESET Q1');
+
+// 2. When local answers are newer at SAME teacher_revision, server locked_problems still win
+const localTampered = {
+    taskId: 'a1',
+    teacher_revision: 1,
+    draftUpdatedAt: '2026-12-10T12:15:00Z',
+    questionsState: [{ problem: { prompt: 'LOCAL SPOOF Q1' }, answer: '42' }]
+};
+const chosen2 = api.pickNewerTestDraft(localTampered, serverReset);
+assert.equal(chosen2.questionsState[0].problem.prompt, 'FRESH TEACHER RESET Q1');
+assert.equal(chosen2.questionsState[0].answer, '42');
+
+// 3. Teacher extra attempts add cleanly to step and FRQ attempt limits
+assert.equal(api.getTeacherExtraAttemptsForCurrentQuestion(), 1);
+assert.equal(api.getAllowedStepAttempts({}), 3); // 2 configured + 1 teacher extra
+assert.equal(api.getFrqMaxAttempts(), 2);        // 1 one_shot + 1 teacher extra
+"""
+    result = subprocess.run(
+        [node, "-e", script],
+        input=app_js,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
 

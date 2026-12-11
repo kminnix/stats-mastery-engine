@@ -2101,7 +2101,13 @@
             if (!showArchivedAssessments && item.type === 'test') {
                 addActionButton(titleCell, '🩹 Corrections', 'btn-secondary btn-sm btn-icon-inline', 'Create test corrections', () => createTestCorrections(item.id, title));
             }
-            addActionButton(tr.querySelector('.results-cell'), 'Results', 'btn-primary btn-sm', '', () => viewAssessmentResults(item.id, title));
+            addActionButton(
+                tr.querySelector('.results-cell'),
+                item.type === 'test' ? 'Live & Results' : 'Results',
+                'btn-primary btn-sm',
+                item.type === 'test' ? 'View live in-progress students (reset question / extra attempt) and submitted results' : '',
+                () => viewAssessmentResults(item.id, title, item.type)
+            );
             addActionButton(tr.querySelector('.duplicate-cell'), '📋', 'btn-secondary btn-sm', 'Duplicate assignment', () => duplicateAssessment(item.id));
             if (!showArchivedAssessments) {
                 addActionButton(tr.querySelector('.archive-cell'), '🗑', 'btn-danger-subtle btn-sm', 'Move to Trash', () => archiveAssessment(item.id, title));
@@ -2516,16 +2522,258 @@
             if (tfoot) tfoot.appendChild(footerRow);
     }
 
-    async function viewAssessmentResults(assessmentId, title) {
+    let activeResultsModalContext = null;
+
+    function formatLiveQuestionStatus(status) {
+        const map = {
+            completed_correct: { label: 'Completed ✔', bg: '#dcfce7', fg: '#166534' },
+            completed_partial: { label: 'Partial ◐', bg: '#fef3c7', fg: '#92400e' },
+            completed_incorrect: { label: 'Incorrect ✘', bg: '#fee2e2', fg: '#991b1b' },
+            in_progress: { label: 'In Progress …', bg: '#dbeafe', fg: '#1e40af' },
+            locked_unattempted: { label: 'Locked (Not Started)', bg: '#f1f5f9', fg: '#475569' },
+            not_opened: { label: 'Not Opened', bg: '#f8fafc', fg: '#64748b' },
+        };
+        return map[status] || map.not_opened;
+    }
+
+    function setLiveManageStatus(message, isError = false) {
+        const banner = document.getElementById('live-manage-status');
+        if (!banner) return;
+        if (!message) {
+            banner.style.display = 'none';
+            banner.textContent = '';
+            return;
+        }
+        banner.style.display = 'block';
+        banner.style.background = isError ? '#fef2f2' : '#f0fdf4';
+        banner.style.borderColor = isError ? '#fecaca' : '#bbf7d0';
+        banner.style.color = isError ? '#991b1b' : '#166534';
+        banner.textContent = message;
+    }
+
+    async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = null) {
+        const section = document.getElementById('results-live-section');
+        const tbody = document.getElementById('results-live-tbody');
+        const countEl = document.getElementById('results-in-progress-count');
+        if (!section || !tbody) return;
+        tbody.innerHTML = '<tr><td colspan="4" style="color: #94a3b8; padding: 16px;">Loading live sessions...</td></tr>';
+
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/in-progress`,
+                { headers: getAuthHeaders() }
+            );
+            if (!res.ok) {
+                let detail = `Could not load in-progress students (${res.status}).`;
+                try {
+                    const errBody = await res.json();
+                    if (errBody?.detail) detail = errBody.detail;
+                } catch (_ignore) {}
+                throw new Error(detail);
+            }
+            const data = await res.json();
+            const drafts = Array.isArray(data.drafts) ? data.drafts : [];
+            if (countEl) countEl.textContent = String(drafts.length);
+            tbody.replaceChildren();
+
+            if (data.server_drafts_available === false) {
+                tbody.innerHTML = '<tr><td colspan="4" style="color: #92400e; background: #fffbeb; padding: 14px; text-align: left;">Server assessment drafts are not enabled in this database yet. Apply the <code>assessment_drafts</code> Supabase migrations to enable locked questions and live question resets / extra attempts.</td></tr>';
+                return;
+            }
+            if (drafts.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="4" style="color: #94a3b8; padding: 16px;">No students currently in progress.</td></tr>';
+                return;
+            }
+
+            drafts.forEach(draft => {
+                const row = document.createElement('tr');
+                const updatedDate = draft.updated_at ? new Date(draft.updated_at) : null;
+                const updatedText = updatedDate && !Number.isNaN(updatedDate.getTime())
+                    ? updatedDate.toLocaleString()
+                    : '—';
+                row.innerHTML = `
+                    <td class="col-left"><strong>${escapeHtml(draft.student_name || 'Unknown Student')}</strong></td>
+                    <td>${draft.completed_count} / ${draft.total_questions} completed</td>
+                    <td>${escapeHtml(updatedText)}</td>
+                    <td class="live-actions-cell"></td>
+                `;
+
+                const drawer = document.createElement('tr');
+                const initiallyOpen = expandedStudentId && String(expandedStudentId) === String(draft.student_id);
+                drawer.hidden = !initiallyOpen;
+                const cell = document.createElement('td');
+                cell.colSpan = 4;
+                cell.className = 'col-left';
+                cell.style.background = '#f8fafc';
+                cell.style.padding = '12px 14px';
+
+                const qTable = document.createElement('table');
+                qTable.style.width = '100%';
+                qTable.style.borderCollapse = 'collapse';
+                qTable.style.fontSize = '0.85rem';
+                qTable.innerHTML = `
+                    <thead>
+                        <tr style="border-bottom: 1px solid #cbd5e1; color: #475569;">
+                            <th style="text-align: left; padding: 6px 8px;">Question</th>
+                            <th style="text-align: left; padding: 6px 8px;">Status</th>
+                            <th style="text-align: left; padding: 6px 8px;">Attempts</th>
+                            <th style="text-align: right; padding: 6px 8px;">Teacher Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                `;
+                const qBody = qTable.querySelector('tbody');
+                (draft.questions || []).forEach(q => {
+                    const qRow = document.createElement('tr');
+                    qRow.style.borderBottom = '1px solid #e2e8f0';
+                    const stInfo = formatLiveQuestionStatus(q.status);
+                    const stepSummary = Array.isArray(q.steps) && q.steps.length
+                        ? q.steps.map(s => `S${s.step_num}: ${s.attempts_used}/${s.max_attempts}${s.earned_credit ? ' ✔' : s.resolved ? ' ✘' : ''}`).join(' · ')
+                        : (q.attempted ? '1 attempt' : '—');
+                    const extraTags = [];
+                    if (q.extra_attempts > 0) extraTags.push(`<span style="background:#e0f2fe;color:#0369a1;padding:1px 6px;border-radius:999px;font-size:0.75rem;margin-left:4px;">+${q.extra_attempts} extra</span>`);
+                    if (q.reset_count > 0) extraTags.push(`<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:999px;font-size:0.75rem;margin-left:4px;">Reset ×${q.reset_count}</span>`);
+
+                    qRow.innerHTML = `
+                        <td style="padding: 7px 8px;"><strong>Q${q.q_num}</strong>: ${escapeHtml(q.title || q.topic || 'Question')}${extraTags.join('')}</td>
+                        <td style="padding: 7px 8px;"><span style="background:${stInfo.bg};color:${stInfo.fg};padding:2px 8px;border-radius:999px;font-weight:600;font-size:0.76rem;white-space:nowrap;">${escapeHtml(stInfo.label)}</span></td>
+                        <td style="padding: 7px 8px; color: #475569;">${escapeHtml(stepSummary)}</td>
+                        <td class="q-action-cell" style="padding: 7px 8px; text-align: right; white-space: nowrap;"></td>
+                    `;
+
+                    const actionCell = qRow.querySelector('.q-action-cell');
+                    const extraBtn = document.createElement('button');
+                    extraBtn.type = 'button';
+                    extraBtn.className = 'btn-secondary btn-sm';
+                    extraBtn.textContent = '+1 Attempt';
+                    extraBtn.title = `Grant +1 extra attempt on Q${q.q_num} without changing the question or losing earned step credit`;
+                    extraBtn.addEventListener('click', () => grantStudentExtraAttempt(assessmentId, draft.student_id, draft.student_name, q.q_num, extraBtn));
+
+                    const resetBtn = document.createElement('button');
+                    resetBtn.type = 'button';
+                    resetBtn.className = 'btn-danger-subtle btn-sm';
+                    resetBtn.style.marginLeft = '6px';
+                    resetBtn.textContent = '↺ Reset Question';
+                    resetBtn.title = `Clear Q${q.q_num} and assign a fresh locked replacement problem`;
+                    resetBtn.addEventListener('click', () => resetStudentAssessmentQuestion(assessmentId, draft.student_id, draft.student_name, q.q_num, resetBtn));
+
+                    actionCell.append(extraBtn, resetBtn);
+                    qBody.appendChild(qRow);
+                });
+                cell.appendChild(qTable);
+                drawer.appendChild(cell);
+
+                const toggle = document.createElement('button');
+                toggle.type = 'button';
+                toggle.className = 'btn-secondary btn-sm';
+                toggle.textContent = initiallyOpen ? 'Hide Questions ▴' : 'Manage Questions ▾';
+                toggle.setAttribute('aria-expanded', String(Boolean(initiallyOpen)));
+                toggle.addEventListener('click', () => {
+                    drawer.hidden = !drawer.hidden;
+                    toggle.setAttribute('aria-expanded', String(!drawer.hidden));
+                    toggle.textContent = drawer.hidden ? 'Manage Questions ▾' : 'Hide Questions ▴';
+                });
+                row.querySelector('.live-actions-cell').appendChild(toggle);
+                tbody.appendChild(row);
+                tbody.appendChild(drawer);
+            });
+        } catch (error) {
+            console.error('Failed to load in-progress assessment drafts:', error);
+            tbody.innerHTML = `<tr><td colspan="4" style="color: #ef4444; padding: 16px;">${escapeHtml(error.message || 'Failed to load live sessions.')}</td></tr>`;
+        }
+    }
+
+    async function resetStudentAssessmentQuestion(assessmentId, studentId, studentName, qNum, buttonEl) {
+        const confirmed = confirm(
+            `Reset Q${qNum} for ${studentName}?\n\n` +
+            `This clears their answers on Q${qNum} and locks a brand-new replacement question. All other questions stay intact.`
+        );
+        if (!confirmed) return;
+        const origText = buttonEl.textContent;
+        buttonEl.disabled = true;
+        buttonEl.textContent = 'Resetting…';
+        setLiveManageStatus('');
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/reset-question`,
+                {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ question_index: qNum })
+                }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.detail || `Could not reset Q${qNum} (${res.status}).`);
+            setLiveManageStatus(`Reset Q${qNum} for ${studentName} with a fresh locked problem. They can click "Check updates" or refresh to load it.`);
+            await loadInProgressAssessmentDrafts(assessmentId, studentId);
+        } catch (error) {
+            setLiveManageStatus(error.message || `Could not reset Q${qNum}.`, true);
+            buttonEl.disabled = false;
+            buttonEl.textContent = origText;
+        }
+    }
+
+    async function grantStudentExtraAttempt(assessmentId, studentId, studentName, qNum, buttonEl) {
+        const confirmed = confirm(
+            `Grant +1 extra attempt on Q${qNum} for ${studentName}?\n\n` +
+            `The question stays the same and any already-correct steps keep their credit.`
+        );
+        if (!confirmed) return;
+        const origText = buttonEl.textContent;
+        buttonEl.disabled = true;
+        buttonEl.textContent = 'Saving…';
+        setLiveManageStatus('');
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/extra-attempt`,
+                {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ question_index: qNum, extra_attempts: 1 })
+                }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.detail || `Could not grant extra attempt (${res.status}).`);
+            setLiveManageStatus(`Granted +1 extra attempt on Q${qNum} for ${studentName}. They can click "Check updates" or refresh to continue.`);
+            await loadInProgressAssessmentDrafts(assessmentId, studentId);
+        } catch (error) {
+            setLiveManageStatus(error.message || 'Could not grant extra attempt.', true);
+            buttonEl.disabled = false;
+            buttonEl.textContent = origText;
+        }
+    }
+
+    function refreshResultsModal() {
+        if (!activeResultsModalContext) return;
+        viewAssessmentResults(
+            activeResultsModalContext.assessmentId,
+            activeResultsModalContext.title,
+            activeResultsModalContext.itemType
+        );
+    }
+
+    async function viewAssessmentResults(assessmentId, title, itemType = 'assignment') {
+        activeResultsModalContext = { assessmentId, title, itemType };
         const modal = document.getElementById('results-modal');
         const tbody = document.getElementById('results-tbody');
+        const liveSection = document.getElementById('results-live-section');
+        const liveBadge = document.getElementById('results-in-progress-badge');
         document.getElementById('results-modal-title').textContent = title
-            ? `${title} Results`
+            ? `${title} — ${itemType === 'test' ? 'Live & Results' : 'Results'}`
             : 'Assessment Results';
         document.getElementById('results-average-score').textContent = '—';
         document.getElementById('results-submission-count').textContent = '0';
+        const inProgressCount = document.getElementById('results-in-progress-count');
+        if (inProgressCount) inProgressCount.textContent = '0';
+        setLiveManageStatus('');
+        if (liveSection) liveSection.style.display = itemType === 'test' ? 'block' : 'none';
+        if (liveBadge) liveBadge.style.display = itemType === 'test' ? 'inline-flex' : 'none';
         tbody.innerHTML = '<tr><td colspan="4" style="color: #94a3b8; padding: 24px;">Loading results...</td></tr>';
         modal.style.display = 'flex';
+
+        if (itemType === 'test') {
+            loadInProgressAssessmentDrafts(assessmentId);
+        }
 
         try {
             const res = await fetch(
@@ -2666,15 +2914,40 @@
     </div>
 </dialog>
 <div id="results-modal" class="modal-overlay" style="display: none;">
-    <div class="modal-card">
+    <div class="modal-card" style="width: min(96vw, 940px);">
         <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px;">
             <h2 id="results-modal-title" style="margin: 0; font-size: 1.25rem; color: #1e293b;">Assessment Results</h2>
-            <button class="btn-secondary" type="button" onclick="closeResultsModal()">Close</button>
+            <div style="display: flex; gap: 8px;">
+                <button class="btn-secondary" type="button" onclick="refreshResultsModal()">↻ Refresh</button>
+                <button class="btn-secondary" type="button" onclick="closeResultsModal()">Close</button>
+            </div>
         </div>
         <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px;">
+            <span class="badge-streak" id="results-in-progress-badge" style="display: none;">In Progress: <strong id="results-in-progress-count">0</strong></span>
             <span class="badge-streak">Average Score: <strong id="results-average-score">—</strong></span>
             <span class="badge-streak">Submissions: <strong id="results-submission-count">0</strong></span>
         </div>
+        <div id="results-live-section" style="display: none; margin-bottom: 22px;">
+            <h3 style="margin: 0 0 6px; font-size: 1rem; color: #1e293b;">In-Progress Students (Locked Questions &amp; Live Overrides)</h3>
+            <p style="margin: 0 0 10px; font-size: 0.85rem; color: #64748b;">
+                Questions lock automatically once a student starts. Expand a student to reset a single question or grant an extra attempt if an issue occurs.
+            </p>
+            <div id="live-manage-status" role="status" style="display: none; padding: 10px 12px; border: 1px solid #bbf7d0; border-radius: 8px; margin-bottom: 10px; font-size: 0.86rem;"></div>
+            <table class="data-table" id="results-live-table">
+                <thead>
+                    <tr>
+                        <th class="col-left">Student Name</th>
+                        <th>Progress</th>
+                        <th>Last Saved</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="results-live-tbody">
+                    <tr><td colspan="4" style="color: #94a3b8; padding: 16px;">No students currently in progress.</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <h3 style="margin: 0 0 8px; font-size: 1rem; color: #1e293b;">Submitted Results</h3>
         <table class="data-table" id="results-table">
             <thead>
                 <tr>

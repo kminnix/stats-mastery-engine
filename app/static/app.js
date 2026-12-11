@@ -1083,6 +1083,9 @@ function updateTaskRunnerUI() {
                         ? '☁️ Saving progress…'
                         : '💾 Progress saved in this browser on this device.';
             badges.push(`<span class="badge" id="test-draft-sync-badge">${syncLabel}</span>`);
+            if (!activeTaskState.isPreview) {
+                badges.push('<button type="button" id="btn-sync-teacher-updates" class="btn-secondary" style="font-size:0.75rem;padding:2px 8px;" onclick="syncServerAssessmentDraft(true)" title="Check for teacher question resets or extra attempts">↻ Check updates</button>');
+            }
         }
         if (activeTaskState.taskType === 'test_correction') {
             const scopeLabel = activeTaskState.correctionsScope === 'full_questions'
@@ -1896,6 +1899,9 @@ async function startStudentTask(task) {
     };
     activeTaskState.questionsState = new Array(activeTaskState.totalQuestions).fill(null);
     activeTaskState.masteryAttemptsByBlock = {};
+    activeTaskState.teacher_revision = 0;
+    activeTaskState.teacher_question_overrides = {};
+    activeTaskState.locked_problems = {};
     testDraftSyncStatus = 'local';
     try {
         if (isTest && task.status !== 'submitted' && task.status !== 'completed') {
@@ -1937,8 +1943,28 @@ async function startStudentTask(task) {
                     isVerifying: false,
                     examCompleted: false,
                     defaultNotation: task.default_notation,
-                    isPreview: task.status === 'preview'
+                    isPreview: task.status === 'preview',
+                    teacher_revision: Number(chosen.teacher_revision || 0),
+                    teacher_question_overrides: chosen.teacher_question_overrides || {},
+                    locked_problems: chosen.locked_problems || {}
                 };
+            }
+            if (!activeTaskState.isPreview && currentSession?.access_token) {
+                const lockedResult = await lockAssessmentQuestionsOnServer(activeTaskState.taskId, activeTaskState);
+                if (lockedResult?.serverAvailable) testDraftSyncStatus = 'cloud';
+                if (lockedResult?.lockedProblems) {
+                    applyLockedProblemsToTaskState(activeTaskState, lockedResult.lockedProblems);
+                    if (Number.isFinite(lockedResult.teacherRevision)) {
+                        activeTaskState.teacher_revision = Math.max(
+                            Number(activeTaskState.teacher_revision || 0),
+                            lockedResult.teacherRevision
+                        );
+                    }
+                    if (lockedResult.teacherQuestionOverrides) {
+                        activeTaskState.teacher_question_overrides = lockedResult.teacherQuestionOverrides;
+                    }
+                    saveTestDraftLocally();
+                }
             }
         }
     } catch (error) {
@@ -2020,12 +2046,62 @@ function isValidSavedTestDraft(saved, expectedTaskState) {
             ));
 }
 
+function applyLockedProblemsToTaskState(taskState, lockedProblems) {
+    if (!taskState || !lockedProblems || typeof lockedProblems !== 'object') return;
+    if (!Array.isArray(taskState.questionsState)) {
+        taskState.questionsState = new Array(taskState.totalQuestions || 0).fill(null);
+    }
+    taskState.locked_problems = {
+        ...(taskState.locked_problems || {}),
+        ...lockedProblems
+    };
+    Object.entries(lockedProblems).forEach(([key, entry]) => {
+        const idx = parseInt(key, 10) - 1;
+        if (!Number.isInteger(idx) || idx < 0 || idx >= taskState.questionsState.length) return;
+        if (!entry?.problem) return;
+        const expectedContext = entry.problemContext || getTaskProblemContext(taskState, idx + 1);
+        const existing = taskState.questionsState[idx];
+        if (existing && typeof existing === 'object') {
+            existing.problem = entry.problem;
+            if (expectedContext) existing.problemContext = expectedContext;
+        } else {
+            taskState.questionsState[idx] = {
+                problem: entry.problem,
+                problemContext: expectedContext,
+                attempted: false,
+                completed: false,
+                correct: null,
+                stageInputs: [],
+                stepAttemptStates: [],
+                stageStates: []
+            };
+        }
+    });
+}
+
 function pickNewerTestDraft(localDraft, serverDraft) {
     if (!localDraft) return serverDraft || null;
     if (!serverDraft) return localDraft;
+    const localRev = Number(localDraft.teacher_revision || 0);
+    const serverRev = Number(serverDraft.teacher_revision || 0);
+    if (serverRev > localRev) return serverDraft;
     const localTime = Date.parse(localDraft.draftUpdatedAt || '') || 0;
     const serverTime = Date.parse(serverDraft.draftUpdatedAt || '') || 0;
-    return serverTime >= localTime ? serverDraft : localDraft;
+    if (serverTime >= localTime) return serverDraft;
+    const merged = {
+        ...localDraft,
+        teacher_revision: Math.max(localRev, serverRev),
+        teacher_question_overrides: serverDraft.teacher_question_overrides || localDraft.teacher_question_overrides || {},
+        locked_problems: {
+            ...(localDraft.locked_problems || {}),
+            ...(serverDraft.locked_problems || {})
+        },
+        questionsState: Array.isArray(localDraft.questionsState) ? localDraft.questionsState.map(q => (q ? { ...q } : q)) : []
+    };
+    if (serverDraft.locked_problems) {
+        applyLockedProblemsToTaskState(merged, serverDraft.locked_problems);
+    }
+    return merged;
 }
 
 function incompleteTestStorageKey(taskState) {
@@ -2054,6 +2130,111 @@ async function fetchServerTestDraft(assessmentId) {
         return { draft: null, serverAvailable: false };
     }
 }
+
+async function lockAssessmentQuestionsOnServer(assessmentId, initialState) {
+    if (!currentSession?.access_token || !assessmentId) {
+        return { lockedProblems: null, serverAvailable: false };
+    }
+    try {
+        const response = await fetch(`/api/student/assessments/${encodeURIComponent(assessmentId)}/lock-questions`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${currentSession.access_token}`
+            },
+            body: JSON.stringify({
+                reset_version: initialState?.resetVersion ?? null,
+                initial_state: initialState || null
+            })
+        });
+        if (!response.ok) return { lockedProblems: null, serverAvailable: false };
+        const result = await response.json();
+        return {
+            draft: result.draft || null,
+            lockedProblems: result.locked_problems || null,
+            teacherRevision: Number(result.teacher_revision || 0),
+            teacherQuestionOverrides: result.teacher_question_overrides || {},
+            serverAvailable: result.server_drafts_available !== false
+        };
+    } catch (error) {
+        console.warn('Could not lock assessment questions on server:', error);
+        return { lockedProblems: null, serverAvailable: false };
+    }
+}
+
+async function applyTeacherAssessmentUpdate(serverDraftRow) {
+    if (!serverDraftRow?.state || !activeTaskState.active || activeTaskState.taskType !== 'test') return false;
+    const serverState = serverDraftRow.state;
+    const keepIndex = Math.min(
+        Math.max(1, activeTaskState.currentIndex || 1),
+        serverState.totalQuestions || activeTaskState.totalQuestions || 1
+    );
+    activeTaskState = {
+        ...activeTaskState,
+        ...serverState,
+        active: true,
+        currentIndex: keepIndex,
+        isSubmitting: false,
+        isVerifying: false,
+        examCompleted: false,
+        isPreview: activeTaskState.isPreview,
+        defaultNotation: activeTaskState.defaultNotation,
+        toolPolicy: activeTaskState.toolPolicy,
+        allowTutor: activeTaskState.allowTutor,
+        draftUpdatedAt: serverDraftRow.updated_at || serverState.draftUpdatedAt || new Date().toISOString()
+    };
+    if (activeTaskState.locked_problems) {
+        applyLockedProblemsToTaskState(activeTaskState, activeTaskState.locked_problems);
+    }
+    saveTestDraftLocally();
+    testDraftSyncStatus = 'cloud';
+    await loadTaskQuestion(activeTaskState.currentIndex);
+    const feedback = document.getElementById('feedback-banner');
+    if (feedback) {
+        feedback.style.display = 'block';
+        feedback.className = 'banner';
+        feedback.textContent = 'Your teacher updated this assessment (question reset or extra attempt). Your view has been refreshed.';
+    }
+    persistActiveSession();
+    return true;
+}
+
+async function syncServerAssessmentDraft(manual = false) {
+    if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.isPreview || activeTaskState.examCompleted) {
+        return false;
+    }
+    if (!currentSession?.access_token) return false;
+    const syncBtn = document.getElementById('btn-sync-teacher-updates');
+    if (manual && syncBtn) {
+        syncBtn.disabled = true;
+        syncBtn.textContent = '↻ Checking…';
+    }
+    try {
+        const result = await fetchServerTestDraft(activeTaskState.taskId);
+        if (result.serverAvailable) {
+            testDraftSyncStatus = 'cloud';
+            updateTestDraftSyncBadge();
+        }
+        const serverState = result.draft?.state;
+        const serverRev = Number(serverState?.teacher_revision || 0);
+        const localRev = Number(activeTaskState.teacher_revision || 0);
+        if (serverState && serverRev > localRev) {
+            await applyTeacherAssessmentUpdate(result.draft);
+            return true;
+        }
+        if (manual && syncBtn) {
+            syncBtn.textContent = '✓ Up to date';
+            setTimeout(() => {
+                const btn = document.getElementById('btn-sync-teacher-updates');
+                if (btn) btn.textContent = '↻ Check updates';
+            }, 1500);
+        }
+        return false;
+    } finally {
+        if (manual && syncBtn) syncBtn.disabled = false;
+    }
+}
+window.syncServerAssessmentDraft = syncServerAssessmentDraft;
 
 function saveTestDraftLocally() {
     if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.examCompleted) return false;
@@ -2086,12 +2267,27 @@ async function saveTestDraftToServer() {
                 reset_version: activeTaskState.resetVersion
             })
         });
+        if (response.status === 409) {
+            try {
+                const conflict = await response.json();
+                if (conflict?.code === 'teacher_updated' && conflict.draft?.state) {
+                    await applyTeacherAssessmentUpdate(conflict.draft);
+                    return true;
+                }
+            } catch (_ignore) {}
+            testDraftSyncStatus = 'local';
+            updateTestDraftSyncBadge();
+            return false;
+        }
         if (!response.ok) {
             testDraftSyncStatus = 'local';
             updateTestDraftSyncBadge();
             return false;
         }
         const result = await response.json();
+        if (Number.isFinite(result.teacher_revision)) {
+            activeTaskState.teacher_revision = result.teacher_revision;
+        }
         if (result.updated_at) {
             activeTaskState.draftUpdatedAt = result.updated_at;
             try {
@@ -3960,21 +4156,30 @@ function updateAttemptsBadge(el, used, max) {
     el.classList.toggle('attempts-badge-empty', remaining === 0);
 }
 
+function getTeacherExtraAttemptsForCurrentQuestion() {
+    if (!activeTaskState.active || activeTaskState.taskType !== 'test') return 0;
+    const override = activeTaskState.teacher_question_overrides?.[String(activeTaskState.currentIndex)];
+    const extra = Number(override?.extra_attempts || 0);
+    return Number.isInteger(extra) && extra > 0 ? extra : 0;
+}
+
 function getFrqMaxAttempts() {
-    return activeTaskState.active && activeTaskState.frqRetryMode === 'one_shot' ? 1 : 2;
+    const base = activeTaskState.active && activeTaskState.frqRetryMode === 'one_shot' ? 1 : 2;
+    return base + getTeacherExtraAttemptsForCurrentQuestion();
 }
 
 function getAllowedStepAttempts(step) {
+    const extra = getTeacherExtraAttemptsForCurrentQuestion();
     const configuredLimit = Number(activeTaskState.currentBlock?.max_step_attempts);
     if (Number.isInteger(configuredLimit) && configuredLimit >= 1 && configuredLimit <= 5) {
-        return configuredLimit;
+        return configuredLimit + extra;
     }
     const definitions = getStageInputDefinitions(step);
     const mcCount = definitions.filter(isSelectDefinition).length;
     const numCount = definitions.length - mcCount;
-    if (mcCount && numCount) return 3;
-    if (mcCount) return mcCount >= 3 ? 2 : 1;
-    return 2;
+    if (mcCount && numCount) return 3 + extra;
+    if (mcCount) return (mcCount >= 3 ? 2 : 1) + extra;
+    return 2 + extra;
 }
 
 function isSelectDefinition(definition) {
@@ -6210,7 +6415,7 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
         return;
     }
 
-    activeTaskState.responses.push({
+    const responseEntry = {
         questionIndex: activeTaskState.currentIndex,
         prompt: currentProblem.prompt,
         correct: Boolean(isSuccess),
@@ -6224,7 +6429,13 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
         ),
         blockId: completedQuestion?.blockId || null,
         phase: completedQuestion?.phase || null
-    });
+    };
+    const existingRespIdx = activeTaskState.responses.findIndex(r => r && r.questionIndex === activeTaskState.currentIndex);
+    if (existingRespIdx >= 0) {
+        activeTaskState.responses[existingRespIdx] = responseEntry;
+    } else {
+        activeTaskState.responses.push(responseEntry);
+    }
     if (questionState) {
         questionState.attempted = true;
         questionState.completed = true;
@@ -6232,8 +6443,11 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
         questionState.score = questionScore;
         questionState.answer = answer;
     }
-    if (isSuccess) activeTaskState.correctCount += 1;
-    activeTaskState.earnedPoints += questionScore;
+    activeTaskState.correctCount = activeTaskState.responses.filter(r => r && r.correct).length;
+    activeTaskState.earnedPoints = activeTaskState.responses.reduce(
+        (sum, r) => sum + (Number.isFinite(r?.score) ? r.score : r?.correct ? 1 : 0),
+        0
+    );
     if (completedQuestion?.blockId) {
         const blockIndex = completedQuestion.blockIndex;
         const blockState = activeTaskState.blockStates[blockIndex];
@@ -6455,6 +6669,12 @@ async function initApp() {
                 captureTaskQuestionState();
                 saveTestDraftLocally();
             }
+        }
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && activeTaskState.active &&
+            activeTaskState.taskType === 'test' && !activeTaskState.isPreview && !activeTaskState.examCompleted) {
+            syncServerAssessmentDraft(false);
         }
     });
 
