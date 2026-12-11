@@ -304,7 +304,17 @@
     let expandedStudentId = null;
     let openPreviewKeys = new Set();
     let autoRefreshTimer = null;
+    let currentTimeLimitMinutes = null;
     const AUTO_REFRESH_MS = 15000;
+
+    function formatRemainingClock(totalSeconds) {
+        const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+        const hours = Math.floor(secs / 3600);
+        const mins = Math.floor((secs % 3600) / 60);
+        const rem = secs % 60;
+        const pad = n => String(n).padStart(2, '0');
+        return hours > 0 ? `${hours}:${pad(mins)}:${pad(rem)}` : `${mins}:${pad(rem)}`;
+    }
 
     function escapeHtml(text) {
         const div = document.createElement('div');
@@ -354,9 +364,10 @@
         }
     }
 
-    function updateHeaderMeta(title, itemType) {
+    function updateHeaderMeta(title, itemType, timeLimitMinutes = currentTimeLimitMinutes) {
         if (title) currentTitle = title;
         if (itemType) currentItemType = itemType;
+        if (timeLimitMinutes !== undefined) currentTimeLimitMinutes = timeLimitMinutes;
         const displayTitle = currentTitle || 'Live & Results';
         document.title = `${displayTitle} — Live & Results`;
         const titleEl = document.getElementById('live-page-title');
@@ -367,7 +378,9 @@
             badge.style.display = 'inline-flex';
             if (currentItemType === 'test') {
                 badge.className = 'badge-type badge-type-test';
-                badge.textContent = 'Assessment';
+                badge.textContent = currentTimeLimitMinutes
+                    ? `Assessment · ⏱ ${currentTimeLimitMinutes} min limit`
+                    : 'Assessment';
             } else if (currentItemType === 'test_correction') {
                 badge.className = 'badge-type badge-type-correction';
                 badge.textContent = 'Test Corrections';
@@ -445,12 +458,22 @@
             const currentPill = totalQ > 0
                 ? `<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-size:0.76rem;font-weight:700;margin-left:8px;white-space:nowrap;">On Q${currentQNum}</span>`
                 : '';
+            let timerPill = '';
+            if (draft.timer) {
+                const t = draft.timer;
+                const rem = Number(t.remaining_seconds || 0);
+                const bg = t.expired ? '#fee2e2' : rem <= 300 ? '#fef3c7' : '#f1f5f9';
+                const fg = t.expired ? '#991b1b' : rem <= 300 ? '#92400e' : '#334155';
+                const extraTag = t.extra_time_minutes > 0 ? ` (+${t.extra_time_minutes}m)` : '';
+                const label = t.expired ? `⏱ Time up${extraTag}` : `⏱ ${formatRemainingClock(rem)} left${extraTag}`;
+                timerPill = `<span style="background:${bg};color:${fg};padding:2px 8px;border-radius:999px;font-size:0.76rem;font-weight:700;margin-left:6px;white-space:nowrap;">${escapeHtml(label)}</span>`;
+            }
 
             row.innerHTML = `
                 <td class="col-left"><strong>${escapeHtml(draft.student_name || 'Unknown Student')}</strong></td>
                 <td>
                     <span class="progress-track-inline" aria-hidden="true"><span class="progress-fill-inline" style="width:${pct}%;"></span></span>
-                    <span>${completedQ} / ${totalQ} completed</span>${currentPill}
+                    <span>${completedQ} / ${totalQ} completed</span>${currentPill}${timerPill}
                 </td>
                 <td>${escapeHtml(updatedText)}</td>
                 <td class="live-actions-cell" style="white-space: nowrap;"></td>
@@ -583,6 +606,17 @@
                     }
                 });
                 actionsCell.appendChild(quickViewBtn);
+            }
+
+            if (currentItemType === 'test' && (currentTimeLimitMinutes || draft.timer)) {
+                const extraTimeBtn = document.createElement('button');
+                extraTimeBtn.type = 'button';
+                extraTimeBtn.className = 'btn-secondary btn-sm';
+                extraTimeBtn.style.marginRight = '6px';
+                extraTimeBtn.textContent = '⏱ +Time';
+                extraTimeBtn.title = `Grant additional minutes to ${draft.student_name} (e.g., IEP/504 accommodation)`;
+                extraTimeBtn.addEventListener('click', () => grantStudentExtraTime(draft.student_id, draft.student_name, extraTimeBtn));
+                actionsCell.appendChild(extraTimeBtn);
             }
 
             actionsCell.appendChild(toggle);
@@ -928,6 +962,41 @@
         }
     }
 
+    async function grantStudentExtraTime(studentId, studentName, buttonEl) {
+        const raw = prompt(
+            `How many extra minutes would you like to add for ${studentName}? (1–240)`,
+            '15'
+        );
+        if (raw === null) return;
+        const minutes = parseInt(String(raw).trim(), 10);
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) {
+            setLiveManageStatus('Enter a whole number of minutes between 1 and 240.', true);
+            return;
+        }
+        const origText = buttonEl.textContent;
+        buttonEl.disabled = true;
+        buttonEl.textContent = 'Saving…';
+        setLiveManageStatus('');
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/students/${encodeURIComponent(studentId)}/extra-time`,
+                {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ minutes })
+                }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.detail || `Could not grant extra time (${res.status}).`);
+            setLiveManageStatus(`Added +${minutes} minute${minutes === 1 ? '' : 's'} for ${studentName}. Their countdown will update automatically within ~15s.`);
+            await loadInProgress();
+        } catch (error) {
+            setLiveManageStatus(error.message || 'Could not grant extra time.', true);
+            buttonEl.disabled = false;
+            buttonEl.textContent = origText;
+        }
+    }
+
     async function loadInProgress() {
         const res = await fetch(
             `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/in-progress`,
@@ -937,7 +1006,11 @@
         if (!res.ok) throw new Error(data.detail || `Could not load in-progress students (${res.status}).`);
         serverDraftsAvailable = data.server_drafts_available !== false;
         cachedDrafts = Array.isArray(data.drafts) ? data.drafts : [];
-        updateHeaderMeta(data.assessment_title || currentTitle, data.task_type || currentItemType);
+        updateHeaderMeta(
+            data.assessment_title || currentTitle,
+            data.task_type || currentItemType,
+            data.time_limit_minutes ?? null
+        );
         renderInProgressTable();
     }
 

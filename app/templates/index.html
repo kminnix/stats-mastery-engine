@@ -122,6 +122,29 @@
         }
         #task-title-display { font-weight: 700; color: #1e293b; }
         #task-progress-display { font-size: 0.85rem; }
+        .assessment-timer-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 0.84rem;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            background: #dbeafe;
+            color: #1e40af;
+            border: 1px solid #93c5fd;
+        }
+        .assessment-timer-pill.timer-warning {
+            background: #fef3c7;
+            color: #92400e;
+            border-color: #f59e0b;
+        }
+        .assessment-timer-pill.timer-critical {
+            background: #fee2e2;
+            color: #991b1b;
+            border-color: #ef4444;
+        }
         .btn-subtle {
             padding: 6px 10px;
             border: 1px solid #cbd5e1;
@@ -232,6 +255,7 @@
                             <div class="task-runner-heading">
                                 <span id="task-title-display" style="font-weight: 700; color: #1e293b;"></span>
                                 <span id="task-progress-display" class="badge">Question 1 of N</span>
+                                <span id="assessment-timer-pill" class="assessment-timer-pill" hidden></span>
                                 <span id="task-mode-badges" style="display: inline-flex; flex-wrap: wrap; gap: 6px;"></span>
                             </div>
                             <div class="task-progress-track" role="progressbar" aria-label="Task progress" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0">
@@ -398,6 +422,20 @@
             const title = document.createElement('strong');
             title.textContent = task.title || 'Assigned Task';
             heading.append(typeBadge, title);
+            if (type === 'test' && task.config?.time_limit_minutes) {
+                const timeBadge = document.createElement('span');
+                timeBadge.className = 'task-badge';
+                timeBadge.style.cssText = 'background: #eff6ff; color: #1d4ed8; margin-left: 6px;';
+                timeBadge.textContent = `⏱ ${task.config.time_limit_minutes} min`;
+                heading.appendChild(timeBadge);
+            }
+            if (type === 'test' && task.requires_access_code && !task.access_unlocked) {
+                const pinBadge = document.createElement('span');
+                pinBadge.className = 'task-badge';
+                pinBadge.style.cssText = 'background: #fef3c7; color: #92400e; margin-left: 6px;';
+                pinBadge.textContent = '🔒 PIN';
+                heading.appendChild(pinBadge);
+            }
             if (type === 'test_correction' && task.perfect_on_parent) {
                 const perfect = document.createElement('span');
                 perfect.className = 'task-badge';

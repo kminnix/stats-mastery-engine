@@ -6,6 +6,7 @@ import ast
 import math
 import re
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -88,8 +89,10 @@ def sanitize_draft_for_student_test(row: Optional[Dict[str, Any]]) -> Optional[D
     if not isinstance(state, dict):
         return out
 
-    # Never expose internal server-side grade ledger or raw answer keys.
+    # Never expose internal server-side grade ledger, timer fields, or raw answer keys.
     state.pop("_server_grades", None)
+    state.pop("_started_at", None)
+    state.pop("_extra_time_minutes", None)
 
     locked = state.get("locked_problems")
     if isinstance(locked, dict):
@@ -418,3 +421,78 @@ def compute_server_assessment_score(state: Dict[str, Any], total_questions: int)
     score_pct = int(round((earned / total_questions) * 100.0))
     score_pct = max(0, min(100, score_pct))
     return score_pct, earned
+
+
+def _parse_iso_utc(raw: Any) -> Optional[datetime]:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def compute_assessment_timer(
+    task: Optional[Dict[str, Any]],
+    state: Optional[Dict[str, Any]],
+    *,
+    now: Optional[datetime] = None,
+    grace_seconds: int = 15,
+) -> Optional[Dict[str, Any]]:
+    """Compute server-authoritative countdown state for a timed Assessment (type == 'test')."""
+    if not isinstance(task, dict) or task.get("type") != "test":
+        return None
+    config = task.get("config") if isinstance(task.get("config"), dict) else {}
+    raw_limit = config.get("time_limit_minutes")
+    if raw_limit is None or raw_limit == "":
+        return None
+    try:
+        base_minutes = int(raw_limit)
+    except (TypeError, ValueError):
+        return None
+    if base_minutes <= 0:
+        return None
+
+    now_dt = now.astimezone(timezone.utc) if isinstance(now, datetime) else datetime.now(timezone.utc)
+    state_dict = state if isinstance(state, dict) else {}
+    try:
+        extra_minutes = max(0, int(state_dict.get("_extra_time_minutes") or 0))
+    except (TypeError, ValueError):
+        extra_minutes = 0
+    total_minutes = base_minutes + extra_minutes
+    started_dt = _parse_iso_utc(state_dict.get("_started_at"))
+
+    if started_dt is None:
+        return {
+            "time_limit_minutes": base_minutes,
+            "extra_time_minutes": extra_minutes,
+            "total_limit_minutes": total_minutes,
+            "started_at": None,
+            "expires_at": None,
+            "remaining_seconds": total_minutes * 60,
+            "expired": False,
+            "hard_expired": False,
+            "server_now": now_dt.isoformat(),
+        }
+
+    expires_dt = started_dt + timedelta(minutes=total_minutes)
+    delta_seconds = (expires_dt - now_dt).total_seconds()
+    remaining_seconds = max(0, int(math.ceil(delta_seconds)))
+    return {
+        "time_limit_minutes": base_minutes,
+        "extra_time_minutes": extra_minutes,
+        "total_limit_minutes": total_minutes,
+        "started_at": started_dt.isoformat(),
+        "expires_at": expires_dt.isoformat(),
+        "remaining_seconds": remaining_seconds,
+        "expired": delta_seconds <= 0,
+        "hard_expired": delta_seconds < -max(0, int(grace_seconds)),
+        "server_now": now_dt.isoformat(),
+    }
+

@@ -49,6 +49,7 @@ from app.engine.inference_drills import (
 )
 from app.engine.frq_inference import FRQ_TOPICS, evaluate_full_frq, generate_frq_problem
 from app.engine.assessment_grading import (
+    compute_assessment_timer,
     compute_server_assessment_score,
     evaluate_student_numeric_input,
     get_allowed_step_attempts,
@@ -67,7 +68,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "252"
+STATIC_VERSION = "253"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -250,6 +251,9 @@ class TeacherQuestionResetRequest(BaseModel):
 class TeacherExtraAttemptRequest(BaseModel):
     question_index: int = Field(ge=1, le=200)
     extra_attempts: int = Field(default=1, ge=1, le=5)
+
+class TeacherExtraTimeRequest(BaseModel):
+    minutes: int = Field(default=15, ge=1, le=240)
 
 class TestUnlockRequest(BaseModel):
     access_code: str = Field(max_length=200)
@@ -2975,11 +2979,25 @@ def _prepare_access_code(config: Dict[str, Any], assessment_type: str) -> Dict[s
     result = dict(config)
     if assessment_type != "test":
         result.pop("access_code", None)
+        result.pop("time_limit_minutes", None)
         return result
     code = result.get("access_code")
     if code is not None and (not isinstance(code, str) or len(code) > 200):
         raise HTTPException(status_code=422, detail="Test access code must be a string of at most 200 characters.")
     result["access_code"] = (code.strip() or None) if code is not None else None
+    raw_limit = result.get("time_limit_minutes")
+    if raw_limit is None or raw_limit == "":
+        result["time_limit_minutes"] = None
+    else:
+        if isinstance(raw_limit, bool):
+            raise HTTPException(status_code=422, detail="Time limit must be a whole number of minutes between 1 and 480.")
+        try:
+            limit_num = float(raw_limit)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Time limit must be a whole number of minutes between 1 and 480.") from exc
+        if not math.isfinite(limit_num) or limit_num != int(limit_num) or not (1 <= int(limit_num) <= 480):
+            raise HTTPException(status_code=422, detail="Time limit must be a whole number of minutes between 1 and 480.")
+        result["time_limit_minutes"] = int(limit_num)
     return result
 
 
@@ -3786,6 +3804,7 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
     server_graded = False
     server_earned_points: Optional[float] = None
     server_total_questions: Optional[int] = None
+    submission_time_expired = False
     if task.get("type") == "test":
         try:
             draft_res = (
@@ -3802,6 +3821,9 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
                 and isinstance(draft_row.get("state"), dict)
             ):
                 draft_state = draft_row["state"]
+                timer_info = compute_assessment_timer(task, draft_state)
+                if timer_info and timer_info.get("expired"):
+                    submission_time_expired = True
                 locked_map = _extract_locked_problems(draft_state)
                 if locked_map:
                     default_notation = _get_class_default_notation(db, task.get("class_id"))
@@ -3823,6 +3845,8 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
         details["server_graded"] = True
         details["server_earned_points"] = round(float(server_earned_points or 0.0), 4)
         details["server_total_questions"] = server_total_questions
+    if submission_time_expired:
+        details["time_expired"] = True
 
     try:
         db.rpc("submit_assessment_with_details", {
@@ -4110,6 +4134,14 @@ def _merge_locked_draft_state(
             merged["_server_grades"] = deepcopy(existing_state["_server_grades"])
         else:
             merged.pop("_server_grades", None)
+        if existing_state.get("_started_at"):
+            merged["_started_at"] = existing_state["_started_at"]
+        else:
+            merged.pop("_started_at", None)
+        if existing_state.get("_extra_time_minutes"):
+            merged["_extra_time_minutes"] = int(existing_state["_extra_time_minutes"])
+        else:
+            merged.pop("_extra_time_minutes", None)
     else:
         merged["teacher_revision"] = int(merged.get("teacher_revision") or 0)
         merged["teacher_question_overrides"] = (
@@ -4118,6 +4150,8 @@ def _merge_locked_draft_state(
             else {}
         )
         merged.pop("_server_grades", None)
+        merged.pop("_started_at", None)
+        merged.pop("_extra_time_minutes", None)
     return merged
 
 
@@ -4322,8 +4356,9 @@ async def get_student_assessment_draft(assessment_id: str, authorization: Option
         except Exception:
             pass
         return {"draft": None, "server_drafts_available": True}
+    timer_info = compute_assessment_timer(task, row.get("state"))
     out_row = sanitize_draft_for_student_test(row) if task.get("type") == "test" else row
-    return {"draft": out_row, "server_drafts_available": True}
+    return {"draft": out_row, "timer": timer_info, "server_drafts_available": True}
 
 
 @app.post("/api/student/assessments/{assessment_id}/lock-questions")
@@ -4426,6 +4461,11 @@ async def lock_student_assessment_questions(
     state["teacher_revision"] = int(state.get("teacher_revision") or 0)
     if not isinstance(state.get("teacher_question_overrides"), dict):
         state["teacher_question_overrides"] = {}
+    started_stamped = False
+    if task.get("type") == "test" and not state.get("_started_at"):
+        state["_started_at"] = datetime.now(timezone.utc).isoformat()
+        started_stamped = True
+    timer_info = compute_assessment_timer(task, state)
 
     if not server_drafts_available:
         return {
@@ -4433,11 +4473,12 @@ async def lock_student_assessment_questions(
             "locked_problems": locked,
             "teacher_revision": state["teacher_revision"],
             "teacher_question_overrides": state["teacher_question_overrides"],
+            "timer": timer_info,
             "server_drafts_available": False,
         }
 
     updated_at = (existing_row or {}).get("updated_at") or datetime.now(timezone.utc).isoformat()
-    if existing_row is None or generated_any:
+    if existing_row is None or generated_any or started_stamped:
         updated_at = datetime.now(timezone.utc).isoformat()
         state["draftUpdatedAt"] = updated_at
         payload = {
@@ -4456,6 +4497,7 @@ async def lock_student_assessment_questions(
                     "locked_problems": locked,
                     "teacher_revision": state["teacher_revision"],
                     "teacher_question_overrides": state["teacher_question_overrides"],
+                    "timer": timer_info,
                     "server_drafts_available": False,
                 }
             raise HTTPException(status_code=400, detail=f"Could not lock assessment questions: {exc}") from exc
@@ -4484,6 +4526,7 @@ async def lock_student_assessment_questions(
         "locked_problems": out_locked,
         "teacher_revision": state["teacher_revision"],
         "teacher_question_overrides": state["teacher_question_overrides"],
+        "timer": timer_info,
         "server_drafts_available": True,
     }
 
@@ -4520,6 +4563,7 @@ async def save_student_assessment_draft(
     existing_rev = int((existing_state or {}).get("teacher_revision") or 0)
     incoming_rev = int((req.state or {}).get("teacher_revision") or 0)
     if existing_row and existing_rev > incoming_rev:
+        conflict_timer = compute_assessment_timer(task, existing_state)
         conflict_draft = (
             sanitize_draft_for_student_test(existing_row)
             if task.get("type") == "test"
@@ -4532,6 +4576,7 @@ async def save_student_assessment_draft(
                 "code": "teacher_updated",
                 "draft": conflict_draft,
                 "teacher_revision": existing_rev,
+                "timer": conflict_timer,
             },
         )
 
@@ -4561,6 +4606,7 @@ async def save_student_assessment_draft(
         "status": "saved",
         "updated_at": updated_at,
         "teacher_revision": merged_state["teacher_revision"],
+        "timer": compute_assessment_timer(task, merged_state),
         "server_drafts_available": True,
     }
 
@@ -4621,6 +4667,9 @@ async def grade_student_assessment_question(
         raise HTTPException(status_code=404, detail="Locked assessment questions not found. Reload the assessment.")
 
     state = deepcopy(res.data[0].get("state") or {})
+    timer_info = compute_assessment_timer(task, state)
+    if timer_info and timer_info.get("hard_expired"):
+        raise HTTPException(status_code=403, detail="Time limit expired. Your assessment is being submitted.")
     locked = _extract_locked_problems(state)
     q_key = str(req.question_index)
     q_idx = req.question_index - 1
@@ -4968,6 +5017,8 @@ async def get_teacher_assessment_in_progress(assessment_id: str, authorization: 
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     default_notation = _get_class_default_notation(db, task.get("class_id"))
 
+    time_limit_minutes = (task.get("config") or {}).get("time_limit_minutes") if task.get("type") == "test" else None
+
     try:
         draft_res = (
             db.table("assessment_drafts")
@@ -4982,6 +5033,7 @@ async def get_teacher_assessment_in_progress(assessment_id: str, authorization: 
                 "drafts": [],
                 "assessment_title": task.get("title") or "",
                 "task_type": task.get("type") or "assignment",
+                "time_limit_minutes": time_limit_minutes,
                 "server_drafts_available": False,
             }
         raise HTTPException(status_code=400, detail=f"Could not load in-progress assessments: {exc}") from exc
@@ -4992,6 +5044,7 @@ async def get_teacher_assessment_in_progress(assessment_id: str, authorization: 
             "drafts": [],
             "assessment_title": task.get("title") or "",
             "task_type": task.get("type") or "assignment",
+            "time_limit_minutes": time_limit_minutes,
             "server_drafts_available": True,
         }
 
@@ -5022,12 +5075,14 @@ async def get_teacher_assessment_in_progress(assessment_id: str, authorization: 
             "current_index": current_idx,
             "total_questions": len(questions),
             "completed_count": completed_count,
+            "timer": compute_assessment_timer(task, state),
             "questions": questions,
         })
     return {
         "drafts": drafts_out,
         "assessment_title": task.get("title") or "",
         "task_type": task.get("type") or "assignment",
+        "time_limit_minutes": time_limit_minutes,
         "server_drafts_available": True,
     }
 
@@ -5302,6 +5357,57 @@ async def teacher_grant_extra_attempt(
         "extra_attempts": q_override["extra_attempts"],
         "teacher_revision": state["teacher_revision"],
         "question": questions[q_idx] if q_idx < len(questions) else None,
+    }
+
+
+@app.post("/api/teacher/assessments/{assessment_id}/students/{student_id}/extra-time")
+async def teacher_grant_extra_time(
+    assessment_id: str,
+    student_id: str,
+    req: TeacherExtraTimeRequest,
+    authorization: Optional[str] = Header(None),
+):
+    """Grants additional minutes to a specific in-progress student on a timed Assessment (e.g., IEP/504 accommodations)."""
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
+    if task.get("type") != "test" or not (task.get("config") or {}).get("time_limit_minutes"):
+        raise HTTPException(status_code=400, detail="This assessment does not have a time limit configured.")
+    current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
+
+    try:
+        res = (
+            db.table("assessment_drafts")
+            .select("assessment_id, student_id, reset_version, state, updated_at")
+            .eq("assessment_id", assessment_id)
+            .eq("student_id", student_id)
+            .execute()
+        )
+    except Exception as exc:
+        if _is_missing_draft_table_error(exc):
+            raise HTTPException(status_code=503, detail="Server assessment drafts are not enabled yet.") from exc
+        raise HTTPException(status_code=400, detail=f"Could not read student draft: {exc}") from exc
+
+    if not res.data or res.data[0].get("reset_version") != current_reset_version:
+        raise HTTPException(status_code=404, detail="No active in-progress assessment found for this student.")
+
+    state = deepcopy(res.data[0].get("state") or {})
+    state["_extra_time_minutes"] = max(0, int(state.get("_extra_time_minutes") or 0)) + req.minutes
+    state["teacher_revision"] = int(state.get("teacher_revision") or 0) + 1
+    updated_at = datetime.now(timezone.utc).isoformat()
+    state["draftUpdatedAt"] = updated_at
+
+    db.table("assessment_drafts").update({
+        "state": state,
+        "updated_at": updated_at,
+    }).eq("assessment_id", assessment_id).eq("student_id", student_id).execute()
+
+    return {
+        "status": "granted",
+        "added_minutes": req.minutes,
+        "extra_time_minutes": state["_extra_time_minutes"],
+        "teacher_revision": state["teacher_revision"],
+        "timer": compute_assessment_timer(task, state),
     }
 
 

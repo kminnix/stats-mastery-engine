@@ -1070,6 +1070,18 @@ async function gradeAssessmentOnServer(payload) {
     );
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
+        if (response.status === 403 && /time limit expired/i.test(String(result.detail || ''))) {
+            if (typeof stopAssessmentTimer === 'function') stopAssessmentTimer(false);
+            const pill = document.getElementById('assessment-timer-pill');
+            if (pill) {
+                pill.hidden = false;
+                pill.className = 'assessment-timer-pill timer-critical';
+                pill.textContent = '⏱ 0:00 · Time up';
+            }
+            if (typeof completeStudentTask === 'function' && !activeTaskState.isSubmitting && !activeTaskState.submitted) {
+                setTimeout(() => completeStudentTask(), 0);
+            }
+        }
         throw new Error(result.detail || `Assessment grading failed (${response.status}).`);
     }
     return result;
@@ -2027,6 +2039,11 @@ async function startStudentTask(task) {
                     }
                     saveTestDraftLocally();
                 }
+                if (typeof syncAssessmentTimer === 'function') {
+                    syncAssessmentTimer(lockedResult?.timer || null);
+                }
+            } else if (typeof stopAssessmentTimer === 'function') {
+                stopAssessmentTimer(true);
             }
         }
     } catch (error) {
@@ -2192,17 +2209,18 @@ async function fetchServerTestDraft(assessmentId) {
         const result = await response.json();
         return {
             draft: result.draft || null,
+            timer: result.timer || null,
             serverAvailable: result.server_drafts_available !== false
         };
     } catch (error) {
         console.warn('Could not fetch server assessment draft:', error);
-        return { draft: null, serverAvailable: false };
+        return { draft: null, timer: null, serverAvailable: false };
     }
 }
 
 async function lockAssessmentQuestionsOnServer(assessmentId, initialState) {
     if (!currentSession?.access_token || !assessmentId) {
-        return { lockedProblems: null, serverAvailable: false };
+        return { lockedProblems: null, timer: null, serverAvailable: false };
     }
     try {
         const response = await fetch(`/api/student/assessments/${encodeURIComponent(assessmentId)}/lock-questions`, {
@@ -2216,22 +2234,23 @@ async function lockAssessmentQuestionsOnServer(assessmentId, initialState) {
                 initial_state: initialState || null
             })
         });
-        if (!response.ok) return { lockedProblems: null, serverAvailable: false };
+        if (!response.ok) return { lockedProblems: null, timer: null, serverAvailable: false };
         const result = await response.json();
         return {
             draft: result.draft || null,
             lockedProblems: result.locked_problems || null,
             teacherRevision: Number(result.teacher_revision || 0),
             teacherQuestionOverrides: result.teacher_question_overrides || {},
+            timer: result.timer || null,
             serverAvailable: result.server_drafts_available !== false
         };
     } catch (error) {
         console.warn('Could not lock assessment questions on server:', error);
-        return { lockedProblems: null, serverAvailable: false };
+        return { lockedProblems: null, timer: null, serverAvailable: false };
     }
 }
 
-async function applyTeacherAssessmentUpdate(serverDraftRow) {
+async function applyTeacherAssessmentUpdate(serverDraftRow, timerInfo = null) {
     if (!serverDraftRow?.state || !supportsLiveTaskDraft()) return false;
     const serverState = serverDraftRow.state;
     const keepIndex = Math.min(
@@ -2257,6 +2276,9 @@ async function applyTeacherAssessmentUpdate(serverDraftRow) {
     if (activeTaskState.locked_problems) {
         applyLockedProblemsToTaskState(activeTaskState, activeTaskState.locked_problems);
     }
+    if (timerInfo && typeof syncAssessmentTimer === 'function') {
+        syncAssessmentTimer(timerInfo);
+    }
     saveTestDraftLocally();
     testDraftSyncStatus = 'cloud';
     await loadTaskQuestion(activeTaskState.currentIndex);
@@ -2265,7 +2287,7 @@ async function applyTeacherAssessmentUpdate(serverDraftRow) {
         feedback.style.display = 'block';
         feedback.className = 'banner';
         const kindLabel = currentTaskType === 'test' ? 'assessment' : 'assignment';
-        feedback.textContent = `Your teacher updated this ${kindLabel} (question reset or extra attempt). Your view has been refreshed.`;
+        feedback.textContent = `Your teacher updated this ${kindLabel} (question reset, extra attempt, or extra time). Your view has been refreshed.`;
     }
     persistActiveSession();
     return true;
@@ -2287,11 +2309,14 @@ async function syncServerAssessmentDraft(manual = false) {
             testDraftSyncStatus = 'cloud';
             updateTestDraftSyncBadge();
         }
+        if (result.timer && typeof syncAssessmentTimer === 'function') {
+            syncAssessmentTimer(result.timer);
+        }
         const serverState = result.draft?.state;
         const serverRev = Number(serverState?.teacher_revision || 0);
         const localRev = Number(activeTaskState.teacher_revision || 0);
         if (serverState && serverRev > localRev) {
-            await applyTeacherAssessmentUpdate(result.draft);
+            await applyTeacherAssessmentUpdate(result.draft, result.timer);
             return true;
         }
         if (manual && syncBtn) {
@@ -2310,6 +2335,95 @@ window.syncServerAssessmentDraft = syncServerAssessmentDraft;
 
 let assessmentUpdatePollTimer = null;
 const ASSESSMENT_POLL_INTERVAL_MS = 15000;
+let assessmentCountdownInterval = null;
+let assessmentTimerState = null;
+
+function formatAssessmentCountdown(totalSeconds) {
+    const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const hours = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    const rem = secs % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return hours > 0 ? `${hours}:${pad(mins)}:${pad(rem)}` : `${mins}:${pad(rem)}`;
+}
+
+function stopAssessmentTimer(hidePill = true) {
+    if (assessmentCountdownInterval) {
+        clearInterval(assessmentCountdownInterval);
+        assessmentCountdownInterval = null;
+    }
+    assessmentTimerState = null;
+    if (hidePill) {
+        const pill = document.getElementById('assessment-timer-pill');
+        if (pill) {
+            pill.hidden = true;
+            pill.textContent = '';
+            pill.className = 'assessment-timer-pill';
+        }
+    }
+}
+
+function renderAssessmentTimerTick() {
+    const pill = document.getElementById('assessment-timer-pill');
+    if (!assessmentTimerState || !supportsLiveTaskDraft() || activeTaskState.taskType !== 'test' || activeTaskState.isPreview) {
+        stopAssessmentTimer(true);
+        return;
+    }
+    const remainingSec = Math.max(0, Math.ceil((assessmentTimerState.expiresAtMs - Date.now()) / 1000));
+    if (pill) {
+        pill.hidden = false;
+        const extraLabel = assessmentTimerState.extraTimeMinutes > 0
+            ? ` (+${assessmentTimerState.extraTimeMinutes}m)`
+            : '';
+        pill.textContent = remainingSec > 0
+            ? `⏱ ${formatAssessmentCountdown(remainingSec)}${extraLabel}`
+            : '⏱ 0:00 · Time up';
+        pill.title = assessmentTimerState.extraTimeMinutes > 0
+            ? `Timed Assessment (${assessmentTimerState.timeLimitMinutes} min + ${assessmentTimerState.extraTimeMinutes} min extra time)`
+            : `Timed Assessment (${assessmentTimerState.timeLimitMinutes} min limit)`;
+        pill.className = remainingSec <= 60
+            ? 'assessment-timer-pill timer-critical'
+            : remainingSec <= 300
+                ? 'assessment-timer-pill timer-warning'
+                : 'assessment-timer-pill';
+    }
+    if (remainingSec <= 0 && !assessmentTimerState.autoSubmitting) {
+        assessmentTimerState.autoSubmitting = true;
+        if (assessmentCountdownInterval) {
+            clearInterval(assessmentCountdownInterval);
+            assessmentCountdownInterval = null;
+        }
+        const feedback = document.getElementById('feedback-banner');
+        if (feedback) {
+            feedback.style.display = 'block';
+            feedback.className = 'banner incorrect';
+            feedback.textContent = 'Time is up — automatically submitting your assessment...';
+        }
+        if (!activeTaskState.isSubmitting && !activeTaskState.submitted) {
+            completeStudentTask();
+        }
+    }
+}
+
+function syncAssessmentTimer(timerInfo) {
+    if (!timerInfo || !supportsLiveTaskDraft() || activeTaskState.taskType !== 'test' || activeTaskState.isPreview) {
+        stopAssessmentTimer(true);
+        return;
+    }
+    const remainingSec = Math.max(0, Number(timerInfo.remaining_seconds || 0));
+    const expiresAtMs = Date.now() + remainingSec * 1000;
+    const prevAuto = Boolean(assessmentTimerState?.autoSubmitting);
+    assessmentTimerState = {
+        expiresAtMs,
+        timeLimitMinutes: Number(timerInfo.time_limit_minutes || 0),
+        extraTimeMinutes: Number(timerInfo.extra_time_minutes || 0),
+        autoSubmitting: remainingSec > 0 ? false : prevAuto,
+    };
+    if (!assessmentCountdownInterval && remainingSec > 0) {
+        assessmentCountdownInterval = setInterval(renderAssessmentTimerTick, 1000);
+    }
+    renderAssessmentTimerTick();
+}
 
 function stopAssessmentUpdatePolling() {
     if (assessmentUpdatePollTimer) {
@@ -2462,7 +2576,7 @@ async function saveTestDraftToServer() {
             try {
                 const conflict = await response.json();
                 if (conflict?.code === 'teacher_updated' && conflict.draft?.state) {
-                    await applyTeacherAssessmentUpdate(conflict.draft);
+                    await applyTeacherAssessmentUpdate(conflict.draft, conflict.timer || null);
                     return true;
                 }
             } catch (_ignore) {}
@@ -2478,6 +2592,9 @@ async function saveTestDraftToServer() {
         const result = await response.json();
         if (Number.isFinite(result.teacher_revision)) {
             activeTaskState.teacher_revision = result.teacher_revision;
+        }
+        if (result.timer && typeof syncAssessmentTimer === 'function') {
+            syncAssessmentTimer(result.timer);
         }
         if (result.updated_at) {
             activeTaskState.draftUpdatedAt = result.updated_at;
@@ -2551,6 +2668,8 @@ async function exitActiveTask() {
             }
         }
     }
+    stopAssessmentUpdatePolling();
+    stopAssessmentTimer(true);
     clearActiveSession();
     const previousTopic = activeTaskState.previousTopic;
     resetCurrentProblemState();
@@ -2656,6 +2775,7 @@ function buildQuestionBreakdown(questionIndex, points, steps, totalSteps) {
 async function completeStudentTask() {
     if (activeTaskState.isSubmitting || activeTaskState.submitted) return;
     stopAssessmentUpdatePolling();
+    stopAssessmentTimer(true);
     closeAssessmentSubmitConfirmModal();
     if (activeTaskState.taskType === 'test') {
         const answeredQuestions = new Set(activeTaskState.responses.map(response => response.questionIndex));
@@ -3259,6 +3379,9 @@ async function restoreActiveSession(saved) {
     }
     if (supportsLiveTaskDraft() && !activeTaskState.isPreview) {
         startAssessmentUpdatePolling();
+        if (activeTaskState.taskType === 'test') {
+            syncServerAssessmentDraft(false);
+        }
     }
     return true;
 }

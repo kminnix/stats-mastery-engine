@@ -168,6 +168,11 @@
             <label for="test-access-code">Assessment Access Code (PIN)</label>
             <input id="test-access-code" type="text" maxlength="200" autocomplete="off" placeholder="Leave blank for no PIN, or e.g. FINAL1">
         </div>
+        <div class="meta-field" id="test-time-limit-field" style="display: none;">
+            <label for="test-time-limit">Time Limit (Minutes, Optional)</label>
+            <input id="test-time-limit" type="number" min="1" max="480" step="1" autocomplete="off" placeholder="Untimed (e.g. 45)">
+            <small>Starts per student when they open the Assessment; you can add extra time live.</small>
+        </div>
         <div class="meta-field">
             <label for="assessment-due-date">Due Date (Optional)</label>
             <input id="assessment-due-date" type="date">
@@ -289,9 +294,10 @@
     }
 
     function updateCorrectionFields() {
+        const isTest = document.getElementById('assessment-type').value === 'test';
         const isCorrection = document.getElementById('assessment-type').value === 'test_correction';
-        document.getElementById('test-access-code-field').style.display =
-            document.getElementById('assessment-type').value === 'test' ? 'block' : 'none';
+        document.getElementById('test-access-code-field').style.display = isTest ? 'block' : 'none';
+        document.getElementById('test-time-limit-field').style.display = isTest ? 'block' : 'none';
         for (const id of ['parent-test-field', 'corrections-scope-field', 'correction-policy-field']) {
             document.getElementById(id).style.display = isCorrection ? 'block' : 'none';
         }
@@ -1116,9 +1122,21 @@
             }
             recoveryPct = 50;
         }
+        let timeLimitMinutes = null;
+        if (type === 'test') {
+            const rawLimit = (document.getElementById('test-time-limit').value || '').trim();
+            if (rawLimit !== '') {
+                const parsedLimit = Number(rawLimit);
+                if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 480) {
+                    return showBuilderError('Time limit must be a whole number of minutes between 1 and 480 (or left blank for untimed).');
+                }
+                timeLimitMinutes = parsedLimit;
+            }
+        }
         const config = {
             ...(editingAssessment?.config || {}),
             access_code: type === 'test' ? document.getElementById('test-access-code').value.trim() || null : null,
+            time_limit_minutes: type === 'test' ? timeLimitMinutes : null,
             ...(type === 'test_correction' ? {
                 corrections_scope: document.getElementById('corrections-scope-select').value,
                 correction_policy: correctionPolicy,
@@ -1281,6 +1299,7 @@
             if (editId) document.getElementById('assessment-due-date').value = (assessment.due_date || '').slice(0, 10);
             document.getElementById('assessment-type').value = assessment.type;
             document.getElementById('test-access-code').value = assessment.config?.access_code || '';
+            document.getElementById('test-time-limit').value = assessment.config?.time_limit_minutes ?? '';
             document.getElementById('correction-policy-select').value = assessment.config?.correction_policy || 'separate';
             document.getElementById('recovery-pct').value = assessment.config?.recovery_pct ?? 50;
             updateCorrectionFields();

@@ -801,3 +801,245 @@ const runner = new Function(
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_assessment_timer_unit_and_config_validation():
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    from fastapi import HTTPException
+    from app.engine.assessment_grading import compute_assessment_timer
+
+    # Config validation via _prepare_access_code
+    assert main._prepare_access_code({"time_limit_minutes": 45}, "test")["time_limit_minutes"] == 45
+    assert main._prepare_access_code({"time_limit_minutes": ""}, "test")["time_limit_minutes"] is None
+    assert main._prepare_access_code({"time_limit_minutes": None}, "test")["time_limit_minutes"] is None
+    assert "time_limit_minutes" not in main._prepare_access_code({"time_limit_minutes": 45}, "assignment")
+    for bad in (0, -5, 481, 12.5, "abc", True):
+        with pytest.raises(HTTPException) as exc:
+            main._prepare_access_code({"time_limit_minutes": bad}, "test")
+        assert exc.value.status_code == 422
+
+    # Untimed or non-test returns None
+    assert compute_assessment_timer({"type": "assignment", "config": {"time_limit_minutes": 30}}, {}) is None
+    assert compute_assessment_timer({"type": "test", "config": {}}, {}) is None
+
+    # Active timer + extra time + grace window + hard expiry
+    base_now = datetime(2026, 12, 11, 18, 0, 0, tzinfo=timezone.utc)
+    task = {"type": "test", "config": {"time_limit_minutes": 30}}
+    state = {"_started_at": base_now.isoformat(), "_extra_time_minutes": 10}
+
+    mid = compute_assessment_timer(task, state, now=base_now + timedelta(minutes=25))
+    assert mid["total_limit_minutes"] == 40
+    assert mid["remaining_seconds"] == 15 * 60
+    assert mid["expired"] is False and mid["hard_expired"] is False
+
+    # 10s past expiry -> expired (UI submits), still within 15s server grace window
+    grace = compute_assessment_timer(task, state, now=base_now + timedelta(minutes=40, seconds=10))
+    assert grace["remaining_seconds"] == 0
+    assert grace["expired"] is True
+    assert grace["hard_expired"] is False
+
+    # 20s past expiry -> hard_expired (server rejects /grade)
+    hard = compute_assessment_timer(task, state, now=base_now + timedelta(minutes=40, seconds=20))
+    assert hard["expired"] is True
+    assert hard["hard_expired"] is True
+
+
+def test_server_enforced_time_limit_extra_time_and_submission(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    cfg = {
+        "time_limit_minutes": 30,
+        "blocks": [{"id": "b1", "topic": "single_calc", "count": 2, "mode": "no_hints"}],
+    }
+
+    class TimedSubmissionDB(FakeDB):
+        def rpc(self, name, params):
+            if name == "submit_assessment_with_details":
+                self.submissions.append({
+                    "assessment_id": params["p_assessment_id"],
+                    "score": params["p_score"],
+                    "details": params["p_details"],
+                })
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"status": "submitted"}))
+            return super().rpc(name, params)
+
+    db = TimedSubmissionDB(config=cfg, assessment_type="test")
+    db.auth = SimpleNamespace(get_user=lambda _tok: SimpleNamespace(user=SimpleNamespace(id="student-1")))
+    monkeypatch.setattr(main, "verify_student_session", lambda _auth: (db, SimpleNamespace(id="student-1")))
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": SimpleNamespace(id="teacher-1")})
+    monkeypatch.setattr(main, "get_scoped_supabase", lambda _auth: db)
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_args: db.class_row)
+    monkeypatch.setattr(main, "_generate_problem_for_topic", lambda *_args, **_kwargs: _sample_single_problem())
+
+    client = TestClient(main.app)
+
+    # 1. lock-questions stamps _started_at and returns active timer
+    lock_res = client.post(
+        "/api/student/assessments/assess-1/lock-questions",
+        headers={"Authorization": "Bearer student-tok"},
+        json={"reset_version": None, "initial_state": {"totalQuestions": 2}},
+    )
+    assert lock_res.status_code == 200, lock_res.text
+    lock_body = lock_res.json()
+    assert lock_body["timer"]["time_limit_minutes"] == 30
+    assert lock_body["timer"]["remaining_seconds"] > 29 * 60
+    assert "_started_at" not in lock_body["draft"]["state"]
+    original_started = db.drafts[0]["state"]["_started_at"]
+    assert original_started
+
+    # 2. Student cannot forge _started_at or _extra_time_minutes via PUT /draft
+    put_res = client.put(
+        "/api/student/assessments/assess-1/draft",
+        headers={"Authorization": "Bearer student-tok"},
+        json={
+            "reset_version": None,
+            "state": {
+                "totalQuestions": 2,
+                "_started_at": "2099-01-01T00:00:00+00:00",
+                "_extra_time_minutes": 120,
+            },
+        },
+    )
+    assert put_res.status_code == 200
+    assert db.drafts[0]["state"]["_started_at"] == original_started
+    assert not db.drafts[0]["state"].get("_extra_time_minutes")
+
+    # 3. Grade Q1 while time remains -> succeeds
+    g1 = client.post(
+        "/api/student/assessments/assess-1/grade",
+        headers={"Authorization": "Bearer student-tok"},
+        json={"question_index": 1, "mode": "single", "user_answer": "3"},
+    )
+    assert g1.status_code == 200 and g1.json()["correct"] is True
+
+    # 4. Simulate time expiring 35 minutes ago -> /grade is rejected with 403
+    db.drafts[0]["state"]["_started_at"] = (datetime.now(timezone.utc) - timedelta(minutes=35)).isoformat()
+    g2_expired = client.post(
+        "/api/student/assessments/assess-1/grade",
+        headers={"Authorization": "Bearer student-tok"},
+        json={"question_index": 2, "mode": "single", "user_answer": "3"},
+    )
+    assert g2_expired.status_code == 403
+    assert "Time limit expired" in g2_expired.json()["detail"]
+
+    # 5. Teacher views in-progress live feed (sees time_limit_minutes & expired timer) and grants +15m
+    live_res = client.get(
+        "/api/teacher/assessments/assess-1/in-progress",
+        headers={"Authorization": "Bearer teacher-tok"},
+    )
+    assert live_res.status_code == 200
+    assert live_res.json()["time_limit_minutes"] == 30
+    assert live_res.json()["drafts"][0]["timer"]["expired"] is True
+
+    extra_res = client.post(
+        "/api/teacher/assessments/assess-1/students/student-1/extra-time",
+        headers={"Authorization": "Bearer teacher-tok"},
+        json={"minutes": 15},
+    )
+    assert extra_res.status_code == 200, extra_res.text
+    assert extra_res.json()["extra_time_minutes"] == 15
+    assert extra_res.json()["teacher_revision"] == 1
+    assert extra_res.json()["timer"]["expired"] is False
+    assert extra_res.json()["timer"]["remaining_seconds"] > 9 * 60
+
+    # 6. Student can now grade Q2 after receiving extra time!
+    g2_ok = client.post(
+        "/api/student/assessments/assess-1/grade",
+        headers={"Authorization": "Bearer student-tok"},
+        json={"question_index": 2, "mode": "single", "user_answer": "3"},
+    )
+    assert g2_ok.status_code == 200 and g2_ok.json()["correct"] is True
+
+    # 7. Even if time expires again before final submit, submission still succeeds & flags time_expired
+    db.drafts[0]["state"]["_started_at"] = (datetime.now(timezone.utc) - timedelta(minutes=60)).isoformat()
+    sub_res = client.post(
+        "/api/student/submissions",
+        headers={"Authorization": "Bearer student-tok"},
+        json={
+            "assessment_id": "assess-1",
+            "score": 0,
+            "responses": [],
+            "details": {"question_breakdown": []},
+            "reset_version": None,
+        },
+    )
+    assert sub_res.status_code == 200, sub_res.text
+    assert sub_res.json()["score"] == 100
+    assert db.submissions[0]["details"]["time_expired"] is True
+
+
+def test_frontend_assessment_countdown_timer_and_autosubmit():
+    node = shutil.which("node")
+    assert node, "Node.js is required to test countdown timer helpers"
+    app_js = Path("app/static/app.js").read_text(encoding="utf-8")
+
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const src = fs.readFileSync(0, 'utf8');
+
+const start = src.indexOf('let assessmentCountdownInterval = null;');
+assert(start >= 0);
+const end = src.indexOf('function stopAssessmentUpdatePolling()', start);
+assert(end > start);
+const timerCode = src.slice(start, end);
+
+const pill = { hidden: true, textContent: '', title: '', className: '' };
+const feedback = { style: {}, className: '', textContent: '' };
+let completedCount = 0;
+let intervals = [];
+
+const taskState = { active: true, taskType: 'test', isPreview: false, isSubmitting: false, submitted: false };
+
+const api = new Function(
+    'activeTaskState', 'supportsLiveTaskDraft', 'document', 'completeStudentTask', 'setInterval', 'clearInterval',
+    `${timerCode}
+     return { formatAssessmentCountdown, syncAssessmentTimer, stopAssessmentTimer, renderAssessmentTimerTick };`
+)(
+    taskState,
+    () => true,
+    { getElementById: id => id === 'assessment-timer-pill' ? pill : id === 'feedback-banner' ? feedback : null },
+    () => { completedCount += 1; },
+    fn => { intervals.push(fn); return intervals.length; },
+    () => {}
+);
+
+assert.equal(api.formatAssessmentCountdown(90), '1:30');
+assert.equal(api.formatAssessmentCountdown(3665), '1:01:05');
+
+// Normal state (20 min left)
+api.syncAssessmentTimer({ time_limit_minutes: 30, extra_time_minutes: 0, remaining_seconds: 1200 });
+assert.equal(pill.hidden, false);
+assert.equal(pill.className, 'assessment-timer-pill');
+assert(pill.textContent.includes('20:00'));
+
+// Warning state (4 min left + 15m extra time)
+api.syncAssessmentTimer({ time_limit_minutes: 30, extra_time_minutes: 15, remaining_seconds: 240 });
+assert.equal(pill.className, 'assessment-timer-pill timer-warning');
+assert(pill.textContent.includes('(+15m)'));
+
+// Critical state (30s left)
+api.syncAssessmentTimer({ time_limit_minutes: 30, extra_time_minutes: 0, remaining_seconds: 30 });
+assert.equal(pill.className, 'assessment-timer-pill timer-critical');
+assert.equal(completedCount, 0);
+
+// Expired (0s left) -> triggers auto-submit exactly once
+api.syncAssessmentTimer({ time_limit_minutes: 30, extra_time_minutes: 0, remaining_seconds: 0 });
+assert(pill.textContent.includes('Time up'));
+assert.equal(completedCount, 1);
+api.renderAssessmentTimerTick();
+assert.equal(completedCount, 1);
+
+api.stopAssessmentTimer(true);
+assert.equal(pill.hidden, true);
+"""
+    result = subprocess.run(
+        [node, "-e", script],
+        input=app_js,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
