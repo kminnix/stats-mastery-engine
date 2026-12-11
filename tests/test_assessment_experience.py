@@ -967,4 +967,213 @@ const runner = new Function(
     assert result.returncode == 0, result.stderr
 
 
+def test_teacher_question_preview_and_per_student_reopen(monkeypatch):
+    config = {
+        "blocks": [
+            {"id": "b1", "topic": "eda_graph_single", "count": 1, "mode": "no_hints", "reading_difficulty": "standard"},
+            {"id": "b2", "topic": "ci_prop_z", "count": 1, "mode": "no_hints", "reading_difficulty": "standard"},
+        ]
+    }
+    db = FakeDB(reset_version="rev-1", config=config)
+    student = SimpleNamespace(id="student-1")
+    teacher = SimpleNamespace(id="teacher-1")
+    monkeypatch.setattr(main, "verify_student_session", lambda _auth: (db, student))
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": teacher})
+    monkeypatch.setattr(main, "get_scoped_supabase", lambda _auth: db)
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_args: db.class_row)
+
+    client = TestClient(main.app)
+    headers = {"Authorization": "Bearer tok"}
+
+    # Lock questions for student-1 and simulate student entering values on Q1 Step 1
+    lock_res = client.post(
+        "/api/student/assessments/assess-1/lock-questions",
+        headers=headers,
+        json={"reset_version": "rev-1"},
+    )
+    assert lock_res.status_code == 200
+    state = db.drafts[0]["state"]
+    state["questionsState"][0]["attempted"] = True
+    state["questionsState"][0]["stepAttemptStates"] = [
+        {"attemptsUsed": 1, "maxAttempts": 2, "resolved": True, "earnedCredit": True}
+    ]
+    state["questionsState"][0]["stageStates"] = [
+        {"values": ["Skewed right", "An isolated outlier and gap", "Median & IQR"]}
+    ]
+
+    # 1. Teacher previews student-1's locked Q1
+    prev_res = client.get(
+        "/api/teacher/assessments/assess-1/students/student-1/questions/1",
+        headers=headers,
+    )
+    assert prev_res.status_code == 200, prev_res.text
+    preview = prev_res.json()
+    assert preview["q_num"] == 1
+    assert preview["prompt"] == state["questionsState"][0]["problem"]["prompt"]
+    assert preview["steps"][0]["student_values"] == ["Skewed right", "An isolated outlier and gap", "Median & IQR"]
+    assert preview["steps"][0]["earned_credit"] is True
+
+    # Out-of-range question returns 400
+    bad_prev = client.get(
+        "/api/teacher/assessments/assess-1/students/student-1/questions/99",
+        headers=headers,
+    )
+    assert bad_prev.status_code == 400
+
+    # 2. Per-student reopen removes ONLY student-1's submission and leaves student-2 untouched
+    db.submissions.extend([
+        {"id": "sub-1", "assessment_id": "assess-1", "student_id": "student-1", "score": 45},
+        {"id": "sub-2", "assessment_id": "assess-1", "student_id": "student-2", "score": 92},
+    ])
+    reopen_res = client.post(
+        "/api/teacher/assessments/assess-1/students/student-1/reopen",
+        headers=headers,
+    )
+    assert reopen_res.status_code == 200, reopen_res.text
+    assert reopen_res.json()["status"] == "reopened"
+    assert [s["student_id"] for s in db.submissions] == ["student-2"]
+    assert db.drafts == []
+
+    # Reopening again when no submission exists returns 404
+    reopen_again = client.post(
+        "/api/teacher/assessments/assess-1/students/student-1/reopen",
+        headers=headers,
+    )
+    assert reopen_again.status_code == 404
+
+
+def test_frontend_submit_confirm_modal_and_polling():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for app.js unit tests")
+
+    with open("app/static/app.js", encoding="utf-8") as fh:
+        app_js = fh.read()
+
+    # Verify background polling lifecycle hooks exist
+    assert "ASSESSMENT_POLL_INTERVAL_MS = 15000" in app_js
+    assert "if (isTest && !activeTaskState.isPreview) startAssessmentUpdatePolling();" in app_js
+    assert "stopAssessmentUpdatePolling();" in app_js
+
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const src = fs.readFileSync(0, 'utf8');
+
+function sliceFn(startMarker, endMarker) {
+    const start = src.indexOf(startMarker);
+    assert(start >= 0, 'Missing ' + startMarker);
+    const end = src.indexOf(endMarker, start);
+    assert(end > start, 'Missing ' + endMarker);
+    return src.slice(start, end);
+}
+
+const modalCode = sliceFn('function getIncompleteAssessmentQuestions(', 'function saveTestDraftLocally()');
+
+class FakeEl {
+    constructor(id = '') {
+        this.id = id;
+        this.textContent = '';
+        this.style = {};
+        this.children = [];
+        this.listeners = {};
+    }
+    replaceChildren(...nodes) { this.children = [...nodes]; }
+    appendChild(node) { this.children.push(node); }
+    addEventListener(ev, fn) { this.listeners[ev] = fn; }
+}
+
+const dom = new Map();
+for (const id of [
+    'assessment-submit-confirm-modal',
+    'submit-confirm-summary',
+    'submit-confirm-warning',
+    'submit-confirm-warning-text',
+    'submit-confirm-jump-chips',
+    'btn-confirm-assessment-submit'
+]) {
+    dom.set(id, new FakeEl(id));
+}
+
+let jumpedTo = null;
+let completedCalled = 0;
+const activeTaskState = {
+    active: true,
+    taskType: 'test',
+    isSubmitting: false,
+    submitted: false,
+    totalQuestions: 4,
+    blocks: [{ id: 'b0' }, { id: 'b1' }, { id: 'b2' }, { id: 'b3' }],
+    questionQueue: [
+        { blockIndex: 0 }, { blockIndex: 1 }, { blockIndex: 2 }, { blockIndex: 3 }
+    ],
+    questionsState: [
+        { completed: true, attempted: true },
+        { completed: false, attempted: true },   // Q2 in progress
+        { completed: true, attempted: true },
+        { completed: false, attempted: false },  // Q4 unanswered
+    ]
+};
+
+const api = new Function(
+    'activeTaskState', 'document', 'window', 'captureTaskQuestionState', 'jumpToTaskQuestion', 'completeStudentTask',
+    `${modalCode}
+     return { getIncompleteAssessmentQuestions, openAssessmentSubmitConfirmModal, closeAssessmentSubmitConfirmModal, confirmAssessmentSubmit };`
+)(
+    activeTaskState,
+    {
+        getElementById: id => dom.get(id) || null,
+        createElement: () => new FakeEl()
+    },
+    {},
+    () => {},
+    target => { jumpedTo = target; },
+    async () => { completedCalled += 1; }
+);
+
+// 1. Detects 1 unanswered (Q4) and 1 in-progress (Q2)
+const st = api.getIncompleteAssessmentQuestions(activeTaskState);
+assert.deepEqual(st, { total: 4, completedCount: 2, unanswered: [4], inProgress: [2] });
+
+api.openAssessmentSubmitConfirmModal();
+assert.equal(dom.get('assessment-submit-confirm-modal').style.display, 'flex');
+assert.equal(dom.get('submit-confirm-warning').style.display, 'block');
+assert(dom.get('submit-confirm-warning-text').textContent.includes('Q4'));
+assert(dom.get('submit-confirm-warning-text').textContent.includes('Q2'));
+assert.equal(dom.get('btn-confirm-assessment-submit').textContent, 'Submit Assessment Anyway');
+assert.equal(dom.get('submit-confirm-jump-chips').children.length, 2);
+
+// Clicking 'Go to Q2' closes modal and jumps to block index 1
+dom.get('submit-confirm-jump-chips').children[0].listeners.click();
+assert.equal(dom.get('assessment-submit-confirm-modal').style.display, 'none');
+assert.equal(jumpedTo, 1);
+
+// 2. When all questions are completed, hides warning and uses clean confirm label
+activeTaskState.questionsState[1].completed = true;
+activeTaskState.questionsState[3].completed = true;
+api.openAssessmentSubmitConfirmModal();
+assert.equal(dom.get('submit-confirm-warning').style.display, 'none');
+assert.equal(dom.get('btn-confirm-assessment-submit').textContent, 'Confirm & Submit Assessment');
+
+// Confirming triggers completeStudentTask
+(async () => {
+    await api.confirmAssessmentSubmit();
+    assert.equal(completedCalled, 1);
+    assert.equal(dom.get('assessment-submit-confirm-modal').style.display, 'none');
+})().catch(err => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    result = subprocess.run(
+        [node, "-e", script],
+        input=app_js,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+
 

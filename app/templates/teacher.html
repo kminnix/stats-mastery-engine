@@ -2641,10 +2641,30 @@
                         <td class="q-action-cell" style="padding: 7px 8px; text-align: right; white-space: nowrap;"></td>
                     `;
 
+                    const previewRow = document.createElement('tr');
+                    previewRow.hidden = true;
+                    const previewCell = document.createElement('td');
+                    previewCell.colSpan = 4;
+                    previewCell.style.padding = '10px 12px';
+                    previewCell.style.background = '#ffffff';
+                    previewCell.style.borderBottom = '1px solid #cbd5e1';
+                    previewRow.appendChild(previewCell);
+
                     const actionCell = qRow.querySelector('.q-action-cell');
+                    const viewBtn = document.createElement('button');
+                    viewBtn.type = 'button';
+                    viewBtn.className = 'btn-secondary btn-sm';
+                    viewBtn.textContent = '👁 View';
+                    viewBtn.title = `Preview the exact locked Q${q.q_num} prompt and current answers for ${draft.student_name}`;
+                    viewBtn.setAttribute('aria-expanded', 'false');
+                    viewBtn.addEventListener('click', () => toggleStudentQuestionPreview(
+                        assessmentId, draft.student_id, q.q_num, previewRow, previewCell, viewBtn
+                    ));
+
                     const extraBtn = document.createElement('button');
                     extraBtn.type = 'button';
                     extraBtn.className = 'btn-secondary btn-sm';
+                    extraBtn.style.marginLeft = '6px';
                     extraBtn.textContent = '+1 Attempt';
                     extraBtn.title = `Grant +1 extra attempt on Q${q.q_num} without changing the question or losing earned step credit`;
                     extraBtn.addEventListener('click', () => grantStudentExtraAttempt(assessmentId, draft.student_id, draft.student_name, q.q_num, extraBtn));
@@ -2657,8 +2677,9 @@
                     resetBtn.title = `Clear Q${q.q_num} and assign a fresh locked replacement problem`;
                     resetBtn.addEventListener('click', () => resetStudentAssessmentQuestion(assessmentId, draft.student_id, draft.student_name, q.q_num, resetBtn));
 
-                    actionCell.append(extraBtn, resetBtn);
+                    actionCell.append(viewBtn, extraBtn, resetBtn);
                     qBody.appendChild(qRow);
+                    qBody.appendChild(previewRow);
                 });
                 cell.appendChild(qTable);
                 drawer.appendChild(cell);
@@ -2680,6 +2701,142 @@
         } catch (error) {
             console.error('Failed to load in-progress assessment drafts:', error);
             tbody.innerHTML = `<tr><td colspan="4" style="color: #ef4444; padding: 16px;">${escapeHtml(error.message || 'Failed to load live sessions.')}</td></tr>`;
+        }
+    }
+
+    async function toggleStudentQuestionPreview(assessmentId, studentId, qNum, previewRow, previewCell, buttonEl) {
+        if (!previewRow.hidden) {
+            previewRow.hidden = true;
+            buttonEl.textContent = '👁 View';
+            buttonEl.setAttribute('aria-expanded', 'false');
+            return;
+        }
+        previewRow.hidden = false;
+        buttonEl.textContent = 'Hide';
+        buttonEl.setAttribute('aria-expanded', 'true');
+        previewCell.innerHTML = '<span style="color: #64748b; font-size: 0.84rem;">Loading locked question preview…</span>';
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/questions/${encodeURIComponent(qNum)}`,
+                { headers: getAuthHeaders() }
+            );
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.detail || `Could not load Q${qNum} preview (${res.status}).`);
+
+            const container = document.createElement('div');
+            container.style.cssText = 'border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; background: #f8fafc; font-size: 0.86rem; color: #1e293b;';
+
+            const heading = document.createElement('div');
+            heading.style.cssText = 'font-weight: 700; margin-bottom: 8px; color: #0f172a;';
+            heading.textContent = `Locked Q${data.q_num}: ${data.title || data.topic || 'Question'}`;
+            container.appendChild(heading);
+
+            const promptBox = document.createElement('div');
+            promptBox.className = 'problem-text';
+            promptBox.style.cssText = 'background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; overflow-x: auto; line-height: 1.5;';
+            promptBox.innerHTML = data.prompt || '<em>No prompt available.</em>';
+            container.appendChild(promptBox);
+
+            if (data.table_data && Array.isArray(data.table_data.headers) && Array.isArray(data.table_data.rows)) {
+                const tbl = document.createElement('table');
+                tbl.style.cssText = 'border-collapse: collapse; margin: 0 0 10px; font-size: 0.82rem; background: #ffffff;';
+                const thead = document.createElement('thead');
+                const hRow = document.createElement('tr');
+                data.table_data.headers.forEach(h => {
+                    const th = document.createElement('th');
+                    th.style.cssText = 'border: 1px solid #cbd5e1; padding: 4px 8px; background: #f1f5f9; text-align: left;';
+                    th.textContent = String(h);
+                    hRow.appendChild(th);
+                });
+                thead.appendChild(hRow);
+                tbl.appendChild(thead);
+                const tb = document.createElement('tbody');
+                data.table_data.rows.forEach(r => {
+                    const tr = document.createElement('tr');
+                    (Array.isArray(r) ? r : [r]).forEach(cellVal => {
+                        const td = document.createElement('td');
+                        td.style.cssText = 'border: 1px solid #cbd5e1; padding: 4px 8px;';
+                        td.textContent = String(cellVal);
+                        tr.appendChild(td);
+                    });
+                    tb.appendChild(tr);
+                });
+                tbl.appendChild(tb);
+                container.appendChild(tbl);
+            }
+
+            if (Array.isArray(data.steps) && data.steps.length) {
+                const stepList = document.createElement('div');
+                stepList.style.cssText = 'display: flex; flex-direction: column; gap: 6px;';
+                data.steps.forEach(s => {
+                    const rowDiv = document.createElement('div');
+                    rowDiv.style.cssText = 'display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 10px;';
+                    const left = document.createElement('span');
+                    left.innerHTML = `<strong>Step ${s.step_num}:</strong> ${escapeHtml(s.label || '')}`;
+                    const entered = Array.isArray(s.student_values) && s.student_values.filter(v => v !== '').length
+                        ? `Entered: ${s.student_values.filter(v => v !== '').join(', ')}`
+                        : 'No answer entered yet';
+                    const right = document.createElement('span');
+                    right.style.cssText = 'color: #475569; font-family: monospace; font-size: 0.8rem;';
+                    const statusTag = s.earned_credit ? ' ✔ Correct' : s.resolved ? ' ✘ Locked' : '';
+                    const attTxt = s.max_attempts ? ` (${s.attempts_used}/${s.max_attempts})` : '';
+                    right.textContent = `${entered}${attTxt}${statusTag}`;
+                    rowDiv.append(left, right);
+                    stepList.appendChild(rowDiv);
+                });
+                container.appendChild(stepList);
+            } else if (data.answer) {
+                const ans = document.createElement('div');
+                ans.style.cssText = 'font-family: monospace; color: #334155;';
+                ans.textContent = `Student entered: ${data.answer}`;
+                container.appendChild(ans);
+            }
+
+            previewCell.replaceChildren(container);
+            if (window.renderMathInElement) {
+                renderMathInElement(container, {
+                    delimiters: [
+                        { left: '$$', right: '$$', display: true },
+                        { left: '\\[', right: '\\]', display: true },
+                        { left: '\\(', right: '\\)', display: false },
+                        { left: '$', right: '$', display: false }
+                    ],
+                    throwOnError: false
+                });
+            }
+        } catch (error) {
+            previewCell.innerHTML = `<span style="color: #dc2626; font-size: 0.84rem;">${escapeHtml(error.message || 'Could not load question preview.')}</span>`;
+        }
+    }
+
+    async function reopenStudentSubmission(assessmentId, studentId, studentName, title, buttonEl) {
+        const confirmed = confirm(
+            `Reopen "${title || 'this assessment'}" for ${studentName}?\n\n` +
+            `This removes ${studentName}'s current submission and score so they can retake the assessment. No other students are affected.`
+        );
+        if (!confirmed) return;
+        const origText = buttonEl.textContent;
+        buttonEl.disabled = true;
+        buttonEl.textContent = 'Reopening…';
+        setLiveManageStatus('');
+        try {
+            const res = await fetch(
+                `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/reopen`,
+                { method: 'POST', headers: getAuthHeaders() }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.detail || `Could not reopen submission (${res.status}).`);
+            invalidateTeacherCache('assessments', 'gradebook');
+            await viewAssessmentResults(
+                assessmentId,
+                activeResultsModalContext?.title || title,
+                activeResultsModalContext?.itemType || 'test'
+            );
+            setLiveManageStatus(`Reopened "${title || 'assessment'}" for ${studentName}. They can now start it again from Assigned Tasks.`);
+        } catch (error) {
+            setLiveManageStatus(error.message || 'Could not reopen submission.', true);
+            buttonEl.disabled = false;
+            buttonEl.textContent = origText;
         }
     }
 
@@ -2845,6 +3002,22 @@
                     toggle.textContent = drawer.hidden ? 'View Breakdown ▾' : 'Hide Breakdown ▴';
                 });
                 row.children[2].append(' ', toggle);
+                if (submission.student_id) {
+                    const reopenBtn = document.createElement('button');
+                    reopenBtn.type = 'button';
+                    reopenBtn.className = 'btn-danger-subtle btn-sm';
+                    reopenBtn.style.marginLeft = '6px';
+                    reopenBtn.textContent = '↺ Reopen';
+                    reopenBtn.title = `Remove ${submission.student_name || 'this student'}'s submission so they can retake without affecting other students`;
+                    reopenBtn.addEventListener('click', () => reopenStudentSubmission(
+                        assessmentId,
+                        submission.student_id,
+                        submission.student_name || 'this student',
+                        title,
+                        reopenBtn
+                    ));
+                    row.children[2].append(' ', reopenBtn);
+                }
                 tbody.appendChild(row);
                 tbody.appendChild(drawer);
             });
@@ -2927,12 +3100,12 @@
             <span class="badge-streak">Average Score: <strong id="results-average-score">—</strong></span>
             <span class="badge-streak">Submissions: <strong id="results-submission-count">0</strong></span>
         </div>
+        <div id="live-manage-status" role="status" style="display: none; padding: 10px 12px; border: 1px solid #bbf7d0; border-radius: 8px; margin-bottom: 12px; font-size: 0.86rem;"></div>
         <div id="results-live-section" style="display: none; margin-bottom: 22px;">
             <h3 style="margin: 0 0 6px; font-size: 1rem; color: #1e293b;">In-Progress Students (Locked Questions &amp; Live Overrides)</h3>
             <p style="margin: 0 0 10px; font-size: 0.85rem; color: #64748b;">
-                Questions lock automatically once a student starts. Expand a student to reset a single question or grant an extra attempt if an issue occurs.
+                Questions lock automatically once a student starts. Expand a student to preview a question, reset it, or grant an extra attempt if an issue occurs.
             </p>
-            <div id="live-manage-status" role="status" style="display: none; padding: 10px 12px; border: 1px solid #bbf7d0; border-radius: 8px; margin-bottom: 10px; font-size: 0.86rem;"></div>
             <table class="data-table" id="results-live-table">
                 <thead>
                     <tr>

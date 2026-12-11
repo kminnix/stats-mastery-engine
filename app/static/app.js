@@ -1052,6 +1052,8 @@ function updateTaskRunnerUI() {
     }
     const exitButton = document.getElementById('btn-exit-task');
     if (exitButton) exitButton.textContent = examLocked ? '← Exit Assessment' : '← Exit Task';
+    const earlySubmitBtn = document.getElementById('btn-task-submit-early');
+    if (earlySubmitBtn) earlySubmitBtn.hidden = !examLocked;
 
     if (!activeTaskState.active) {
         if (banner) banner.style.display = 'none';
@@ -1514,12 +1516,17 @@ async function advanceToNextOrSummary() {
             return;
         }
         if (activeTaskState.blockStates.every(item => item.completed)) {
-            await completeStudentTask();
+            if (activeTaskState.taskType === 'test') openAssessmentSubmitConfirmModal();
+            else await completeStudentTask();
         }
         return;
     }
     if (activeTaskState.currentIndex < activeTaskState.totalQuestions) {
         await jumpToTaskQuestion(activeTaskState.currentIndex + 1);
+        return;
+    }
+    if (activeTaskState.taskType === 'test') {
+        openAssessmentSubmitConfirmModal();
         return;
     }
     await completeStudentTask();
@@ -2011,6 +2018,7 @@ async function startStudentTask(task) {
     if (navBar) navBar.style.display = 'flex';
     renderTaskNavigationChips();
     await loadTaskQuestion(activeTaskState.currentIndex);
+    if (isTest && !activeTaskState.isPreview) startAssessmentUpdatePolling();
 }
 window.startStudentTask = startStudentTask;
 
@@ -2246,6 +2254,127 @@ async function syncServerAssessmentDraft(manual = false) {
 }
 window.syncServerAssessmentDraft = syncServerAssessmentDraft;
 
+let assessmentUpdatePollTimer = null;
+const ASSESSMENT_POLL_INTERVAL_MS = 15000;
+
+function stopAssessmentUpdatePolling() {
+    if (assessmentUpdatePollTimer) {
+        clearInterval(assessmentUpdatePollTimer);
+        assessmentUpdatePollTimer = null;
+    }
+}
+
+function startAssessmentUpdatePolling() {
+    stopAssessmentUpdatePolling();
+    if (!activeTaskState.active || activeTaskState.taskType !== 'test' ||
+        activeTaskState.isPreview || activeTaskState.examCompleted) {
+        return;
+    }
+    assessmentUpdatePollTimer = setInterval(() => {
+        if (document.visibilityState !== 'visible') return;
+        if (!activeTaskState.active || activeTaskState.taskType !== 'test' ||
+            activeTaskState.isPreview || activeTaskState.examCompleted) {
+            stopAssessmentUpdatePolling();
+            return;
+        }
+        if (activeTaskState.isSubmitting || activeTaskState.isVerifying || activeTaskState.isLoadingQuestion) return;
+        syncServerAssessmentDraft(false);
+    }, ASSESSMENT_POLL_INTERVAL_MS);
+}
+
+function getIncompleteAssessmentQuestions(taskState = activeTaskState) {
+    const total = Number(taskState?.totalQuestions || taskState?.questionQueue?.length || 0);
+    const qStates = Array.isArray(taskState?.questionsState) ? taskState.questionsState : [];
+    const unanswered = [];
+    const inProgress = [];
+    let completedCount = 0;
+    for (let i = 0; i < total; i += 1) {
+        const q = qStates[i];
+        if (q?.completed) {
+            completedCount += 1;
+        } else if (q?.attempted) {
+            inProgress.push(i + 1);
+        } else {
+            unanswered.push(i + 1);
+        }
+    }
+    return { total, completedCount, unanswered, inProgress };
+}
+
+function openAssessmentSubmitConfirmModal() {
+    if (!activeTaskState.active || activeTaskState.isSubmitting || activeTaskState.submitted) return;
+    captureTaskQuestionState();
+    const modal = document.getElementById('assessment-submit-confirm-modal');
+    if (!modal) {
+        completeStudentTask();
+        return;
+    }
+    const status = getIncompleteAssessmentQuestions(activeTaskState);
+    const summaryEl = document.getElementById('submit-confirm-summary');
+    const warningBox = document.getElementById('submit-confirm-warning');
+    const warningText = document.getElementById('submit-confirm-warning-text');
+    const chipsContainer = document.getElementById('submit-confirm-jump-chips');
+    const confirmBtn = document.getElementById('btn-confirm-assessment-submit');
+
+    if (summaryEl) {
+        summaryEl.textContent = `You have completed ${status.completedCount} of ${status.total} question${status.total === 1 ? '' : 's'}.`;
+    }
+    const incompleteAll = [...status.inProgress, ...status.unanswered].sort((a, b) => a - b);
+    if (incompleteAll.length > 0) {
+        const parts = [];
+        if (status.unanswered.length) {
+            parts.push(`${status.unanswered.length} unanswered (${status.unanswered.map(n => `Q${n}`).join(', ')})`);
+        }
+        if (status.inProgress.length) {
+            parts.push(`${status.inProgress.length} still in progress (${status.inProgress.map(n => `Q${n}`).join(', ')})`);
+        }
+        if (warningText) {
+            warningText.textContent = `Warning: You still have ${parts.join(' and ')}. Unfinished questions will be scored as incomplete.`;
+        }
+        if (chipsContainer) {
+            chipsContainer.replaceChildren();
+            incompleteAll.forEach(qNum => {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'btn-secondary';
+                chip.style.cssText = 'font-size: 0.78rem; padding: 3px 9px;';
+                chip.textContent = `Go to Q${qNum}`;
+                chip.addEventListener('click', () => {
+                    closeAssessmentSubmitConfirmModal();
+                    if (activeTaskState.blocks.length) {
+                        const targetBlockIdx = activeTaskState.questionQueue[qNum - 1]?.blockIndex;
+                        if (Number.isInteger(targetBlockIdx)) {
+                            jumpToTaskQuestion(targetBlockIdx);
+                            return;
+                        }
+                    }
+                    jumpToTaskQuestion(qNum);
+                });
+                chipsContainer.appendChild(chip);
+            });
+        }
+        if (warningBox) warningBox.style.display = 'block';
+        if (confirmBtn) confirmBtn.textContent = 'Submit Assessment Anyway';
+    } else {
+        if (warningBox) warningBox.style.display = 'none';
+        if (confirmBtn) confirmBtn.textContent = 'Confirm & Submit Assessment';
+    }
+    modal.style.display = 'flex';
+}
+window.openAssessmentSubmitConfirmModal = openAssessmentSubmitConfirmModal;
+
+function closeAssessmentSubmitConfirmModal() {
+    const modal = document.getElementById('assessment-submit-confirm-modal');
+    if (modal) modal.style.display = 'none';
+}
+window.closeAssessmentSubmitConfirmModal = closeAssessmentSubmitConfirmModal;
+
+async function confirmAssessmentSubmit() {
+    closeAssessmentSubmitConfirmModal();
+    await completeStudentTask();
+}
+window.confirmAssessmentSubmit = confirmAssessmentSubmit;
+
 function saveTestDraftLocally() {
     if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.examCompleted) return false;
     activeTaskState.draftUpdatedAt = new Date().toISOString();
@@ -2413,6 +2542,8 @@ async function exitActiveTask() {
     updateTaskRunnerUI();
     renderTaskNavigationChips();
     document.getElementById('task-completion-modal').style.display = 'none';
+    closeAssessmentSubmitConfirmModal();
+    stopAssessmentUpdatePolling();
     removeTaskIdFromUrl();
     switchPracticeView('tasks', false, false);
 }
@@ -2422,6 +2553,11 @@ async function loadNextTaskQuestion() {
     if (!activeTaskState.active || activeTaskState.currentIndex > activeTaskState.totalQuestions) return;
     activeTaskState.currentIndex += 1;
     if (activeTaskState.currentIndex > activeTaskState.totalQuestions) {
+        if (activeTaskState.taskType === 'test') {
+            activeTaskState.currentIndex = activeTaskState.totalQuestions;
+            openAssessmentSubmitConfirmModal();
+            return;
+        }
         document.getElementById('next-btn').style.display = 'none';
         await completeStudentTask();
         return;
@@ -2465,6 +2601,8 @@ function buildQuestionBreakdown(questionIndex, points, steps, totalSteps) {
 
 async function completeStudentTask() {
     if (activeTaskState.isSubmitting || activeTaskState.submitted) return;
+    stopAssessmentUpdatePolling();
+    closeAssessmentSubmitConfirmModal();
     if (activeTaskState.taskType === 'test') {
         const answeredQuestions = new Set(activeTaskState.responses.map(response => response.questionIndex));
         for (let questionIndex = 1; questionIndex <= activeTaskState.totalQuestions; questionIndex += 1) {
@@ -2569,6 +2707,8 @@ async function completeStudentTask() {
 }
 
 function finishStudentTask() {
+    stopAssessmentUpdatePolling();
+    closeAssessmentSubmitConfirmModal();
     const previousTopic = activeTaskState.previousTopic;
     clearActiveSession();
     resetCurrentProblemState();
@@ -3047,6 +3187,10 @@ async function restoreActiveSession(saved) {
     if (saved.activeTaskState?.active && saved.view !== 'practice' &&
         !(activeTaskState.taskType === 'test' && !activeTaskState.examCompleted)) {
         switchPracticeView(saved.view, true, false);
+    }
+    if (activeTaskState.active && activeTaskState.taskType === 'test' &&
+        !activeTaskState.isPreview && !activeTaskState.examCompleted) {
+        startAssessmentUpdatePolling();
     }
     return true;
 }

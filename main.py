@@ -59,7 +59,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "247"
+STATIC_VERSION = "248"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -4742,6 +4742,145 @@ async def teacher_grant_extra_attempt(
         "extra_attempts": q_override["extra_attempts"],
         "teacher_revision": state["teacher_revision"],
         "question": questions[q_idx] if q_idx < len(questions) else None,
+    }
+
+
+@app.get("/api/teacher/assessments/{assessment_id}/students/{student_id}/questions/{question_index}")
+async def get_teacher_student_question_preview(
+    assessment_id: str,
+    student_id: str,
+    question_index: int,
+    authorization: Optional[str] = Header(None),
+):
+    """Returns the exact locked problem prompt, table/visuals, and student's current answers for a question."""
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
+    current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
+    default_notation = _get_class_default_notation(db, task.get("class_id"))
+
+    try:
+        res = (
+            db.table("assessment_drafts")
+            .select("assessment_id, student_id, reset_version, state, updated_at")
+            .eq("assessment_id", assessment_id)
+            .eq("student_id", student_id)
+            .execute()
+        )
+    except Exception as exc:
+        if _is_missing_draft_table_error(exc):
+            raise HTTPException(status_code=503, detail="Server assessment drafts are not enabled yet.") from exc
+        raise HTTPException(status_code=400, detail=f"Could not read student draft: {exc}") from exc
+
+    if not res.data or res.data[0].get("reset_version") != current_reset_version:
+        raise HTTPException(status_code=404, detail="No active in-progress assessment found for this student.")
+
+    state = res.data[0].get("state") if isinstance(res.data[0].get("state"), dict) else {}
+    specs = _extract_assessment_question_specs(assessment_id, task, default_notation)
+    q_queue = state.get("questionQueue") if isinstance(state.get("questionQueue"), list) else []
+    q_states = state.get("questionsState") if isinstance(state.get("questionsState"), list) else []
+    locked = _extract_locked_problems(state)
+    total_q = max(len(specs), len(q_queue), len(q_states))
+    q_idx = question_index - 1
+    if q_idx < 0 or q_idx >= total_q:
+        raise HTTPException(status_code=400, detail=f"Question {question_index} is out of range.")
+
+    key = str(question_index)
+    spec = specs[q_idx] if q_idx < len(specs) else {}
+    queued = q_queue[q_idx] if q_idx < len(q_queue) and isinstance(q_queue[q_idx], dict) else {}
+    q_state = q_states[q_idx] if q_idx < len(q_states) and isinstance(q_states[q_idx], dict) else {}
+    problem = q_state.get("problem") or (locked.get(key) or {}).get("problem")
+    if not isinstance(problem, dict):
+        raise HTTPException(status_code=404, detail=f"Question {question_index} has not been generated yet.")
+
+    overrides = state.get("teacher_question_overrides") if isinstance(state.get("teacher_question_overrides"), dict) else {}
+    override = overrides.get(key) if isinstance(overrides.get(key), dict) else {}
+
+    step_states = q_state.get("stepAttemptStates") if isinstance(q_state.get("stepAttemptStates"), list) else []
+    stage_states = q_state.get("stageStates") if isinstance(q_state.get("stageStates"), list) else []
+    steps_out = []
+    for s_idx, step_def in enumerate(problem.get("steps") or []):
+        if not isinstance(step_def, dict):
+            continue
+        s_state = step_states[s_idx] if s_idx < len(step_states) and isinstance(step_states[s_idx], dict) else {}
+        st_dom = stage_states[s_idx] if s_idx < len(stage_states) and isinstance(stage_states[s_idx], dict) else {}
+        raw_vals = st_dom.get("values")
+        if isinstance(raw_vals, list):
+            student_values = [str(v) for v in raw_vals]
+        elif st_dom.get("value") not in (None, ""):
+            student_values = [str(st_dom.get("value"))]
+        else:
+            student_values = []
+        steps_out.append({
+            "step_num": step_def.get("step_num") or (s_idx + 1),
+            "label": step_def.get("label") or f"Step {s_idx + 1}",
+            "attempts_used": int(s_state.get("attemptsUsed") or 0),
+            "max_attempts": int(s_state.get("maxAttempts") or 0),
+            "earned_credit": bool(s_state.get("earnedCredit")),
+            "resolved": bool(s_state.get("resolved")),
+            "student_values": student_values,
+        })
+
+    return {
+        "q_num": question_index,
+        "topic": queued.get("topic") or spec.get("topic") or "",
+        "title": problem.get("title") or spec.get("title") or f"Question {question_index}",
+        "prompt": problem.get("prompt") or "",
+        "table_data": problem.get("table_data"),
+        "completed": bool(q_state.get("completed")),
+        "attempted": bool(q_state.get("attempted")),
+        "score": q_state.get("score"),
+        "answer": q_state.get("answer") or "",
+        "extra_attempts": int(override.get("extra_attempts") or 0),
+        "reset_count": int(override.get("reset_count") or 0),
+        "steps": steps_out,
+    }
+
+
+@app.post("/api/teacher/assessments/{assessment_id}/students/{student_id}/reopen")
+async def teacher_reopen_student_assessment(
+    assessment_id: str,
+    student_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """Deletes a single student's submission (and any stale draft) so that student can retake the assessment."""
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
+
+    sub_res = (
+        db.table("assessment_submissions")
+        .select("id, student_id")
+        .eq("assessment_id", assessment_id)
+        .eq("student_id", student_id)
+        .execute()
+    )
+    if not sub_res.data:
+        raise HTTPException(status_code=404, detail="No submission found for this student on this assessment.")
+
+    del_res = (
+        db.table("assessment_submissions")
+        .delete()
+        .eq("assessment_id", assessment_id)
+        .eq("student_id", student_id)
+        .execute()
+    )
+    if not getattr(del_res, "data", None):
+        raise HTTPException(
+            status_code=403,
+            detail="Could not reopen submission. Apply the teacher reopen submission migration (20261211010000_teacher_reopen_submission.sql) in Supabase.",
+        )
+
+    try:
+        db.table("assessment_drafts").delete().eq("assessment_id", assessment_id).eq("student_id", student_id).execute()
+    except Exception as exc:
+        if not _is_missing_draft_table_error(exc):
+            logger.warning("Could not clear draft while reopening submission: %s", exc)
+
+    return {
+        "status": "reopened",
+        "assessment_id": assessment_id,
+        "student_id": student_id,
     }
 
 def correction_step_topic(topic: str, step: Any) -> Optional[str]:
