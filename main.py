@@ -59,7 +59,7 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "248"
+STATIC_VERSION = "249"
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -3976,42 +3976,47 @@ def _extract_locked_problems(state: Optional[Dict[str, Any]]) -> Dict[str, Dict[
 def _merge_locked_draft_state(
     existing_state: Optional[Dict[str, Any]],
     incoming_state: Dict[str, Any],
+    *,
+    lock_questions: bool = True,
 ) -> Dict[str, Any]:
     merged = deepcopy(incoming_state) if isinstance(incoming_state, dict) else {}
     existing_locked = _extract_locked_problems(existing_state)
     incoming_locked = _extract_locked_problems(merged)
 
-    combined_locked: Dict[str, Dict[str, Any]] = {}
-    for key, entry in incoming_locked.items():
-        combined_locked[key] = entry
-    for key, entry in existing_locked.items():
-        combined_locked[key] = entry
-
-    merged["locked_problems"] = combined_locked
-    q_states = merged.get("questionsState")
-    if isinstance(q_states, list):
+    if lock_questions:
+        combined_locked: Dict[str, Dict[str, Any]] = {}
+        for key, entry in incoming_locked.items():
+            combined_locked[key] = entry
         for key, entry in existing_locked.items():
-            try:
-                idx = int(key) - 1
-            except ValueError:
-                continue
-            if 0 <= idx < len(q_states):
-                current_slot = q_states[idx]
-                if isinstance(current_slot, dict):
-                    current_slot["problem"] = deepcopy(entry["problem"])
-                    if entry.get("problemContext") is not None:
-                        current_slot["problemContext"] = deepcopy(entry["problemContext"])
-                else:
-                    q_states[idx] = {
-                        "problem": deepcopy(entry["problem"]),
-                        "problemContext": deepcopy(entry.get("problemContext")),
-                        "attempted": False,
-                        "completed": False,
-                        "correct": None,
-                        "stageInputs": [],
-                        "stepAttemptStates": [],
-                        "stageStates": [],
-                    }
+            combined_locked[key] = entry
+
+        merged["locked_problems"] = combined_locked
+        q_states = merged.get("questionsState")
+        if isinstance(q_states, list):
+            for key, entry in existing_locked.items():
+                try:
+                    idx = int(key) - 1
+                except ValueError:
+                    continue
+                if 0 <= idx < len(q_states):
+                    current_slot = q_states[idx]
+                    if isinstance(current_slot, dict):
+                        current_slot["problem"] = deepcopy(entry["problem"])
+                        if entry.get("problemContext") is not None:
+                            current_slot["problemContext"] = deepcopy(entry["problemContext"])
+                    else:
+                        q_states[idx] = {
+                            "problem": deepcopy(entry["problem"]),
+                            "problemContext": deepcopy(entry.get("problemContext")),
+                            "attempted": False,
+                            "completed": False,
+                            "correct": None,
+                            "stageInputs": [],
+                            "stepAttemptStates": [],
+                            "stageStates": [],
+                        }
+    else:
+        merged["locked_problems"] = incoming_locked
 
     if isinstance(existing_state, dict):
         merged["teacher_revision"] = int(existing_state.get("teacher_revision") or 0)
@@ -4061,19 +4066,55 @@ def _recalculate_draft_totals(state: Dict[str, Any]) -> None:
             b_state["completed"] = bool(block_q_indices) and completed_in_block >= max(1, int(b_state.get("count") or len(block_q_indices)))
 
 
+def _extract_step_expected_display(step_def: Dict[str, Any]) -> List[str]:
+    expected_out: List[str] = []
+    inputs = step_def.get("inputs")
+    if isinstance(inputs, list) and inputs:
+        for inp in inputs:
+            if not isinstance(inp, dict):
+                continue
+            exp = inp.get("expected")
+            if isinstance(exp, list) and exp:
+                val = str(exp[0])
+            elif exp not in (None, ""):
+                val = str(exp)
+            else:
+                continue
+            lbl = str(inp.get("label") or "").strip()
+            expected_out.append(f"{lbl}: {val}" if lbl else val)
+    else:
+        exp = step_def.get("expected")
+        if isinstance(exp, list) and exp:
+            expected_out.append(str(exp[0]))
+        elif exp not in (None, ""):
+            expected_out.append(str(exp))
+    return expected_out
+
+
 def _summarize_draft_questions(
     assessment_id: str,
     task: Dict[str, Any],
     state: Dict[str, Any],
     default_notation: str = "ab",
 ) -> List[Dict[str, Any]]:
+    is_test = task.get("type") == "test"
     specs = _extract_assessment_question_specs(assessment_id, task, default_notation)
     q_queue = state.get("questionQueue") if isinstance(state.get("questionQueue"), list) else []
     q_states = state.get("questionsState") if isinstance(state.get("questionsState"), list) else []
     locked = _extract_locked_problems(state)
     overrides = state.get("teacher_question_overrides") if isinstance(state.get("teacher_question_overrides"), dict) else {}
 
-    total = max(len(specs), len(q_queue), len(q_states))
+    if not is_test and q_queue:
+        total = max(len(q_queue), len(q_states))
+    else:
+        total = max(len(specs), len(q_queue), len(q_states))
+    try:
+        current_idx = int(state.get("currentIndex") or 1)
+    except (TypeError, ValueError):
+        current_idx = 1
+    if total > 0:
+        current_idx = max(1, min(total, current_idx))
+
     summaries: List[Dict[str, Any]] = []
     for idx in range(total):
         q_num = idx + 1
@@ -4118,12 +4159,13 @@ def _summarize_draft_questions(
         elif attempted:
             status = "in_progress"
         elif problem:
-            status = "locked_unattempted"
+            status = "locked_unattempted" if is_test else "in_progress"
         else:
             status = "not_opened"
 
         summaries.append({
             "q_num": q_num,
+            "is_current": q_num == current_idx,
             "topic": queued.get("topic") or spec.get("topic") or "",
             "title": (problem.get("title") if isinstance(problem, dict) else None) or spec.get("title") or queued.get("topic") or f"Question {q_num}",
             "status": status,
@@ -4386,7 +4428,11 @@ async def save_student_assessment_draft(
             },
         )
 
-    merged_state = _merge_locked_draft_state(existing_state, req.state)
+    merged_state = _merge_locked_draft_state(
+        existing_state,
+        req.state,
+        lock_questions=(task.get("type") == "test"),
+    )
     if len(json.dumps(merged_state, separators=(",", ":"))) > 2_000_000:
         raise HTTPException(status_code=413, detail="Draft state exceeds maximum allowed size.")
     updated_at = datetime.now(timezone.utc).isoformat()
@@ -4491,16 +4537,24 @@ async def get_teacher_assessment_in_progress(assessment_id: str, authorization: 
         state = row.get("state") if isinstance(row.get("state"), dict) else {}
         questions = _summarize_draft_questions(assessment_id, task, state, default_notation)
         completed_count = sum(1 for q in questions if q["completed"])
+        try:
+            current_idx = int(state.get("currentIndex") or 1)
+        except (TypeError, ValueError):
+            current_idx = 1
+        if questions:
+            current_idx = max(1, min(len(questions), current_idx))
         drafts_out.append({
             "student_id": row["student_id"],
             "student_name": profile_names.get(row["student_id"], "Unknown Student"),
             "updated_at": row.get("updated_at"),
             "teacher_revision": int(state.get("teacher_revision") or 0),
+            "task_type": task.get("type") or "assignment",
+            "current_index": current_idx,
             "total_questions": len(questions),
             "completed_count": completed_count,
             "questions": questions,
         })
-    return {"drafts": drafts_out, "server_drafts_available": True}
+    return {"drafts": drafts_out, "task_type": task.get("type") or "assignment", "server_drafts_available": True}
 
 
 @app.post("/api/teacher/assessments/{assessment_id}/students/{student_id}/reset-question")
@@ -4538,7 +4592,10 @@ async def teacher_reset_student_question(
     q_idx = req.question_index - 1
     q_queue = state.get("questionQueue") if isinstance(state.get("questionQueue"), list) else []
     q_states = state.get("questionsState") if isinstance(state.get("questionsState"), list) else []
-    total_q = max(len(specs), len(q_queue), len(q_states))
+    if task.get("type") != "test" and q_queue:
+        total_q = max(len(q_queue), len(q_states))
+    else:
+        total_q = max(len(specs), len(q_queue), len(q_states))
     if q_idx < 0 or q_idx >= total_q:
         raise HTTPException(status_code=400, detail=f"Question {req.question_index} is out of range.")
 
@@ -4558,13 +4615,22 @@ async def teacher_reset_student_question(
             break
         new_problem = _generate_problem_for_topic(topic, diff, notation)
 
-    problem_context = spec.get("problemContext") or {
-        "taskId": str(assessment_id),
-        "questionIndex": req.question_index,
-        "topic": topic,
-        "blockId": str(queued["blockId"]) if queued.get("blockId") else None,
-        "blockIndex": queued.get("blockIndex") if isinstance(queued.get("blockIndex"), int) else None,
-    }
+    if queued:
+        problem_context = {
+            "taskId": str(assessment_id),
+            "questionIndex": req.question_index,
+            "topic": topic,
+            "blockId": str(queued["blockId"]) if queued.get("blockId") else None,
+            "blockIndex": queued.get("blockIndex") if isinstance(queued.get("blockIndex"), int) else None,
+        }
+    else:
+        problem_context = spec.get("problemContext") or {
+            "taskId": str(assessment_id),
+            "questionIndex": req.question_index,
+            "topic": topic,
+            "blockId": None,
+            "blockIndex": None,
+        }
 
     while len(q_states) <= q_idx:
         q_states.append(None)
@@ -4664,7 +4730,10 @@ async def teacher_grant_extra_attempt(
     q_idx = req.question_index - 1
     q_queue = state.get("questionQueue") if isinstance(state.get("questionQueue"), list) else []
     q_states = state.get("questionsState") if isinstance(state.get("questionsState"), list) else []
-    total_q = max(len(specs), len(q_queue), len(q_states))
+    if task.get("type") != "test" and q_queue:
+        total_q = max(len(q_queue), len(q_states))
+    else:
+        total_q = max(len(specs), len(q_queue), len(q_states))
     if q_idx < 0 or q_idx >= total_q:
         raise HTTPException(status_code=400, detail=f"Question {req.question_index} is out of range.")
 
@@ -4780,7 +4849,10 @@ async def get_teacher_student_question_preview(
     q_queue = state.get("questionQueue") if isinstance(state.get("questionQueue"), list) else []
     q_states = state.get("questionsState") if isinstance(state.get("questionsState"), list) else []
     locked = _extract_locked_problems(state)
-    total_q = max(len(specs), len(q_queue), len(q_states))
+    if task.get("type") != "test" and q_queue:
+        total_q = max(len(q_queue), len(q_states))
+    else:
+        total_q = max(len(specs), len(q_queue), len(q_states))
     q_idx = question_index - 1
     if q_idx < 0 or q_idx >= total_q:
         raise HTTPException(status_code=400, detail=f"Question {question_index} is out of range.")
@@ -4819,14 +4891,34 @@ async def get_teacher_student_question_preview(
             "earned_credit": bool(s_state.get("earnedCredit")),
             "resolved": bool(s_state.get("resolved")),
             "student_values": student_values,
+            "expected": _extract_step_expected_display(step_def),
         })
+
+    try:
+        current_idx = int(state.get("currentIndex") or 1)
+    except (TypeError, ValueError):
+        current_idx = 1
+
+    raw_expected_answer = problem.get("expected")
+    if raw_expected_answer is None:
+        raw_expected_answer = problem.get("answer")
+    if isinstance(raw_expected_answer, list) and raw_expected_answer:
+        expected_answer = str(raw_expected_answer[0])
+    elif raw_expected_answer not in (None, ""):
+        expected_answer = str(raw_expected_answer)
+    else:
+        expected_answer = ""
 
     return {
         "q_num": question_index,
+        "is_current": question_index == current_idx,
+        "task_type": task.get("type") or "assignment",
         "topic": queued.get("topic") or spec.get("topic") or "",
         "title": problem.get("title") or spec.get("title") or f"Question {question_index}",
         "prompt": problem.get("prompt") or "",
         "table_data": problem.get("table_data"),
+        "solution": problem.get("solution") or "",
+        "expected_answer": expected_answer,
         "completed": bool(q_state.get("completed")),
         "attempted": bool(q_state.get("attempted")),
         "score": q_state.get("score"),

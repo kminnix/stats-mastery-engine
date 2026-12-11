@@ -1033,6 +1033,15 @@ function startPracticingTopic(topicId, title, difficulty = 'standard', frqMode =
     loadProblem();
 }
 
+function supportsLiveTaskDraft(taskState = activeTaskState) {
+    return Boolean(
+        taskState?.active &&
+        taskState?.taskId &&
+        !taskState?.examCompleted &&
+        !taskState?.submitted
+    );
+}
+
 function updateTaskRunnerUI() {
     updateActiveLevelBadge();
     updateGuidanceControls();
@@ -1043,12 +1052,12 @@ function updateTaskRunnerUI() {
     if (topicsButton) {
         topicsButton.disabled = activeTaskState.active && !activeTaskState.examCompleted;
         topicsButton.title = examLocked
-            ? 'Skill Directory is locked during an active test'
+            ? 'Skill Directory is locked during an active assessment'
             : 'Browse the topic library';
     }
     if (tasksButton) {
         tasksButton.disabled = examLocked;
-        tasksButton.title = examLocked ? 'Assigned Tasks are locked during an active test' : '';
+        tasksButton.title = examLocked ? 'Assigned Tasks are locked during an active assessment' : '';
     }
     const exitButton = document.getElementById('btn-exit-task');
     if (exitButton) exitButton.textContent = examLocked ? '← Exit Assessment' : '← Exit Task';
@@ -1077,6 +1086,8 @@ function updateTaskRunnerUI() {
             badges.push(guidanceActive
                 ? '<span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a;">📝 Assessment Mode (Teacher Guidance Enabled)</span>'
                 : '<span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a;">📝 Assessment Mode (Hints &amp; Step Solutions Suppressed)</span>');
+        }
+        if (activeTaskState.taskId) {
             const syncLabel = activeTaskState.isPreview
                 ? 'Preview mode — progress is not saved.'
                 : testDraftSyncStatus === 'cloud'
@@ -1474,7 +1485,7 @@ async function jumpToTaskQuestion(targetIndex) {
     if (activeTaskState.blocks.length) {
         if (targetIndex < 0 || targetIndex >= activeTaskState.blocks.length) return;
         captureTaskQuestionState();
-        if (activeTaskState.taskType === 'test') queueSaveTestDraft();
+        if (supportsLiveTaskDraft()) queueSaveTestDraft();
         const targetQuestions = activeTaskState.questionQueue
             .map((question, index) => ({ question, index }))
             .filter(({ question }) => question.blockIndex === targetIndex);
@@ -1486,7 +1497,7 @@ async function jumpToTaskQuestion(targetIndex) {
     }
     if (targetIndex < 1 || targetIndex > activeTaskState.totalQuestions) return;
     captureTaskQuestionState();
-    if (activeTaskState.taskType === 'test') queueSaveTestDraft();
+    if (supportsLiveTaskDraft()) queueSaveTestDraft();
     await loadTaskQuestion(targetIndex);
 }
 
@@ -1921,7 +1932,7 @@ async function startStudentTask(task) {
     activeTaskState.locked_problems = {};
     testDraftSyncStatus = 'local';
     try {
-        if (isTest && task.status !== 'submitted' && task.status !== 'completed') {
+        if (task.status !== 'submitted' && task.status !== 'completed') {
             const key = incompleteTestStorageKey(activeTaskState);
             let localDraft = null;
             const stored = localStorage.getItem(key);
@@ -1933,7 +1944,7 @@ async function startStudentTask(task) {
                     localDraft = parsed;
                 } else {
                     localStorage.removeItem(key);
-                    console.warn('Discarded invalid local incomplete assessment draft.');
+                    console.warn('Discarded invalid local incomplete task draft.');
                 }
             }
             let serverDraft = null;
@@ -1956,6 +1967,7 @@ async function startStudentTask(task) {
                 activeTaskState = {
                     ...chosen,
                     active: true,
+                    taskType: taskType,
                     isSubmitting: false,
                     isVerifying: false,
                     examCompleted: false,
@@ -1966,7 +1978,7 @@ async function startStudentTask(task) {
                     locked_problems: chosen.locked_problems || {}
                 };
             }
-            if (!activeTaskState.isPreview && currentSession?.access_token) {
+            if (isTest && !activeTaskState.isPreview && currentSession?.access_token) {
                 const lockedResult = await lockAssessmentQuestionsOnServer(activeTaskState.taskId, activeTaskState);
                 if (lockedResult?.serverAvailable) testDraftSyncStatus = 'cloud';
                 if (lockedResult?.lockedProblems) {
@@ -1985,9 +1997,12 @@ async function startStudentTask(task) {
             }
         }
     } catch (error) {
-        activeTaskState = previousTaskState;
-        console.error('Could not read incomplete assessment:', error);
-        throw new Error('The saved assessment progress could not be read. Contact your teacher before continuing.');
+        if (isTest) {
+            activeTaskState = previousTaskState;
+            console.error('Could not read incomplete assessment:', error);
+            throw new Error('The saved assessment progress could not be read. Contact your teacher before continuing.');
+        }
+        console.warn('Could not restore saved assignment draft; starting fresh:', error);
     }
     if (!Number.isFinite(activeTaskState.earnedPoints)) {
         activeTaskState.earnedPoints = activeTaskState.responses.reduce(
@@ -2018,7 +2033,10 @@ async function startStudentTask(task) {
     if (navBar) navBar.style.display = 'flex';
     renderTaskNavigationChips();
     await loadTaskQuestion(activeTaskState.currentIndex);
-    if (isTest && !activeTaskState.isPreview) startAssessmentUpdatePolling();
+    if (!activeTaskState.isPreview) {
+        if (!isTest) saveTestDraftToServer();
+        startAssessmentUpdatePolling();
+    }
 }
 window.startStudentTask = startStudentTask;
 
@@ -2032,7 +2050,7 @@ let testDraftSyncStatus = 'local';
 
 function updateTestDraftSyncBadge() {
     const badge = document.getElementById('test-draft-sync-badge');
-    if (!badge || !activeTaskState.active || activeTaskState.taskType !== 'test') return;
+    if (!badge || !activeTaskState.active || !activeTaskState.taskId) return;
     badge.textContent = activeTaskState.isPreview
         ? 'Preview mode — progress is not saved.'
         : testDraftSyncStatus === 'cloud'
@@ -2043,7 +2061,7 @@ function updateTestDraftSyncBadge() {
 }
 
 function isValidSavedTestDraft(saved, expectedTaskState) {
-    if (!saved || saved.taskType !== 'test' || String(saved.taskId) !== String(expectedTaskState.taskId) ||
+    if (!saved || saved.taskType !== expectedTaskState.taskType || String(saved.taskId) !== String(expectedTaskState.taskId) ||
         !Array.isArray(saved.questionQueue) || !Array.isArray(saved.questionsState) ||
         !Array.isArray(saved.responses) || !Array.isArray(saved.blocks) || !Array.isArray(saved.blockStates) ||
         !Number.isInteger(saved.currentIndex) || saved.currentIndex < 1 || saved.currentIndex > saved.questionQueue.length) {
@@ -2116,7 +2134,7 @@ function pickNewerTestDraft(localDraft, serverDraft) {
         },
         questionsState: Array.isArray(localDraft.questionsState) ? localDraft.questionsState.map(q => (q ? { ...q } : q)) : []
     };
-    if (serverDraft.locked_problems) {
+    if ((localDraft.taskType || serverDraft.taskType || 'test') === 'test' && serverDraft.locked_problems) {
         applyLockedProblemsToTaskState(merged, serverDraft.locked_problems);
     }
     return merged;
@@ -2124,7 +2142,7 @@ function pickNewerTestDraft(localDraft, serverDraft) {
 
 function incompleteTestStorageKey(taskState) {
     if (!currentUser?.id || !taskState.taskId) {
-        throw new Error('A signed-in user and assessment ID are required to save an incomplete assessment.');
+        throw new Error('A signed-in user and task ID are required to save progress.');
     }
     return `qederam_incomplete_test:${encodeURIComponent(currentUser.id)}:${encodeURIComponent(taskState.taskId)}:${taskState.isPreview ? 'preview' : 'student'}`;
 }
@@ -2181,16 +2199,18 @@ async function lockAssessmentQuestionsOnServer(assessmentId, initialState) {
 }
 
 async function applyTeacherAssessmentUpdate(serverDraftRow) {
-    if (!serverDraftRow?.state || !activeTaskState.active || activeTaskState.taskType !== 'test') return false;
+    if (!serverDraftRow?.state || !supportsLiveTaskDraft()) return false;
     const serverState = serverDraftRow.state;
     const keepIndex = Math.min(
         Math.max(1, activeTaskState.currentIndex || 1),
         serverState.totalQuestions || activeTaskState.totalQuestions || 1
     );
+    const currentTaskType = activeTaskState.taskType;
     activeTaskState = {
         ...activeTaskState,
         ...serverState,
         active: true,
+        taskType: currentTaskType,
         currentIndex: keepIndex,
         isSubmitting: false,
         isVerifying: false,
@@ -2211,14 +2231,15 @@ async function applyTeacherAssessmentUpdate(serverDraftRow) {
     if (feedback) {
         feedback.style.display = 'block';
         feedback.className = 'banner';
-        feedback.textContent = 'Your teacher updated this assessment (question reset or extra attempt). Your view has been refreshed.';
+        const kindLabel = currentTaskType === 'test' ? 'assessment' : 'assignment';
+        feedback.textContent = `Your teacher updated this ${kindLabel} (question reset or extra attempt). Your view has been refreshed.`;
     }
     persistActiveSession();
     return true;
 }
 
 async function syncServerAssessmentDraft(manual = false) {
-    if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.isPreview || activeTaskState.examCompleted) {
+    if (!supportsLiveTaskDraft() || activeTaskState.isPreview) {
         return false;
     }
     if (!currentSession?.access_token) return false;
@@ -2266,14 +2287,12 @@ function stopAssessmentUpdatePolling() {
 
 function startAssessmentUpdatePolling() {
     stopAssessmentUpdatePolling();
-    if (!activeTaskState.active || activeTaskState.taskType !== 'test' ||
-        activeTaskState.isPreview || activeTaskState.examCompleted) {
+    if (!supportsLiveTaskDraft() || activeTaskState.isPreview) {
         return;
     }
     assessmentUpdatePollTimer = setInterval(() => {
         if (document.visibilityState !== 'visible') return;
-        if (!activeTaskState.active || activeTaskState.taskType !== 'test' ||
-            activeTaskState.isPreview || activeTaskState.examCompleted) {
+        if (!supportsLiveTaskDraft() || activeTaskState.isPreview) {
             stopAssessmentUpdatePolling();
             return;
         }
@@ -2376,19 +2395,19 @@ async function confirmAssessmentSubmit() {
 window.confirmAssessmentSubmit = confirmAssessmentSubmit;
 
 function saveTestDraftLocally() {
-    if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.examCompleted) return false;
+    if (!supportsLiveTaskDraft()) return false;
     activeTaskState.draftUpdatedAt = new Date().toISOString();
     try {
         localStorage.setItem(incompleteTestStorageKey(activeTaskState), JSON.stringify(activeTaskState));
         return true;
     } catch (error) {
-        console.warn('Could not save assessment draft locally:', error);
+        console.warn('Could not save task draft locally:', error);
         return false;
     }
 }
 
 async function saveTestDraftToServer() {
-    if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.examCompleted) return false;
+    if (!supportsLiveTaskDraft()) return false;
     captureTaskQuestionState();
     saveTestDraftLocally();
     if (activeTaskState.isPreview || !currentSession?.access_token) return false;
@@ -2437,7 +2456,7 @@ async function saveTestDraftToServer() {
         updateTestDraftSyncBadge();
         return testDraftSyncStatus === 'cloud';
     } catch (error) {
-        console.warn('Could not sync assessment draft to server:', error);
+        console.warn('Could not sync task draft to server:', error);
         testDraftSyncStatus = 'local';
         updateTestDraftSyncBadge();
         return false;
@@ -2445,7 +2464,7 @@ async function saveTestDraftToServer() {
 }
 
 function queueSaveTestDraft() {
-    if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.examCompleted) return;
+    if (!supportsLiveTaskDraft()) return;
     captureTaskQuestionState();
     saveTestDraftLocally();
     if (testDraftSaveTimer) clearTimeout(testDraftSaveTimer);
@@ -2463,7 +2482,7 @@ async function deleteServerTestDraft(assessmentId) {
             headers: { Authorization: `Bearer ${currentSession.access_token}` }
         });
     } catch (error) {
-        console.warn('Could not delete server assessment draft:', error);
+        console.warn('Could not delete server task draft:', error);
     }
 }
 
@@ -2476,9 +2495,9 @@ async function exitActiveTask() {
     const isTest = activeTaskState.taskType === 'test' && !activeTaskState.examCompleted;
     const message = isTest
         ? 'Are you sure you want to exit this assessment? Your progress will be saved so you can resume later.'
-        : 'Exit this assignment and return to your task list?';
+        : 'Exit this assignment and return to your task list? Your progress will be saved so you can resume later.';
     if (!confirm(message)) return;
-    if (isTest) {
+    if (supportsLiveTaskDraft()) {
         if (testDraftSaveTimer) {
             clearTimeout(testDraftSaveTimer);
             testDraftSaveTimer = null;
@@ -2487,14 +2506,16 @@ async function exitActiveTask() {
             captureTaskQuestionState();
             const savedLocal = saveTestDraftLocally();
             const savedCloud = await saveTestDraftToServer();
-            if (!savedLocal && !savedCloud && !activeTaskState.isPreview) {
+            if (isTest && !savedLocal && !savedCloud && !activeTaskState.isPreview) {
                 alert('Could not save your assessment progress. You are still in Assessment Mode.');
                 return;
             }
         } catch (error) {
-            console.error('Could not save incomplete assessment:', error);
-            alert('Could not save your assessment progress. You are still in Assessment Mode.');
-            return;
+            console.error('Could not save incomplete task:', error);
+            if (isTest) {
+                alert('Could not save your assessment progress. You are still in Assessment Mode.');
+                return;
+            }
         }
     }
     clearActiveSession();
@@ -2686,22 +2707,24 @@ async function completeStudentTask() {
         });
     }
     document.getElementById('task-completion-modal').style.display = 'flex';
+    if (testDraftSaveTimer) {
+        clearTimeout(testDraftSaveTimer);
+        testDraftSaveTimer = null;
+    }
     if (activeTaskState.taskType === 'test') {
-        if (testDraftSaveTimer) {
-            clearTimeout(testDraftSaveTimer);
-            testDraftSaveTimer = null;
-        }
         activeTaskState.examCompleted = true;
         updateTaskRunnerUI();
-        if (activeTaskState.submitted || activeTaskState.isPreview) {
-            try {
+    }
+    if (activeTaskState.submitted || activeTaskState.isPreview) {
+        try {
+            if (activeTaskState.taskId) {
                 localStorage.removeItem(incompleteTestStorageKey(activeTaskState));
-            } catch (error) {
-                console.error('Could not remove the saved incomplete assessment:', error);
             }
-            if (activeTaskState.submitted && !activeTaskState.isPreview) {
-                deleteServerTestDraft(activeTaskState.taskId);
-            }
+        } catch (error) {
+            console.error('Could not remove the saved incomplete task:', error);
+        }
+        if (activeTaskState.submitted && !activeTaskState.isPreview) {
+            deleteServerTestDraft(activeTaskState.taskId);
         }
     }
 }
@@ -3103,7 +3126,7 @@ function persistActiveSession() {
 function queuePersistActiveSession() {
     if (activeSessionSaveTimer) clearTimeout(activeSessionSaveTimer);
     activeSessionSaveTimer = setTimeout(persistActiveSession, 200);
-    if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
+    if (supportsLiveTaskDraft()) {
         queueSaveTestDraft();
     }
 }
@@ -3188,8 +3211,7 @@ async function restoreActiveSession(saved) {
         !(activeTaskState.taskType === 'test' && !activeTaskState.examCompleted)) {
         switchPracticeView(saved.view, true, false);
     }
-    if (activeTaskState.active && activeTaskState.taskType === 'test' &&
-        !activeTaskState.isPreview && !activeTaskState.examCompleted) {
+    if (supportsLiveTaskDraft() && !activeTaskState.isPreview) {
         startAssessmentUpdatePolling();
     }
     return true;
@@ -4207,6 +4229,9 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
             };
         }
         renderTaskNavigationChips();
+        if (supportsLiveTaskDraft() && !activeTaskState.isPreview) {
+            queueSaveTestDraft();
+        }
     }
     if (pendingActiveSessionRestore?.selectedTopic === topic) {
         const saved = pendingActiveSessionRestore;
@@ -4311,7 +4336,7 @@ function updateAttemptsBadge(el, used, max) {
 }
 
 function getTeacherExtraAttemptsForCurrentQuestion() {
-    if (!activeTaskState.active || activeTaskState.taskType !== 'test') return 0;
+    if (!activeTaskState.active) return 0;
     const override = activeTaskState.teacher_question_overrides?.[String(activeTaskState.currentIndex)];
     const extra = Number(override?.extra_attempts || 0);
     return Number.isInteger(extra) && extra > 0 ? extra : 0;
@@ -4538,6 +4563,7 @@ async function submitFrqConclusion(idx, regrade = false) {
             unlockNextStage(idx);
         } else {
             captureTaskQuestionState();
+            if (supportsLiveTaskDraft()) saveTestDraftToServer();
         }
         return true;
     } catch (error) {
@@ -5851,7 +5877,7 @@ async function submitStage(idx) {
             `Incorrect — ${remaining} attempt${remaining === 1 ? '' : 's'} remaining for this step.`
         );
         captureTaskQuestionState();
-        if (isTest) {
+        if (supportsLiveTaskDraft()) {
             if (activeTaskState.questionsState[activeTaskState.currentIndex - 1]) {
                 activeTaskState.questionsState[activeTaskState.currentIndex - 1].attempted = true;
             }
@@ -5916,7 +5942,7 @@ function unlockNextStage(idx) {
         captureTaskQuestionState();
         renderTaskNavigationChips();
         updateCoachAvailability();
-        if (activeTaskState.active && activeTaskState.taskType === 'test') {
+        if (supportsLiveTaskDraft()) {
             saveTestDraftToServer();
         }
     } else {
@@ -6774,7 +6800,7 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
     showTaskAdvanceButton();
     document.getElementById('task-advance-btn')?.focus();
     persistActiveSession();
-    if (isTest) saveTestDraftToServer();
+    if (supportsLiveTaskDraft()) saveTestDraftToServer();
 }
 
 async function initApp() {
@@ -6826,15 +6852,14 @@ async function initApp() {
     window.addEventListener('pagehide', () => {
         if (getActivePracticeView() === 'practice') {
             persistActiveSession();
-            if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
+            if (supportsLiveTaskDraft()) {
                 captureTaskQuestionState();
                 saveTestDraftLocally();
             }
         }
     });
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && activeTaskState.active &&
-            activeTaskState.taskType === 'test' && !activeTaskState.isPreview && !activeTaskState.examCompleted) {
+        if (document.visibilityState === 'visible' && supportsLiveTaskDraft() && !activeTaskState.isPreview) {
             syncServerAssessmentDraft(false);
         }
     });

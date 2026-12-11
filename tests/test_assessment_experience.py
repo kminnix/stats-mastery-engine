@@ -80,11 +80,12 @@ class FakeDraftTable:
 
 
 class FakeDB:
-    def __init__(self, *, enrolled=True, locked=False, reset_version=None, missing_draft_table=False, config=None):
+    def __init__(self, *, enrolled=True, locked=False, reset_version=None, missing_draft_table=False, config=None, assessment_type="test"):
         self.enrolled = enrolled
         self.locked = locked
         self.reset_version = reset_version
         self.missing_draft_table = missing_draft_table
+        self.assessment_type = assessment_type
         self.drafts = []
         self.submissions = []
         self.profiles = [{"id": "student-1", "full_name": "Ada Lovelace", "email": "ada@example.com"}]
@@ -110,8 +111,8 @@ class FakeDB:
             rows = [] if self.locked else [{
                 "id": "assess-1",
                 "class_id": "cls-1",
-                "title": "Midterm Exam",
-                "type": "test",
+                "title": "Midterm Exam" if self.assessment_type == "test" else "Unit 4 Practice Assignment",
+                "type": self.assessment_type,
                 "is_active": True,
                 "config": cfg,
             }]
@@ -1052,7 +1053,7 @@ def test_frontend_submit_confirm_modal_and_polling():
 
     # Verify background polling lifecycle hooks exist
     assert "ASSESSMENT_POLL_INTERVAL_MS = 15000" in app_js
-    assert "if (isTest && !activeTaskState.isPreview) startAssessmentUpdatePolling();" in app_js
+    assert "startAssessmentUpdatePolling();" in app_js
     assert "stopAssessmentUpdatePolling();" in app_js
 
     script = r"""
@@ -1173,6 +1174,147 @@ assert.equal(dom.get('btn-confirm-assessment-submit').textContent, 'Confirm & Su
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_live_assignment_feed_and_remote_help(monkeypatch):
+    config = {
+        "blocks": [
+            {"id": "b1", "topic": "ci_prop_z", "count": 2, "mode": "mastery", "reading_difficulty": "standard"},
+        ]
+    }
+    db = FakeDB(reset_version="rev-a", config=config, assessment_type="assignment")
+    student = SimpleNamespace(id="student-1")
+    teacher = SimpleNamespace(id="teacher-1")
+    monkeypatch.setattr(main, "verify_student_session", lambda _auth: (db, student))
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": teacher})
+    monkeypatch.setattr(main, "get_scoped_supabase", lambda _auth: db)
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda _db, _cid, _tid: None)
+
+    client = TestClient(main.app)
+
+    # 1. Student starts an assignment and saves live progress on Q2 (including a dynamic 3rd remediation slot)
+    q1_problem = {
+        "title": "1-Prop Z-Interval",
+        "topic_id": "ci_prop_z",
+        "prompt": "<p>First problem prompt</p>",
+        "solution": "<p>Step-by-step worked solution 1</p>",
+        "steps": [
+            {"step_num": 1, "label": "Find p-hat", "expected": ["0.42"]},
+        ],
+    }
+    q2_problem = {
+        "title": "1-Prop Z-Interval (Q2)",
+        "topic_id": "ci_prop_z",
+        "prompt": "<p>Second problem prompt with $n = 200$</p>",
+        "solution": "<p>Worked solution: $\\hat{p} = 0.55$</p>",
+        "steps": [
+            {"step_num": 1, "label": "Sample proportion", "inputs": [{"label": "p-hat", "expected": ["0.55"]}]},
+            {"step_num": 2, "label": "Critical value", "expected": ["1.96"]},
+        ],
+    }
+    state_v1 = {
+        "active": True,
+        "taskId": "assess-1",
+        "taskType": "assignment",
+        "currentIndex": 2,
+        "totalQuestions": 3,
+        "teacher_revision": 0,
+        "questionQueue": [
+            {"topic": "ci_prop_z", "blockId": "b1", "blockIndex": 0},
+            {"topic": "ci_prop_z", "blockId": "b1", "blockIndex": 0},
+            {"topic": "ci_prop_z", "blockId": "b1", "blockIndex": 0, "phase": "remediation"},
+        ],
+        "questionsState": [
+            {
+                "problem": q1_problem,
+                "attempted": True,
+                "completed": True,
+                "correct": True,
+                "score": 1.0,
+                "stepAttemptStates": [{"attemptsUsed": 1, "maxAttempts": 2, "earnedCredit": True, "resolved": True}],
+                "stageStates": [{"values": ["0.42"]}],
+            },
+            {
+                "problem": q2_problem,
+                "attempted": True,
+                "completed": False,
+                "stepAttemptStates": [
+                    {"attemptsUsed": 1, "maxAttempts": 2, "earnedCredit": False, "resolved": False},
+                    {"attemptsUsed": 0, "maxAttempts": 2, "earnedCredit": False, "resolved": False},
+                ],
+                "stageStates": [{"values": ["0.51"]}, {"values": [""]}],
+            },
+            None,
+        ],
+    }
+    put_res = client.put(
+        "/api/student/assessments/assess-1/draft",
+        headers={"Authorization": "Bearer student-tok"},
+        json={"state": state_v1, "reset_version": "rev-a"},
+    )
+    assert put_res.status_code == 200, put_res.text
+
+    # 2. Assignment drafts allow dynamic problem replacement (e.g. mastery/remediation) rather than locking old problems
+    q2_updated = dict(q2_problem, prompt="<p>Updated remediation prompt</p>")
+    state_v2 = json.loads(json.dumps(state_v1))
+    state_v2["questionsState"][1]["problem"] = q2_updated
+    put_res2 = client.put(
+        "/api/student/assessments/assess-1/draft",
+        headers={"Authorization": "Bearer student-tok"},
+        json={"state": state_v2, "reset_version": "rev-a"},
+    )
+    assert put_res2.status_code == 200, put_res2.text
+
+    # 3. Teacher Live Feed shows assignment task_type, current_index=2, dynamic 3-question count, and is_current flag
+    in_prog = client.get(
+        "/api/teacher/assessments/assess-1/in-progress",
+        headers={"Authorization": "Bearer teacher-tok"},
+    )
+    assert in_prog.status_code == 200, in_prog.text
+    in_prog_body = in_prog.json()
+    assert in_prog_body["task_type"] == "assignment"
+    assert len(in_prog_body["drafts"]) == 1
+    draft = in_prog_body["drafts"][0]
+    assert draft["current_index"] == 2
+    assert draft["total_questions"] == 3
+    assert draft["completed_count"] == 1
+    assert [q["is_current"] for q in draft["questions"]] == [False, True, False]
+
+    # 4. Teacher remote-help preview returns updated prompt, student values, expected answer key, and solution
+    preview = client.get(
+        "/api/teacher/assessments/assess-1/students/student-1/questions/2",
+        headers={"Authorization": "Bearer teacher-tok"},
+    )
+    assert preview.status_code == 200, preview.text
+    p_body = preview.json()
+    assert p_body["task_type"] == "assignment"
+    assert p_body["is_current"] is True
+    assert "Updated remediation prompt" in p_body["prompt"]
+    assert "Worked solution" in p_body["solution"]
+    assert p_body["steps"][0]["student_values"] == ["0.51"]
+    assert p_body["steps"][0]["expected"] == ["p-hat: 0.55"]
+    assert p_body["steps"][1]["expected"] == ["1.96"]
+
+    # 5. Teacher can also grant +1 attempt on an assignment question and bump teacher_revision
+    extra = client.post(
+        "/api/teacher/assessments/assess-1/students/student-1/extra-attempt",
+        headers={"Authorization": "Bearer teacher-tok"},
+        json={"question_index": 2, "extra_attempts": 1},
+    )
+    assert extra.status_code == 200, extra.text
+    assert extra.json()["teacher_revision"] == 1
+
+    # 6. Teacher UI & Student frontend wiring checks
+    with open("app/templates/teacher.html", encoding="utf-8-sig") as fh:
+        teacher_html = fh.read()
+    with open("app/static/app.js", encoding="utf-8-sig") as fh:
+        app_js = fh.read()
+    assert "In-Progress Students (Live Feed & Remote Help)" in teacher_html
+    assert "🔑 Teacher Answer Key & Worked Solution" in teacher_html
+    assert "👁 View Q${currentQNum}" in teacher_html
+    assert "function supportsLiveTaskDraft(" in app_js
+    assert "saved.taskType !== expectedTaskState.taskType" in app_js
+
 
 
 
