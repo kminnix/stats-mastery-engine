@@ -55,4 +55,4 @@ jobs:
           PY
 
       - name: Run pytest test suite
-        run: pytest -q
+        run: python -m pytest -q
