@@ -47,6 +47,13 @@ from app.engine.inference_drills import (
     generate_test_stat_drill_mean,
     generate_test_stat_drill_proportion,
 )
+from pathlib import Path
+from app.engine.catalog import (
+    ADVANCED_SUPPORTED_TOPICS,
+    FRQ_TOPIC_MAP,
+    TARGETED_STEP_LABELS,
+    TOPIC_CATALOG,
+)
 from app.engine.frq_inference import FRQ_TOPICS, evaluate_full_frq, generate_frq_problem
 from app.engine.assessment_grading import (
     compute_assessment_timer,
@@ -68,7 +75,24 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION = "256"
+STATIC_VERSION_BASE = "257"
+
+
+def compute_static_version(static_dir: str = "app/static", base: str = STATIC_VERSION_BASE) -> str:
+    """Computes a deterministic cache-busting version token from app/static contents (<= 20 chars)."""
+    root = Path(static_dir)
+    if not root.exists():
+        return base
+    digest = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return f"{base}-{digest.hexdigest()[:8]}"
+
+
+STATIC_VERSION = compute_static_version()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 SUPABASE_ANON_KEY = SUPABASE_KEY
@@ -1138,11 +1162,14 @@ async def serve_student_practice(request: Request):
         request=request,
         name="index.html",
         context={
-            "supabase_url": SUPABASE_URL, 
+            "supabase_url": SUPABASE_URL,
             "supabase_key": SUPABASE_KEY,
             "v": STATIC_VERSION,
             "static_version": STATIC_VERSION,
-            "targeted_step_labels": TARGETED_STEP_LABELS
+            "topic_catalog": TOPIC_CATALOG,
+            "frq_topic_map": FRQ_TOPIC_MAP,
+            "advanced_supported_topics": ADVANCED_SUPPORTED_TOPICS,
+            "targeted_step_labels": TARGETED_STEP_LABELS,
         }
     )
 
@@ -1169,10 +1196,12 @@ async def serve_teacher_dashboard(request: Request):
         request=request,
         name="teacher.html",
         context={
-            "supabase_url": SUPABASE_URL, 
+            "supabase_url": SUPABASE_URL,
             "supabase_key": SUPABASE_KEY,
             "v": STATIC_VERSION,
-            "static_version": STATIC_VERSION
+            "static_version": STATIC_VERSION,
+            "topic_catalog": TOPIC_CATALOG,
+            "targeted_step_labels": TARGETED_STEP_LABELS,
         }
     )
 
@@ -1213,7 +1242,10 @@ async def get_teacher_assessment_builder(request: Request):
             "supabase_url": SUPABASE_URL,
             "supabase_key": SUPABASE_ANON_KEY,
             "static_version": STATIC_VERSION,
-            "targeted_step_labels": TARGETED_STEP_LABELS
+            "topic_catalog": TOPIC_CATALOG,
+            "frq_topic_map": FRQ_TOPIC_MAP,
+            "advanced_supported_topics": ADVANCED_SUPPORTED_TOPICS,
+            "targeted_step_labels": TARGETED_STEP_LABELS,
         }
     )
 
@@ -1235,33 +1267,6 @@ async def serve_teacher_assessment_live(request: Request, assessment_id: str):
 
 # --- PROBLEM & VERIFICATION APIS ---
 
-TARGETED_STEP_LABELS = {
-    "eda_summary": ["Five-number summary", "IQR and fences", "Outliers and sample statistics"],
-    "rv_transform_combine": ["Linear transformation", "Combining variables"],
-    "prob_twoway": ["Marginal and joint probabilities", "Conditional probability", "Independence"],
-    "ci_prop_z": ["Conditions", "Point estimate", "Critical value", "Margin of error", "Lower bound", "Upper bound"],
-    "ci_prop_z_2samp": ["Conditions", "Point estimate", "Critical value", "Margin of error", "Lower bound", "Upper bound"],
-    "ci_mean_t": ["Conditions", "Point estimate", "Critical value", "Margin of error", "Lower bound", "Upper bound"],
-    "ci_mean_t_2samp": ["Conditions", "Point estimate", "Degrees of freedom", "Critical value", "Margin of error", "Lower bound", "Upper bound"],
-    "ci_matched_pairs_t": ["Conditions", "Point estimate", "Critical value", "Margin of error", "Lower bound", "Upper bound"],
-    "ht_prop_z": ["Parameter", "Hypotheses", "Conditions", "Sample statistic and SE", "Test statistic", "P-value", "Conclusion"],
-    "ht_prop_z_2samp": ["Parameter", "Hypotheses", "Conditions", "Sample statistic and SE", "Test statistic", "P-value", "Conclusion"],
-    "ht_mean_t": ["Parameter", "Hypotheses", "Conditions", "Sample statistic and SE", "Test statistic", "P-value", "Conclusion"],
-    "ht_mean_t_2samp": ["Parameter", "Hypotheses", "Conditions", "Sample statistic and SE", "Test statistic", "P-value", "Conclusion"],
-    "ht_matched_pairs_t": ["Parameter", "Hypotheses", "Conditions", "Sample statistic and SE", "Test statistic", "P-value", "Conclusion"],
-    "chi_gof": ["Hypotheses", "Conditions", "Degrees of freedom", "Test statistic and P-value", "Conclusion"],
-    "chi_independence": ["Hypotheses", "Conditions", "Degrees of freedom", "Test statistic and P-value", "Conclusion"],
-    "chi_homogeneity": ["Hypotheses", "Conditions", "Degrees of freedom", "Test statistic and P-value", "Conclusion"],
-    "reg_lsrl": ["Slope", "Intercept", "Regression equation"],
-    "reg_pred_res": ["Prediction", "Residual", "Residual interpretation"],
-    "reg_comp_output": ["Intercept and slope", "Regression equation", "Slope test statistic", "R-squared interpretation"],
-    "reg_raw_data": ["Correlation and R-squared", "Slope and intercept", "Prediction and residual"],
-    "reg_slope_ci": ["Degrees of freedom", "Critical value", "Margin of error", "Interval bounds"],
-    "reg_slope_test": ["Parameter", "Hypotheses", "Conditions", "Test statistic", "P-value", "Conclusion"],
-    "prob_discrete_rv": ["Missing probability", "Expected value", "Standard deviation"],
-    "prob_binom_geom": ["Mean and standard deviation", "Probability"],
-    "sampling_dist": ["Conditions", "Mean and standard error", "Probability"],
-}
 
 @app.get("/api/health")
 async def health_check():

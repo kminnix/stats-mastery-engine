@@ -22,6 +22,10 @@
     <!-- Supabase Environment Injection -->
     <script>
         window.SUPABASE_URL = "{{ supabase_url }}";
+        window.STATIC_VERSION = {{ static_version | tojson }};
+        window.TOPIC_CATALOG = {{ topic_catalog | tojson }};
+        window.FRQ_TOPIC_MAP = {{ frq_topic_map | tojson }};
+        window.ADVANCED_SUPPORTED_TOPICS = {{ advanced_supported_topics | tojson }};
         window.TARGETED_STEP_LABELS = {{ targeted_step_labels | tojson }};
         window.SUPABASE_KEY = "{{ supabase_key }}";
     </script>

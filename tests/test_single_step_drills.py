@@ -1,12 +1,16 @@
+import json
+from pathlib import Path
 import random
 import re
 import statistics
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 import main
+from app.engine.catalog import TOPIC_CATALOG
 from app.engine.confidence_intervals import generate_ci_problem
 from app.engine.hypothesis_testing import generate_ht_problem
 from app.engine.inference_drills import generate_condition_check, generate_conclusion_drill
@@ -509,10 +513,10 @@ class SingleStepDrillTests(unittest.TestCase):
                                    min(n1 * pooled, n1 * (1 - pooled), n2 * pooled, n2 * (1 - pooled)))
 
     def test_catalogs_match_routing(self):
-        with open("app/static/app.js", encoding="utf-8-sig") as file:
-            practice = file.read().split("const TOPIC_REGISTRY = [", 1)[1].split("\n];", 1)[0]
-        with open("app/templates/create_assessment.html", encoding="utf-8-sig") as file:
-            builder = file.read().split("const ASSESSABLE_SKILLS = [", 1)[1].split("\n    ];", 1)[0]
+        catalog_ids = [item["id"] for item in TOPIC_CATALOG]
+        self.assertEqual(len(catalog_ids), len(set(catalog_ids)), "Duplicate topic IDs in TOPIC_CATALOG")
+        catalog_id_set = set(catalog_ids)
+
         legacy_routing_aliases = {
             "prob_venn_label",
             "prob_venn_union",
@@ -524,15 +528,53 @@ class SingleStepDrillTests(unittest.TestCase):
         for topic in main.SINGLE_STEP_TOPICS:
             if topic.startswith("step__") or topic in legacy_routing_aliases:
                 continue
-            self.assertEqual(len(re.findall(r"\bid: '" + re.escape(topic) + r"'", practice)), 1, topic)
-            self.assertEqual(len(re.findall(r"\bid: '" + re.escape(topic) + r"'", builder)), 1, topic)
+            self.assertIn(topic, catalog_id_set, topic)
         for parent in main.TARGETED_STEP_LABELS:
-            self.assertEqual(len(re.findall(r"\bid: '" + re.escape(parent) + r"'", practice)), 1, parent)
-            self.assertEqual(len(re.findall(r"\bid: '" + re.escape(parent) + r"'", builder)), 1, parent)
-        for path in ("app/static/app.js", "app/templates/create_assessment.html"):
+            self.assertIn(parent, catalog_id_set, parent)
+        for item in TOPIC_CATALOG:
+            self.assertNotIn("Step Drill:", item["title"])
+
+        for path in ("app/static/app.js", "app/templates/create_assessment.html", "app/templates/teacher.html"):
             with open(path, encoding="utf-8-sig") as file:
                 source = file.read()
-            self.assertIn("Object.entries(window.TARGETED_STEP_LABELS || {})", source)
-            self.assertIn("id: `step__${parentId}__${index + 1}`", source)
-        self.assertNotIn("Step Drill:", practice)
-        self.assertNotIn("Step Drill:", builder)
+            self.assertIn("window.TOPIC_CATALOG", source, path)
+            self.assertIn("Object.entries(window.TARGETED_STEP_LABELS || {})", source, path)
+            self.assertIn("id: `step__${parentId}__${index + 1}`", source, path)
+            self.assertNotIn("{ id: 'z_score'", source, f"Duplicated hardcoded catalog found in {path}")
+
+        client = TestClient(main.app)
+        for route in ("/practice", "/teacher", "/teacher/assignments/new"):
+            resp = client.get(route)
+            self.assertEqual(resp.status_code, 200, route)
+            html = resp.text
+            self.assertIn(f"window.STATIC_VERSION = {json.dumps(main.STATIC_VERSION)};", html, route)
+            match = re.search(r"window\.TOPIC_CATALOG = (\[.*?\]);", html)
+            self.assertIsNotNone(match, f"Missing window.TOPIC_CATALOG injection in {route}")
+            injected = json.loads(match.group(1))
+            self.assertEqual([item["id"] for item in injected], catalog_ids, route)
+            self.assertIn("window.TARGETED_STEP_LABELS =", html, route)
+
+    def test_compute_static_version_hashes_static_files(self):
+        self.assertTrue(main.STATIC_VERSION.startswith(f"{main.STATIC_VERSION_BASE}-"))
+        self.assertLessEqual(len(main.STATIC_VERSION), 20)
+        self.assertEqual(main.STATIC_VERSION, main.compute_static_version())
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "a.js").write_text("console.log('v1');", encoding="utf-8")
+            v1 = main.compute_static_version(str(root), base="999")
+            v1_repeat = main.compute_static_version(str(root), base="999")
+            self.assertEqual(v1, v1_repeat)
+            self.assertTrue(v1.startswith("999-"))
+            self.assertLessEqual(len(v1), 20)
+
+            (root / "a.js").write_text("console.log('v2');", encoding="utf-8")
+            v2 = main.compute_static_version(str(root), base="999")
+            self.assertNotEqual(v1, v2)
+
+            (root / "a.js").rename(root / "b.js")
+            v3 = main.compute_static_version(str(root), base="999")
+            self.assertNotEqual(v2, v3)
+
+            missing = main.compute_static_version(str(root / "does-not-exist"), base="999")
+            self.assertEqual(missing, "999")
