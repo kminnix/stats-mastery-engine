@@ -247,10 +247,12 @@ def test_assessment_renaming_and_frontend_grading_behavior():
 
     client = TestClient(main.app)
     builder_html = client.get("/teacher/assignments/new").text
+    builder_js = client.get("/static/create_assessment.js").text
     assert '<option value="test">Assessment</option>' in builder_html
     assert "Timed Test" not in builder_html
-    assert "Check Mode:" in builder_html
-    assert "After Tries Exhausted:" in builder_html
+    assert "Timed Test" not in builder_js
+    assert "Check Mode:" in builder_js
+    assert "After Tries Exhausted:" in builder_js
 
     teacher_html = client.get("/teacher").text
     assert "Default Assessment Blueprint Guidance:" in teacher_html
@@ -1312,15 +1314,18 @@ def test_live_assignment_feed_and_remote_help(monkeypatch):
     assert "live-student-filter" in live_page.text
     assert "🔑 Teacher Answer Key & Worked Solution" in live_page.text
 
-    with open("app/templates/teacher.html", encoding="utf-8-sig") as fh:
+    with open("app/templates/teacher.html", encoding="utf-8") as fh:
         teacher_html = fh.read()
-    with open("app/static/app.js", encoding="utf-8-sig") as fh:
+    with open("app/static/teacher.js", encoding="utf-8") as fh:
+        teacher_js = fh.read()
+    with open("app/static/app.js", encoding="utf-8") as fh:
         app_js = fh.read()
-    assert "liveLink.target = '_blank';" in teacher_html
-    assert "/teacher/assessments/${encodeURIComponent(item.id)}/live" in teacher_html
-    assert "In-Progress Students (Live Feed & Remote Help)" in teacher_html
-    assert "🔑 Teacher Answer Key & Worked Solution" in teacher_html
-    assert "👁 View Q${currentQNum}" in teacher_html
+    assert "liveLink.target = '_blank';" in teacher_js
+    assert "/teacher/assessments/${encodeURIComponent(item.id)}/live" in teacher_js
+    assert "In-Progress Students (Live Feed & Remote Help)" in teacher_js
+    assert "In-Progress Students (Live Feed &amp; Remote Help)" in teacher_html
+    assert "🔑 Teacher Answer Key & Worked Solution" in teacher_js
+    assert "👁 View Q${currentQNum}" in teacher_js
     assert "function supportsLiveTaskDraft(" in app_js
     assert "saved.taskType !== expectedTaskState.taskType" in app_js
 

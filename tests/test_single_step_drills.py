@@ -534,8 +534,8 @@ class SingleStepDrillTests(unittest.TestCase):
         for item in TOPIC_CATALOG:
             self.assertNotIn("Step Drill:", item["title"])
 
-        for path in ("app/static/app.js", "app/templates/create_assessment.html", "app/templates/teacher.html"):
-            with open(path, encoding="utf-8-sig") as file:
+        for path in ("app/static/app.js", "app/static/create_assessment.js", "app/static/teacher.js"):
+            with open(path, encoding="utf-8") as file:
                 source = file.read()
             self.assertIn("window.TOPIC_CATALOG", source, path)
             self.assertIn("Object.entries(window.TARGETED_STEP_LABELS || {})", source, path)
@@ -543,11 +543,17 @@ class SingleStepDrillTests(unittest.TestCase):
             self.assertNotIn("{ id: 'z_score'", source, f"Duplicated hardcoded catalog found in {path}")
 
         client = TestClient(main.app)
+        expected_scripts = {
+            "/teacher": f'/static/teacher.js?v={main.STATIC_VERSION}',
+            "/teacher/assignments/new": f'/static/create_assessment.js?v={main.STATIC_VERSION}',
+        }
         for route in ("/practice", "/teacher", "/teacher/assignments/new"):
             resp = client.get(route)
             self.assertEqual(resp.status_code, 200, route)
             html = resp.text
             self.assertIn(f"window.STATIC_VERSION = {json.dumps(main.STATIC_VERSION)};", html, route)
+            if route in expected_scripts:
+                self.assertIn(expected_scripts[route], html, route)
             match = re.search(r"window\.TOPIC_CATALOG = (\[.*?\]);", html)
             self.assertIsNotNone(match, f"Missing window.TOPIC_CATALOG injection in {route}")
             injected = json.loads(match.group(1))
@@ -578,3 +584,15 @@ class SingleStepDrillTests(unittest.TestCase):
 
             missing = main.compute_static_version(str(root / "does-not-exist"), base="999")
             self.assertEqual(missing, "999")
+
+    def test_no_utf8_boms_in_source_files(self):
+        checked_exts = {".py", ".js", ".html", ".css", ".sql", ".txt"}
+        extra_files = {".python-version"}
+        offenders = []
+        for path in sorted(Path(".").rglob("*")):
+            if not path.is_file() or any(p in {".git", "venv", "__pycache__"} for p in path.parts):
+                continue
+            if path.suffix in checked_exts or path.name in extra_files:
+                if path.read_bytes().startswith(b"\xef\xbb\xbf"):
+                    offenders.append(str(path))
+        self.assertEqual(offenders, [], f"UTF-8 BOM found in: {offenders}")

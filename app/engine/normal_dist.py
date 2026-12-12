@@ -1,4 +1,4 @@
-﻿import random
+import random
 from scipy.stats import norm
 
 def generate_between_problem(reading_difficulty: str = "standard"):

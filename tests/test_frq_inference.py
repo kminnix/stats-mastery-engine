@@ -576,11 +576,11 @@ class FullFrqInferenceTests(unittest.TestCase):
         import shutil
         import subprocess
 
-        with open("app/templates/teacher.html", encoding="utf-8-sig") as fh:
-            teacher_html = fh.read()
-        reports_idx = teacher_html.index("async function loadStudentReports()")
-        reports_end = teacher_html.index("async function showReportScreenshot(", reports_idx)
-        reports_fn = teacher_html[reports_idx:reports_end]
+        with open("app/static/teacher.js", encoding="utf-8") as fh:
+            teacher_js = fh.read()
+        reports_idx = teacher_js.index("async function loadStudentReports()")
+        reports_end = teacher_js.index("async function showReportScreenshot(", reports_idx)
+        reports_fn = teacher_js[reports_idx:reports_end]
         self.assertIn("window.renderMathInElement(list,", reports_fn)
         self.assertIn("'pre'", reports_fn)
 
