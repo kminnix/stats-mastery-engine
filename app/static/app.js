@@ -1636,7 +1636,7 @@ async function submitTestPin(event) {
 
 function computeGuidedCreditPct(blockState) {
     if (!blockState) return 50;
-    const reqSolo = Math.min(5, Math.max(1, parseInt(blockState.requiredSoloSolves ?? blockState.requiredPasses ?? 1, 10) || 1));
+    const reqSolo = Math.min(50, Math.max(1, parseInt(blockState.requiredSoloSolves ?? blockState.requiredPasses ?? 1, 10) || 1));
     const creditMode = blockState.guidedCreditMode ?? blockState.guided_credit_mode;
     if (creditMode === 'none') return 0;
     if (creditMode === 'equal_share') return 100 / (reqSolo + 1);
@@ -1655,7 +1655,7 @@ function computeBlockScoreFraction(blockState) {
         const firstGuided = Boolean(blockState.firstGuidedPassed ?? blockState.guidedPassed);
         const cleanPasses = Math.max(0, Number(blockState.cleanPassesCount || 0));
         if (!firstGuided && cleanPasses === 0) return 0;
-        const reqSolo = Math.min(5, Math.max(1, parseInt(blockState.requiredSoloSolves ?? blockState.requiredPasses ?? 1, 10) || 1));
+        const reqSolo = Math.min(50, Math.max(1, parseInt(blockState.requiredSoloSolves ?? blockState.requiredPasses ?? 1, 10) || 1));
         const g = computeGuidedCreditPct(blockState) / 100;
         const soloFrac = Math.min(1, cleanPasses / reqSolo);
         return Math.max(0, Math.min(1, g + (1 - g) * soloFrac));
@@ -1898,18 +1898,18 @@ async function startStudentTask(task) {
         blockStates: taskBlocks.map(block => {
             const isLegacyMastery = block.mode === 'mastery';
             const requiredSolo = Math.min(
-                5,
+                50,
                 Math.max(1, parseInt(block.required_solo_solves ?? block.required_passes ?? block.required_clean_passes, 10) || (isLegacyMastery ? 2 : 1))
             );
             const rawMax = block.max_attempts;
             const parsedMax = rawMax === null || rawMax === undefined || rawMax === ''
                 ? null
                 : parseInt(rawMax, 10);
-            const maxAttempts = Number.isInteger(parsedMax) && parsedMax >= 1 ? Math.min(25, parsedMax) : null;
+            const maxAttempts = Number.isInteger(parsedMax) && parsedMax >= 1 ? Math.min(100, parsedMax) : null;
             const rawSafety = block.safety_net_solo_attempts;
             const safetyNet = rawSafety === undefined
                 ? (isLegacyMastery ? null : 2)
-                : (rawSafety === null || rawSafety === '' ? null : Math.min(10, Math.max(1, parseInt(rawSafety, 10) || 2)));
+                : (rawSafety === null || rawSafety === '' ? null : Math.min(50, Math.max(1, parseInt(rawSafety, 10) || 2)));
             return {
                 id: block.id,
                 topic: block.topic,
@@ -6987,7 +6987,7 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
         if (blockState.mode === 'scaffold' || blockState.mode === 'mastery') {
             const totalSteps = currentProblem.steps?.length || 1;
             const passed = Boolean(isSuccess) || (totalSteps >= 3 && questionScore >= 0.8);
-            const reqSolo = Math.min(5, Math.max(1, parseInt(blockState.requiredSoloSolves ?? blockState.requiredPasses ?? 1, 10) || 1));
+            const reqSolo = Math.min(50, Math.max(1, parseInt(blockState.requiredSoloSolves ?? blockState.requiredPasses ?? 1, 10) || 1));
             const safetyNet = blockState.safetyNetSoloAttempts ?? null;
             const maxCap = blockState.maxAttempts ?? null;
             const onSoloMiss = blockState.onSoloMiss || (blockState.mode === 'mastery' ? 'student_choice' : 'auto_hints');

@@ -251,9 +251,10 @@ function renderBlocksList() {
         guidanceLabel.textContent = 'Blueprint Guidance: ';
         const guidance = document.createElement('select');
         [
-            ['walkthrough', 'Guided Walkthrough'],
-            ['fading', 'Scaffolded Fading'],
-            ['independent', 'Independent / Mastery']
+            ['walkthrough', 'Always ON'],
+            ['fading', 'Fading'],
+            ['error_blueprint', 'After Mistake'],
+            ['independent', 'OFF']
         ].forEach(([value, label]) => guidance.add(new Option(label, value)));
         guidance.value = block.guidance_mode || 'fading';
         guidance.addEventListener('change', () => { block.guidance_mode = guidance.value; });
@@ -415,8 +416,13 @@ async function handleSession(session, event = '') {
             delete teacherPreferences.active_view;
         }
         if (sessionId) teacherPreferences.session_id = sessionId;
-        activeView = teacherViews.has(teacherPreferences.active_view)
-            ? teacherPreferences.active_view : 'gradebook';
+        const urlParams = new URLSearchParams(window.location.search);
+        const requestedView = urlParams.get('view');
+        const requestedClassId = urlParams.get('class_id');
+        if (requestedClassId) teacherPreferences.class_id = requestedClassId;
+        activeView = teacherViews.has(requestedView)
+            ? requestedView
+            : (teacherViews.has(teacherPreferences.active_view) ? teacherPreferences.active_view : 'gradebook');
         saveTeacherPreferences();
     }
     if (currentUser && !changedUser && !changedSession) return;
@@ -1090,6 +1096,81 @@ async function updateClassAssessmentDefaults() {
     }
 }
 
+const RECOMMENDED_ASSIGNMENT_PRESETS = {
+    guided_practice: {
+        label: '📘 Guided Practice',
+        description: 'Students pass 1 guided warm-up (Hints ON) for partial credit, then prove it solo (Hints OFF) with an effort safety net.',
+        mode: 'scaffold',
+        guidance_mode: 'fading',
+        required_solo_solves: 1,
+        guided_credit_mode: 'percent',
+        guided_credit_pct: 50,
+        on_solo_miss: 'auto_hints',
+        safety_net_solo_attempts: 2,
+        max_attempts: null
+    },
+    mastery: {
+        label: '🎯 Mastery',
+        description: 'Students pass 1 guided warm-up, then earn cumulative solo solves with hints OFF. On a miss, they choose Hints On or Retry Solo.',
+        mode: 'scaffold',
+        guidance_mode: 'fading',
+        required_solo_solves: 2,
+        guided_credit_mode: 'equal_share',
+        guided_credit_pct: 33,
+        on_solo_miss: 'student_choice',
+        safety_net_solo_attempts: null,
+        max_attempts: null
+    },
+    practice: {
+        label: '✏️ Practice Only',
+        description: 'Students work persistently with hints ON until they solve each problem cleanly for 100% credit.',
+        mode: 'all_hints',
+        guidance_mode: 'walkthrough',
+        required_solo_solves: 1,
+        guided_credit_mode: 'percent',
+        guided_credit_pct: 50,
+        on_solo_miss: 'auto_hints',
+        safety_net_solo_attempts: null,
+        max_attempts: null
+    }
+};
+
+let editingPresetKey = 'guided_practice';
+
+function getResolvedClassPresets(activeClass) {
+    const tp = activeClass?.tool_policy || {};
+    const saved = (tp.assignment_presets && typeof tp.assignment_presets === 'object') ? tp.assignment_presets : {};
+    const out = {};
+    Object.entries(RECOMMENDED_ASSIGNMENT_PRESETS).forEach(([key, rec]) => {
+        out[key] = { ...rec, ...(saved[key] || {}) };
+    });
+    // Backwards compatibility if teacher saved top-level defaults before assignment_presets existed
+    if (!saved.guided_practice && tp.default_assignment_mode === 'scaffold') {
+        out.guided_practice = {
+            ...out.guided_practice,
+            guidance_mode: tp.default_assignment_guidance_mode || out.guided_practice.guidance_mode,
+            required_solo_solves: tp.default_guided_required_solo ?? out.guided_practice.required_solo_solves,
+            guided_credit_mode: tp.default_guided_credit_mode || out.guided_practice.guided_credit_mode,
+            guided_credit_pct: tp.default_guided_credit_pct ?? out.guided_practice.guided_credit_pct,
+            on_solo_miss: tp.default_guided_on_solo_miss || out.guided_practice.on_solo_miss,
+            safety_net_solo_attempts: tp.default_guided_safety_net === undefined ? out.guided_practice.safety_net_solo_attempts : tp.default_guided_safety_net,
+            max_attempts: tp.default_guided_max_attempts === undefined ? out.guided_practice.max_attempts : tp.default_guided_max_attempts
+        };
+    }
+    return out;
+}
+
+function getClassDefaultPresetKey(activeClass) {
+    const key = activeClass?.tool_policy?.default_assignment_preset;
+    return RECOMMENDED_ASSIGNMENT_PRESETS[key] ? key : 'guided_practice';
+}
+
+function selectPresetToEdit(presetKey) {
+    if (!RECOMMENDED_ASSIGNMENT_PRESETS[presetKey]) return;
+    editingPresetKey = presetKey;
+    syncClassAssignmentDefaultsUI(getActiveClass());
+}
+
 function syncClassAssignmentDefaultsUI(activeClass) {
     const modeEl = document.getElementById('policy-assignment-mode');
     const guidanceEl = document.getElementById('policy-assignment-guidance');
@@ -1100,86 +1181,92 @@ function syncClassAssignmentDefaultsUI(activeClass) {
     const safetyEl = document.getElementById('policy-guided-safety-net');
     const maxEl = document.getElementById('policy-guided-max-attempts');
     const guidedWrap = document.getElementById('policy-guided-options');
+    const titleEl = document.getElementById('preset-editor-title');
+    const summaryEl = document.getElementById('preset-editor-summary');
+    const defaultBtn = document.getElementById('preset-set-default-btn');
+
     const disabled = !activeClass || pendingToolPolicySaves.has(String(activeClass.id));
-    const tp = activeClass?.tool_policy || {};
-    const rawMode = tp.default_assignment_mode || 'scaffold';
-    const normMode = rawMode === 'mastery' ? 'scaffold' : rawMode;
-    const creditMode = tp.default_guided_credit_mode || 'percent';
+    const presets = getResolvedClassPresets(activeClass);
+    const defaultKey = getClassDefaultPresetKey(activeClass);
+    const current = presets[editingPresetKey] || presets.guided_practice;
+    const rec = RECOMMENDED_ASSIGNMENT_PRESETS[editingPresetKey] || RECOMMENDED_ASSIGNMENT_PRESETS.guided_practice;
+    const normMode = current.mode === 'mastery' ? 'scaffold' : (current.mode || 'scaffold');
+    const creditMode = current.guided_credit_mode || 'percent';
+
+    Object.entries(RECOMMENDED_ASSIGNMENT_PRESETS).forEach(([key, meta]) => {
+        const tab = document.getElementById(`preset-tab-${key}`);
+        if (!tab) return;
+        tab.disabled = disabled;
+        tab.classList.toggle('active', key === editingPresetKey);
+        tab.textContent = `${meta.label}${key === defaultKey ? ' ★' : ''}`;
+    });
+
+    if (titleEl) {
+        titleEl.textContent = `${rec.label} Preset${editingPresetKey === defaultKey ? ' (Class Default)' : ''}`;
+    }
+    if (summaryEl) summaryEl.textContent = rec.description;
+    if (defaultBtn) {
+        const isDefault = editingPresetKey === defaultKey;
+        defaultBtn.disabled = disabled || isDefault;
+        defaultBtn.textContent = isDefault ? '★ Active Class Default' : '★ Set as Class Default';
+    }
 
     if (modeEl) { modeEl.disabled = disabled; modeEl.value = normMode; }
-    if (guidanceEl) { guidanceEl.disabled = disabled; guidanceEl.value = tp.default_assignment_guidance_mode || 'fading'; }
-    if (soloEl) { soloEl.disabled = disabled; soloEl.value = String(tp.default_guided_required_solo ?? 1); }
+    if (guidanceEl) { guidanceEl.disabled = disabled; guidanceEl.value = current.guidance_mode || 'fading'; }
+    if (soloEl) { soloEl.disabled = disabled; soloEl.value = String(current.required_solo_solves ?? 1); }
     if (creditModeEl) { creditModeEl.disabled = disabled; creditModeEl.value = creditMode; }
     if (creditPctEl) {
         creditPctEl.disabled = disabled || creditMode !== 'percent';
         creditPctEl.style.display = creditMode === 'percent' ? 'block' : 'none';
-        creditPctEl.value = String(tp.default_guided_credit_pct ?? 50);
+        creditPctEl.value = String(current.guided_credit_pct ?? 50);
     }
-    if (onMissEl) { onMissEl.disabled = disabled; onMissEl.value = tp.default_guided_on_solo_miss || 'auto_hints'; }
+    if (onMissEl) { onMissEl.disabled = disabled; onMissEl.value = current.on_solo_miss || 'auto_hints'; }
     if (safetyEl) {
         safetyEl.disabled = disabled;
-        const safetyVal = tp.default_guided_safety_net === undefined ? 2 : tp.default_guided_safety_net;
-        safetyEl.value = safetyVal === null ? 'none' : String(safetyVal);
+        const safetyVal = current.safety_net_solo_attempts;
+        safetyEl.value = safetyVal === null || safetyVal === undefined ? '' : String(safetyVal);
     }
     if (maxEl) {
         maxEl.disabled = disabled;
-        maxEl.value = tp.default_guided_max_attempts ? String(tp.default_guided_max_attempts) : '';
+        maxEl.value = current.max_attempts ? String(current.max_attempts) : '';
     }
     if (guidedWrap) {
         guidedWrap.style.display = normMode === 'scaffold' ? 'grid' : 'none';
     }
-    document.querySelectorAll('#class-settings-view .preset-pill-btn').forEach(btn => {
-        btn.disabled = disabled;
-    });
 }
 
-async function applyClassAssignmentPreset(presetName) {
-    const activeClass = getActiveClass();
-    if (!activeClass) return;
-    const isMastery = presetName === 'mastery';
-    const modeEl = document.getElementById('policy-assignment-mode');
-    const soloEl = document.getElementById('policy-guided-solo-count');
-    const creditModeEl = document.getElementById('policy-guided-credit-mode');
-    const creditPctEl = document.getElementById('policy-guided-credit-pct');
-    const onMissEl = document.getElementById('policy-guided-on-miss');
-    const safetyEl = document.getElementById('policy-guided-safety-net');
-    const maxEl = document.getElementById('policy-guided-max-attempts');
-    if (modeEl) modeEl.value = 'scaffold';
-    if (soloEl) soloEl.value = isMastery ? '2' : '1';
-    if (creditModeEl) creditModeEl.value = isMastery ? 'equal_share' : 'percent';
-    if (creditPctEl) creditPctEl.value = isMastery ? '33' : '50';
-    if (onMissEl) onMissEl.value = isMastery ? 'student_choice' : 'auto_hints';
-    if (safetyEl) safetyEl.value = isMastery ? 'none' : '2';
-    if (maxEl) maxEl.value = '';
-    await updateClassAssignmentDefaults();
-}
-
-async function updateClassAssignmentDefaults() {
-    const activeClass = getActiveClass();
-    if (!activeClass) return;
+async function saveAssignmentPresetsPolicy(activeClass, presets, defaultPresetKey) {
     const id = String(activeClass.id);
     if (pendingToolPolicySaves.has(id)) return;
     const previous = activeClass.tool_policy || {};
-    const mode = document.getElementById('policy-assignment-mode')?.value || 'scaffold';
-    const creditMode = document.getElementById('policy-guided-credit-mode')?.value || 'percent';
-    const rawPct = parseInt(document.getElementById('policy-guided-credit-pct')?.value, 10);
-    const creditPct = Number.isInteger(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 50;
-    const rawSafety = document.getElementById('policy-guided-safety-net')?.value || '2';
-    const safetyNet = rawSafety === 'none' ? null : Math.min(10, Math.max(1, parseInt(rawSafety, 10) || 2));
-    const rawMax = (document.getElementById('policy-guided-max-attempts')?.value || '').trim();
-    const parsedMax = rawMax === '' ? null : Math.min(25, Math.max(1, parseInt(rawMax, 10) || 1));
-    const soloCount = Math.min(5, Math.max(1, parseInt(document.getElementById('policy-guided-solo-count')?.value, 10) || 1));
+    const def = presets[defaultPresetKey] || presets.guided_practice;
+    const cleanPresets = {};
+    Object.keys(RECOMMENDED_ASSIGNMENT_PRESETS).forEach(key => {
+        const p = presets[key];
+        cleanPresets[key] = {
+            mode: p.mode,
+            guidance_mode: p.guidance_mode,
+            required_solo_solves: p.required_solo_solves,
+            guided_credit_mode: p.guided_credit_mode,
+            guided_credit_pct: p.guided_credit_pct,
+            on_solo_miss: p.on_solo_miss,
+            safety_net_solo_attempts: p.safety_net_solo_attempts,
+            max_attempts: p.max_attempts
+        };
+    });
 
     const policy = {
         ...previous,
-        default_assignment_mode: mode,
-        default_assignment_guidance_mode: document.getElementById('policy-assignment-guidance')?.value || 'fading',
-        default_guided_required_solo: soloCount,
-        default_guided_credit_mode: creditMode,
-        default_guided_credit_pct: creditPct,
-        default_guided_on_solo_miss: document.getElementById('policy-guided-on-miss')?.value || 'auto_hints',
-        default_guided_safety_net: safetyNet,
-        default_guided_max_attempts: parsedMax
+        default_assignment_preset: defaultPresetKey,
+        default_assignment_mode: def.mode,
+        default_assignment_guidance_mode: def.guidance_mode,
+        default_guided_required_solo: def.required_solo_solves,
+        default_guided_credit_mode: def.guided_credit_mode,
+        default_guided_credit_pct: def.guided_credit_pct,
+        default_guided_on_solo_miss: def.on_solo_miss,
+        default_guided_safety_net: def.safety_net_solo_attempts,
+        default_guided_max_attempts: def.max_attempts,
+        assignment_presets: cleanPresets
     };
     pendingToolPolicySaves.add(id);
     syncClassAssignmentDefaultsUI(activeClass);
@@ -1188,7 +1275,7 @@ async function updateClassAssignmentDefaults() {
             method: 'PATCH', headers: getAuthHeaders(), body: JSON.stringify({ tool_policy: policy })
         });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.detail || 'Could not save assignment defaults.');
+        if (!response.ok) throw new Error(result.detail || 'Could not save assignment preset.');
         activeClass.tool_policy = result.tool_policy;
         if (getActiveClass()?.id === activeClass.id) {
             const statusEl = document.getElementById('class-settings-status');
@@ -1198,11 +1285,57 @@ async function updateClassAssignmentDefaults() {
             }
         }
     } catch (error) {
-        window.showToast?.(error.message || 'Could not save assignment defaults.', { type: 'error' });
+        window.showToast?.(error.message || 'Could not save assignment preset.', { type: 'error' });
     } finally {
         pendingToolPolicySaves.delete(id);
         syncClassAssignmentDefaultsUI(getActiveClass());
     }
+}
+
+async function setSelectedPresetAsDefault() {
+    const activeClass = getActiveClass();
+    if (!activeClass) return;
+    const presets = getResolvedClassPresets(activeClass);
+    await saveAssignmentPresetsPolicy(activeClass, presets, editingPresetKey);
+}
+
+async function resetSelectedPresetToRecommended() {
+    const activeClass = getActiveClass();
+    if (!activeClass) return;
+    const presets = getResolvedClassPresets(activeClass);
+    presets[editingPresetKey] = { ...RECOMMENDED_ASSIGNMENT_PRESETS[editingPresetKey] };
+    await saveAssignmentPresetsPolicy(activeClass, presets, getClassDefaultPresetKey(activeClass));
+}
+
+async function updateClassAssignmentDefaults() {
+    const activeClass = getActiveClass();
+    if (!activeClass) return;
+    const presets = getResolvedClassPresets(activeClass);
+    const mode = document.getElementById('policy-assignment-mode')?.value || 'scaffold';
+    const creditMode = document.getElementById('policy-guided-credit-mode')?.value || 'percent';
+    const rawPct = parseInt(document.getElementById('policy-guided-credit-pct')?.value, 10);
+    const creditPct = Number.isInteger(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 50;
+    const rawSafety = (document.getElementById('policy-guided-safety-net')?.value || '').trim();
+    const parsedSafety = rawSafety === '' ? null : parseInt(rawSafety, 10);
+    const safetyNet = Number.isInteger(parsedSafety) && parsedSafety >= 1 ? Math.min(50, parsedSafety) : null;
+    const rawMax = (document.getElementById('policy-guided-max-attempts')?.value || '').trim();
+    const parsedMax = rawMax === '' ? null : parseInt(rawMax, 10);
+    const maxAttempts = Number.isInteger(parsedMax) && parsedMax >= 1 ? Math.min(100, parsedMax) : null;
+    const rawSolo = parseInt(document.getElementById('policy-guided-solo-count')?.value, 10);
+    const soloCount = Number.isInteger(rawSolo) ? Math.min(50, Math.max(1, rawSolo)) : 1;
+
+    presets[editingPresetKey] = {
+        ...presets[editingPresetKey],
+        mode,
+        guidance_mode: document.getElementById('policy-assignment-guidance')?.value || 'fading',
+        required_solo_solves: soloCount,
+        guided_credit_mode: creditMode,
+        guided_credit_pct: creditPct,
+        on_solo_miss: document.getElementById('policy-guided-on-miss')?.value || 'auto_hints',
+        safety_net_solo_attempts: safetyNet,
+        max_attempts: maxAttempts
+    };
+    await saveAssignmentPresetsPolicy(activeClass, presets, getClassDefaultPresetKey(activeClass));
 }
 
 function showSettingsFeedback(message, isError = false) {

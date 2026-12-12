@@ -500,6 +500,11 @@
             color: #1d4ed8;
             background: #eff6ff;
         }
+        .preset-pill-btn.active {
+            border-color: #2563eb;
+            background: #2563eb;
+            color: #ffffff;
+        }
         .settings-grid-2 {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -718,73 +723,103 @@
                     </div>
                 </section>
 
-                <!-- Section 3: Default Assignment Progression (Unified Guided -> Independent) -->
-                <section style="padding: 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fafbfc;">
-                    <h3 style="margin: 0 0 8px; color: #334155; font-weight: 700;">🎓 Default Assignment Progression</h3>
-                    <p style="margin: 0 0 12px; color: #64748b; font-size: 0.9rem;">Set class-wide defaults for new Homework Assignments (each assignment and individual problem block can still override these when needed).</p>
-                    <div class="preset-pill-row">
-                        <button type="button" class="preset-pill-btn" onclick="applyClassAssignmentPreset('guided_practice')">📘 Guided Practice Preset (1 solo · 50% guided · Safety Net 2)</button>
-                        <button type="button" class="preset-pill-btn" onclick="applyClassAssignmentPreset('mastery')">🎯 Mastery Preset (2 solo · Equal share · Student choice)</button>
+                <!-- Section 3: Assignment Presets & Default Progression -->
+                <section id="class-assignment-presets-section" style="padding: 20px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fafbfc;">
+                    <h3 style="margin: 0 0 8px; color: #334155; font-weight: 700;">🎓 Assignment Quick Presets &amp; Defaults</h3>
+                    <p style="margin: 0 0 14px; color: #64748b; font-size: 0.9rem; line-height: 1.45;">
+                        Configure what each <strong>Quick Preset</strong> button does on the Create Assignment page so creating homework stays fast and clutter-free. Pick a preset below to customize its rules, or set which preset is selected automatically for new assignments.
+                    </p>
+
+                    <div class="preset-pill-row" role="tablist" aria-label="Assignment presets to edit">
+                        <button type="button" id="preset-tab-guided_practice" class="preset-pill-btn active" onclick="selectPresetToEdit('guided_practice')">📘 Guided Practice</button>
+                        <button type="button" id="preset-tab-mastery" class="preset-pill-btn" onclick="selectPresetToEdit('mastery')">🎯 Mastery</button>
+                        <button type="button" id="preset-tab-practice" class="preset-pill-btn" onclick="selectPresetToEdit('practice')">✏️ Practice Only</button>
                     </div>
-                    <div class="settings-grid-2">
-                        <div>
-                            <label for="policy-assignment-mode" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Default Mode:</label>
-                            <select id="policy-assignment-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
-                                <option value="scaffold">🎓 Guided → Independent (Warm-Up + Solo)</option>
-                                <option value="all_hints">📘 Practice (Hints ON until solved)</option>
-                                <option value="no_hints">📝 Assessment Mode (No Hints)</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label for="policy-assignment-guidance" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Hint Style (when hints are ON):</label>
-                            <select id="policy-assignment-guidance" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
-                                <option value="fading">Scaffolded Fading</option>
-                                <option value="walkthrough">Guided Walkthrough</option>
-                                <option value="independent">Minimal Hints</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div id="policy-guided-options" class="settings-grid-2" style="margin-top: 12px;">
-                        <div>
-                            <label for="policy-guided-solo-count" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Solo Solves Required (X):</label>
-                            <select id="policy-guided-solo-count" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
-                                <option value="1">1 Independent Solve</option>
-                                <option value="2">2 Independent Solves</option>
-                                <option value="3">3 Independent Solves</option>
-                                <option value="4">4 Independent Solves</option>
-                                <option value="5">5 Independent Solves</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label for="policy-guided-credit-mode" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Guided Warm-Up Credit:</label>
-                            <div style="display: flex; gap: 6px;">
-                                <select id="policy-guided-credit-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; flex: 1;">
-                                    <option value="percent">Custom % (e.g. 50%)</option>
-                                    <option value="equal_share">Equal Share (1 / (X+1))</option>
-                                    <option value="none">0% (Solo solves only)</option>
-                                </select>
-                                <input id="policy-guided-credit-pct" type="number" min="0" max="100" step="5" value="50" onchange="updateClassAssignmentDefaults()" aria-label="Guided warm-up credit percent" style="width: 72px; padding: 8px; border-radius: 6px; border: 1px solid #cbd5e1; text-align: center;">
+
+                    <div style="padding: 16px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; display: grid; gap: 16px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
+                            <div>
+                                <div id="preset-editor-title" style="font-weight: 700; color: #1e293b; font-size: 1rem;">📘 Guided Practice Preset</div>
+                                <div id="preset-editor-summary" style="font-size: 0.84rem; color: #64748b; margin-top: 2px;">Students complete 1 guided warm-up (Hints ON), then prove it solo (Hints OFF) with a safety net.</div>
+                            </div>
+                            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                                <button type="button" id="preset-set-default-btn" class="btn-secondary" style="font-size: 0.82rem; padding: 6px 10px;" onclick="setSelectedPresetAsDefault()">★ Set as Class Default</button>
+                                <button type="button" class="btn-secondary" style="font-size: 0.82rem; padding: 6px 10px;" onclick="resetSelectedPresetToRecommended()">↺ Reset Preset</button>
                             </div>
                         </div>
-                        <div>
-                            <label for="policy-guided-on-miss" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">On Independent Miss:</label>
-                            <select id="policy-guided-on-miss" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
-                                <option value="auto_hints">Auto-turn Hints ON (Guided Refresh)</option>
-                                <option value="student_choice">Student Chooses (Hints On or Retry Solo)</option>
-                            </select>
+
+                        <div class="settings-grid-2">
+                            <div>
+                                <label for="policy-assignment-mode" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Progression Mode:</label>
+                                <select id="policy-assignment-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                    <option value="scaffold">🎓 Guided → Independent (Warm-Up + Solo)</option>
+                                    <option value="all_hints">📘 Practice (Hints ON until solved)</option>
+                                    <option value="no_hints">📝 Assessment Mode (No Hints)</option>
+                                </select>
+                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                    <strong>Guided → Independent</strong> unlocks solo problems after 1 guided solve. <strong>Practice</strong> keeps giving Hints ON problems until solved.
+                                </small>
+                            </div>
+                            <div>
+                                <label for="policy-assignment-guidance" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Hint Style (when hints are ON):</label>
+                                <select id="policy-assignment-guidance" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                    <option value="walkthrough">Always ON (Show formula &amp; steps upfront)</option>
+                                    <option value="fading">Fading (1st problem upfront, then OFF)</option>
+                                    <option value="error_blueprint">After Mistake (Show formula only after a miss)</option>
+                                    <option value="independent">OFF (No inline hints; tools only)</option>
+                                </select>
+                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                    Controls when step formula &amp; blueprint cards appear during Hint-ON problems. Independent (Hint OFF) problems always hide hints.
+                                </small>
+                            </div>
                         </div>
-                        <div>
-                            <label for="policy-guided-safety-net" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Safety Net (Auto-100% Cap):</label>
-                            <select id="policy-guided-safety-net" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
-                                <option value="2">After 2 solo attempts → 100%</option>
-                                <option value="3">After 3 solo attempts → 100%</option>
-                                <option value="4">After 4 solo attempts → 100%</option>
-                                <option value="none">Off (Must earn all X solo solves)</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label for="policy-guided-max-attempts" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Hard Max Solo Attempts:</label>
-                            <input id="policy-guided-max-attempts" type="number" min="1" max="25" placeholder="Unlimited (default)" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%; box-sizing: border-box;">
+
+                        <div id="policy-guided-options" class="settings-grid-2">
+                            <div>
+                                <label for="policy-guided-solo-count" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Solo Solves Required (X):</label>
+                                <input id="policy-guided-solo-count" type="number" min="1" max="50" step="1" value="1" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%; box-sizing: border-box;">
+                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                    Total independent (Hints OFF) problems a student must solve correctly to reach 100%. Earned solo passes are cumulative and never lost on a miss.
+                                </small>
+                            </div>
+                            <div>
+                                <label for="policy-guided-credit-mode" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Guided Warm-Up Credit:</label>
+                                <div style="display: flex; gap: 6px;">
+                                    <select id="policy-guided-credit-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; flex: 1;">
+                                        <option value="percent">Custom % (e.g. 50%)</option>
+                                        <option value="equal_share">Equal Share (1 / (X+1))</option>
+                                        <option value="none">0% (Solo solves only)</option>
+                                    </select>
+                                    <input id="policy-guided-credit-pct" type="number" min="0" max="100" step="5" value="50" onchange="updateClassAssignmentDefaults()" aria-label="Guided warm-up credit percent" style="width: 78px; padding: 8px; border-radius: 6px; border: 1px solid #cbd5e1; text-align: center;">
+                                </div>
+                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                    Credit earned immediately when the student passes the guided warm-up problem. Remaining credit is split evenly across the X solo solves.
+                                </small>
+                            </div>
+                            <div>
+                                <label for="policy-guided-on-miss" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">On Independent Miss:</label>
+                                <select id="policy-guided-on-miss" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                    <option value="auto_hints">Auto-turn Hints ON (Guided Refresh)</option>
+                                    <option value="student_choice">Student Chooses (Hints On or Retry Solo)</option>
+                                </select>
+                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                    When hints turn back on, the student solves 1 guided problem before returning to independent attempts.
+                                </small>
+                            </div>
+                            <div>
+                                <label for="policy-guided-safety-net" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Safety Net (Auto-100% after N solo tries):</label>
+                                <input id="policy-guided-safety-net" type="number" min="1" max="50" step="1" placeholder="Off (must solve all X solo)" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%; box-sizing: border-box;">
+                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                    Optional effort cap: after completing N independent attempts (correct or missed), the problem marks 100% so students don't get stuck. Leave blank for Off.
+                                </small>
+                            </div>
+                            <div>
+                                <label for="policy-guided-max-attempts" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Hard Max Solo Attempts:</label>
+                                <input id="policy-guided-max-attempts" type="number" min="1" max="100" step="1" placeholder="Unlimited (default)" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%; box-sizing: border-box;">
+                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                    Optional hard stop on solo attempts. If set and reached before X solo solves, the student stops at partial credit and cannot reach 100%. Leave blank for Unlimited.
+                                </small>
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -797,9 +832,9 @@
                         <div>
                             <label for="policy-test-guidance" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Default Assessment Blueprint Guidance:</label>
                             <select id="policy-test-guidance" onchange="updateClassAssessmentDefaults()" style="padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.95rem; width: 100%; max-width: 460px;">
-                                <option value="independent">Independent / Mastery (No Guidance — Default)</option>
-                                <option value="fading">Scaffolded Fading (1st Question Guided, Rest Independent)</option>
-                                <option value="walkthrough">Guided Walkthrough</option>
+                                <option value="independent">OFF (No inline hints — Default)</option>
+                                <option value="fading">Fading (1st Question Hints ON, Rest OFF)</option>
+                                <option value="walkthrough">Always ON (Hints upfront)</option>
                             </select>
                         </div>
                         <div>

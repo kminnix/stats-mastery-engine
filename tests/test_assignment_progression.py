@@ -126,6 +126,7 @@ def test_unified_guided_independent_scoring_python_engine():
 
 def test_resolve_assignment_defaults_and_tool_policy_validation():
     defaults = main.ToolPolicy()
+    assert defaults.default_assignment_preset == "guided_practice"
     assert defaults.default_assignment_mode == "scaffold"
     assert defaults.default_guided_required_solo == 1
     assert defaults.default_guided_credit_mode == "percent"
@@ -133,6 +134,28 @@ def test_resolve_assignment_defaults_and_tool_policy_validation():
     assert defaults.default_guided_on_solo_miss == "auto_hints"
     assert defaults.default_guided_safety_net == 2
     assert defaults.default_guided_max_attempts is None
+
+    custom_policy = main.ToolPolicy(
+        default_assignment_preset="mastery",
+        default_assignment_guidance_mode="error_blueprint",
+        default_guided_required_solo=10,
+        default_guided_safety_net=12,
+        default_guided_max_attempts=30,
+        assignment_presets={
+            "mastery": {
+                "mode": "scaffold",
+                "guidance_mode": "error_blueprint",
+                "required_solo_solves": 10,
+                "safety_net_solo_attempts": 12,
+                "max_attempts": 30,
+            }
+        },
+    )
+    assert custom_policy.default_assignment_preset == "mastery"
+    assert custom_policy.default_guided_required_solo == 10
+    assert custom_policy.default_guided_safety_net == 12
+    assert custom_policy.default_guided_max_attempts == 30
+    assert custom_policy.assignment_presets["mastery"]["required_solo_solves"] == 10
 
     resolved = resolve_assignment_defaults(
         tool_policy={"default_assignment_mode": "mastery"},
@@ -144,6 +167,19 @@ def test_resolve_assignment_defaults_and_tool_policy_validation():
     assert resolved["on_solo_miss"] == "student_choice"
     assert resolved["safety_net_solo_attempts"] is None
     assert resolved["max_attempts"] is None
+
+    resolved_numeric = resolve_assignment_defaults(
+        tool_policy={},
+        assignment_defaults={
+            "mode": "scaffold",
+            "required_solo_solves": 10,
+            "safety_net_solo_attempts": 12,
+            "max_attempts": 30,
+        },
+    )
+    assert resolved_numeric["required_solo_solves"] == 10
+    assert resolved_numeric["safety_net_solo_attempts"] == 12
+    assert resolved_numeric["max_attempts"] == 30
 
 
 def test_gradebook_live_assignment_sync_csv_and_student_tasks(monkeypatch):
@@ -266,10 +302,36 @@ def test_frontend_progression_helpers_and_ui_wiring():
     assert "/teacher/assessments/${encodeURIComponent(assessment.id)}/live?student_id=${encodeURIComponent(student.id)}" in teacher_js
     assert "focusedStudentId = new URLSearchParams(window.location.search).get('student_id')" in teacher_live
     assert "focused-student-banner" in teacher_live
-    assert "Default Assignment Progression" in teacher_html
+
+    # Class Settings spacious 3-preset editor with numeric Solo Solves & Safety Net inputs
+    assert "Assignment Quick Presets &amp; Defaults" in teacher_html
+    assert "preset-tab-guided_practice" in teacher_html
+    assert "preset-tab-mastery" in teacher_html
+    assert "preset-tab-practice" in teacher_html
+    assert 'id="policy-guided-solo-count" type="number"' in teacher_html
+    assert 'id="policy-guided-safety-net" type="number"' in teacher_html
+    assert "selectPresetToEdit" in teacher_js
+
+    # Decluttered builder top bar: Quick Presets + link to Class Settings + dismissible warning modal
     assert "assignment-progression-defaults" in builder_html
+    assert "preset-btn-guided_practice" in builder_html
+    assert "edit-presets-link" in builder_html
+    assert "credit-limit-warning-dialog" in builder_html
+    assert "credit-limit-warning-dont-show" in builder_html
+    assert 'id="default-solo-solves"' not in builder_html
+    assert 'id="default-safety-net"' not in builder_html
+    assert 'id="default-max-attempts"' not in builder_html
+
+    # Per-block Customize drawer: numeric Solo Solves & Safety Net, all 4 hint styles, opt-out warning
     assert "⚙ Customize" in builder_js
     assert "Guided → Independent" in builder_js
+    assert "soloInput.type = 'number'" in builder_js
+    assert "soloInput.max = '50'" in builder_js
+    assert "safetyInput.type = 'number'" in builder_js
+    assert "safetyInput.max = '50'" in builder_js
+    assert "error_blueprint" in builder_js
+    assert "qederam_hide_credit_limit_warning" in builder_js
+    assert "maybeShowCreditLimitWarning" in builder_js
     assert "solo-miss-choice-hints" in app_js
     assert "solo-miss-choice-solo" in app_js
 

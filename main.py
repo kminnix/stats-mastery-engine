@@ -115,7 +115,7 @@ app.include_router(feedback_router)
 app.include_router(gradebook_router)
 templates = Jinja2Templates(directory="app/templates")
 
-STATIC_VERSION_BASE = "257"
+STATIC_VERSION_BASE = "258"
 
 
 def compute_static_version(static_dir: str = "app/static", base: str = STATIC_VERSION_BASE) -> str:
@@ -242,13 +242,15 @@ class ToolPolicy(BaseModel):
     default_test_submission_mode: Literal["whole_question", "step_by_step"] = "whole_question"
     default_test_reveal_after_exhausted: bool = False
     default_assignment_mode: Literal["all_hints", "scaffold", "no_hints", "mastery"] = "scaffold"
-    default_guided_required_solo: int = Field(default=1, ge=1, le=5)
+    default_assignment_preset: Literal["guided_practice", "mastery", "practice"] = "guided_practice"
+    default_guided_required_solo: int = Field(default=1, ge=1, le=50)
     default_guided_credit_mode: Literal["percent", "equal_share", "none"] = "percent"
     default_guided_credit_pct: int = Field(default=50, ge=0, le=100)
     default_guided_on_solo_miss: Literal["auto_hints", "student_choice"] = "auto_hints"
-    default_guided_safety_net: Optional[int] = Field(default=2, ge=1, le=10)
-    default_guided_max_attempts: Optional[int] = Field(default=None, ge=1, le=25)
-    default_assignment_guidance_mode: Literal["walkthrough", "fading", "independent"] = "fading"
+    default_guided_safety_net: Optional[int] = Field(default=2, ge=1, le=50)
+    default_guided_max_attempts: Optional[int] = Field(default=None, ge=1, le=100)
+    default_assignment_guidance_mode: Literal["walkthrough", "fading", "independent", "error_blueprint"] = "fading"
+    assignment_presets: Optional[Dict[str, Dict[str, Any]]] = None
 
 class ClassSettingsPayload(BaseModel):
     default_notation: Optional[Literal["ab", "b0b1"]] = None

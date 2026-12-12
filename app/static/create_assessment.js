@@ -245,42 +245,128 @@ function filterBuilderCatalog() {
 
 const expandedBlockIds = new Set();
 
+const CREDIT_LIMIT_WARNING_STORAGE_KEY = 'qederam_hide_credit_limit_warning';
+
+const RECOMMENDED_ASSIGNMENT_PRESETS = {
+    guided_practice: {
+        label: '📘 Guided Practice',
+        mode: 'scaffold',
+        guidance_mode: 'fading',
+        required_solo_solves: 1,
+        guided_credit_mode: 'percent',
+        guided_credit_pct: 50,
+        on_solo_miss: 'auto_hints',
+        safety_net_solo_attempts: 2,
+        max_attempts: null
+    },
+    mastery: {
+        label: '🎯 Mastery',
+        mode: 'scaffold',
+        guidance_mode: 'fading',
+        required_solo_solves: 2,
+        guided_credit_mode: 'equal_share',
+        guided_credit_pct: 33,
+        on_solo_miss: 'student_choice',
+        safety_net_solo_attempts: null,
+        max_attempts: null
+    },
+    practice: {
+        label: '✏️ Practice Only',
+        mode: 'all_hints',
+        guidance_mode: 'walkthrough',
+        required_solo_solves: 1,
+        guided_credit_mode: 'percent',
+        guided_credit_pct: 50,
+        on_solo_miss: 'auto_hints',
+        safety_net_solo_attempts: null,
+        max_attempts: null
+    }
+};
+
+let activePresetKey = 'guided_practice';
+let activeAssignmentDefaults = { ...RECOMMENDED_ASSIGNMENT_PRESETS.guided_practice };
+
+function maybeShowCreditLimitWarning(kind = 'max_step_attempts') {
+    try {
+        if (window.localStorage?.getItem(CREDIT_LIMIT_WARNING_STORAGE_KEY) === 'true') return;
+    } catch (_ignore) {}
+    const dialog = document.getElementById('credit-limit-warning-dialog');
+    if (!dialog || dialog.open) return;
+    const titleEl = document.getElementById('credit-limit-warning-title');
+    const bodyEl = document.getElementById('credit-limit-warning-body');
+    const dontShowEl = document.getElementById('credit-limit-warning-dont-show');
+    const okBtn = document.getElementById('credit-limit-warning-ok');
+
+    if (kind === 'max_attempts') {
+        if (titleEl) titleEl.textContent = '⚠️ Students May Not Be Able to Earn Full Credit';
+        if (bodyEl) {
+            bodyEl.textContent = 'Setting a Hard Max Solo Attempts cap stops students once they reach that limit — even if they have not yet earned 100%. Leave this field blank if you want students to keep trying until they reach full credit.';
+        }
+    } else {
+        if (titleEl) titleEl.textContent = '⚠️ Students May Not Be Able to Earn Full Credit';
+        if (bodyEl) {
+            bodyEl.textContent = 'Setting a custom Max Tries/Step limit locks a step once a student runs out of tries, preventing them from earning full credit on that step (and on Guided → Independent solo solves). Leave blank for Auto behavior.';
+        }
+    }
+    if (dontShowEl) dontShowEl.checked = false;
+
+    const closeAndSavePref = () => {
+        if (dontShowEl?.checked) {
+            try {
+                window.localStorage?.setItem(CREDIT_LIMIT_WARNING_STORAGE_KEY, 'true');
+            } catch (_ignore) {}
+        }
+        if (dialog.open) dialog.close();
+    };
+    if (okBtn) okBtn.onclick = closeAndSavePref;
+    dialog.oncancel = event => {
+        event.preventDefault();
+        closeAndSavePref();
+    };
+    dialog.showModal();
+    okBtn?.focus();
+}
+
 function selectedClassToolPolicy() {
     const selected = currentClasses.find(item => String(item.id) === document.getElementById('class-select').value);
     return selected?.tool_policy || {};
 }
 
-function getClassAssignmentDefaults() {
-    const tp = selectedClassToolPolicy();
-    const rawMode = tp.default_assignment_mode || 'scaffold';
-    const isLegacyMastery = rawMode === 'mastery';
+function normalizeAssignmentDefaults(raw = {}) {
+    const isLegacyMastery = raw.mode === 'mastery';
+    const normMode = isLegacyMastery ? 'scaffold' : (['all_hints', 'scaffold', 'no_hints'].includes(raw.mode) ? raw.mode : 'scaffold');
+    const parsedSolo = parseInt(raw.required_solo_solves ?? raw.required_passes ?? raw.required_clean_passes, 10);
+    const required_solo_solves = Number.isInteger(parsedSolo) && parsedSolo >= 1
+        ? Math.min(50, parsedSolo)
+        : (isLegacyMastery ? 2 : 1);
+    const guided_credit_mode = ['percent', 'equal_share', 'none'].includes(raw.guided_credit_mode)
+        ? raw.guided_credit_mode
+        : (isLegacyMastery ? 'equal_share' : 'percent');
+    const guided_credit_pct = Number.isFinite(Number(raw.guided_credit_pct))
+        ? Math.min(100, Math.max(0, Number(raw.guided_credit_pct)))
+        : (isLegacyMastery ? 33 : 50);
+    const on_solo_miss = ['auto_hints', 'student_choice'].includes(raw.on_solo_miss)
+        ? raw.on_solo_miss
+        : (isLegacyMastery ? 'student_choice' : 'auto_hints');
+    let safety_net_solo_attempts;
+    if (raw.safety_net_solo_attempts === null || raw.safety_net_solo_attempts === '' || raw.safety_net_solo_attempts === 'none') {
+        safety_net_solo_attempts = null;
+    } else if (raw.safety_net_solo_attempts === undefined) {
+        safety_net_solo_attempts = isLegacyMastery ? null : 2;
+    } else {
+        const parsedSafety = parseInt(raw.safety_net_solo_attempts, 10);
+        safety_net_solo_attempts = Number.isInteger(parsedSafety) && parsedSafety >= 1 ? Math.min(50, parsedSafety) : null;
+    }
+    let max_attempts = null;
+    if (raw.max_attempts !== null && raw.max_attempts !== undefined && String(raw.max_attempts).trim() !== '') {
+        const parsedMax = parseInt(raw.max_attempts, 10);
+        if (Number.isInteger(parsedMax) && parsedMax >= 1) max_attempts = Math.min(100, parsedMax);
+    }
+    const guidance_mode = ['walkthrough', 'fading', 'error_blueprint', 'independent'].includes(raw.guidance_mode)
+        ? raw.guidance_mode
+        : 'fading';
     return {
-        mode: isLegacyMastery ? 'scaffold' : (['all_hints', 'scaffold', 'no_hints'].includes(rawMode) ? rawMode : 'scaffold'),
-        guidance_mode: tp.default_assignment_guidance_mode || 'fading',
-        required_solo_solves: Math.min(5, Math.max(1, parseInt(tp.default_guided_required_solo, 10) || (isLegacyMastery ? 2 : 1))),
-        guided_credit_mode: tp.default_guided_credit_mode || (isLegacyMastery ? 'equal_share' : 'percent'),
-        guided_credit_pct: Number.isFinite(Number(tp.default_guided_credit_pct)) ? Math.min(100, Math.max(0, Number(tp.default_guided_credit_pct))) : 50,
-        on_solo_miss: tp.default_guided_on_solo_miss || (isLegacyMastery ? 'student_choice' : 'auto_hints'),
-        safety_net_solo_attempts: tp.default_guided_safety_net === undefined ? (isLegacyMastery ? null : 2) : tp.default_guided_safety_net,
-        max_attempts: tp.default_guided_max_attempts ? Math.min(25, Math.max(1, parseInt(tp.default_guided_max_attempts, 10))) : null
-    };
-}
-
-function getAssignmentDefaultsFromUI() {
-    const mode = document.getElementById('default-block-mode')?.value || 'scaffold';
-    const guidance_mode = document.getElementById('default-hint-style')?.value || 'fading';
-    const required_solo_solves = Math.min(5, Math.max(1, parseInt(document.getElementById('default-solo-solves')?.value, 10) || 1));
-    const guided_credit_mode = document.getElementById('default-guided-credit-mode')?.value || 'percent';
-    const rawPct = parseInt(document.getElementById('default-guided-credit-pct')?.value, 10);
-    const guided_credit_pct = Number.isInteger(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 50;
-    const on_solo_miss = document.getElementById('default-on-solo-miss')?.value || 'auto_hints';
-    const rawSafety = document.getElementById('default-safety-net')?.value || '2';
-    const safety_net_solo_attempts = rawSafety === 'none' ? null : Math.min(10, Math.max(1, parseInt(rawSafety, 10) || 2));
-    const rawMax = (document.getElementById('default-max-attempts')?.value || '').trim();
-    const parsedMax = rawMax === '' ? null : parseInt(rawMax, 10);
-    const max_attempts = Number.isInteger(parsedMax) && parsedMax >= 1 ? Math.min(25, parsedMax) : null;
-    return {
-        mode,
+        mode: normMode,
         guidance_mode,
         required_solo_solves,
         guided_credit_mode,
@@ -291,19 +377,88 @@ function getAssignmentDefaultsFromUI() {
     };
 }
 
-function setAssignmentDefaultsUI(defaults) {
-    const d = defaults || getClassAssignmentDefaults();
-    const normMode = d.mode === 'mastery' ? 'scaffold' : (d.mode || 'scaffold');
-    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
-    setVal('default-block-mode', normMode);
-    setVal('default-hint-style', d.guidance_mode || 'fading');
-    setVal('default-solo-solves', String(d.required_solo_solves ?? d.required_passes ?? 1));
-    setVal('default-guided-credit-mode', d.guided_credit_mode || 'percent');
-    setVal('default-guided-credit-pct', String(d.guided_credit_pct ?? 50));
-    setVal('default-on-solo-miss', d.on_solo_miss || 'auto_hints');
-    const safetyVal = d.safety_net_solo_attempts === undefined ? 2 : d.safety_net_solo_attempts;
-    setVal('default-safety-net', safetyVal === null ? 'none' : String(safetyVal));
-    setVal('default-max-attempts', d.max_attempts ? String(d.max_attempts) : '');
+function getResolvedClassPresets() {
+    const tp = selectedClassToolPolicy();
+    const saved = (tp.assignment_presets && typeof tp.assignment_presets === 'object') ? tp.assignment_presets : {};
+    const out = {};
+    Object.entries(RECOMMENDED_ASSIGNMENT_PRESETS).forEach(([key, rec]) => {
+        out[key] = normalizeAssignmentDefaults({ ...rec, ...(saved[key] || {}) });
+    });
+    if (!saved.guided_practice && tp.default_assignment_mode === 'scaffold') {
+        out.guided_practice = normalizeAssignmentDefaults({
+            ...out.guided_practice,
+            guidance_mode: tp.default_assignment_guidance_mode || out.guided_practice.guidance_mode,
+            required_solo_solves: tp.default_guided_required_solo ?? out.guided_practice.required_solo_solves,
+            guided_credit_mode: tp.default_guided_credit_mode || out.guided_practice.guided_credit_mode,
+            guided_credit_pct: tp.default_guided_credit_pct ?? out.guided_practice.guided_credit_pct,
+            on_solo_miss: tp.default_guided_on_solo_miss || out.guided_practice.on_solo_miss,
+            safety_net_solo_attempts: tp.default_guided_safety_net === undefined ? out.guided_practice.safety_net_solo_attempts : tp.default_guided_safety_net,
+            max_attempts: tp.default_guided_max_attempts === undefined ? out.guided_practice.max_attempts : tp.default_guided_max_attempts
+        });
+    }
+    return out;
+}
+
+function getClassDefaultPresetKey() {
+    const key = selectedClassToolPolicy().default_assignment_preset;
+    return RECOMMENDED_ASSIGNMENT_PRESETS[key] ? key : 'guided_practice';
+}
+
+function getClassAssignmentDefaults() {
+    const presets = getResolvedClassPresets();
+    const defaultKey = getClassDefaultPresetKey();
+    return presets[defaultKey] || presets.guided_practice;
+}
+
+function updateEditPresetsLink() {
+    const link = document.getElementById('edit-presets-link');
+    if (!link) return;
+    const classId = document.getElementById('class-select')?.value;
+    link.href = classId
+        ? `/teacher?view=class-settings&class_id=${encodeURIComponent(classId)}`
+        : '/teacher?view=class-settings';
+}
+
+function getAssignmentDefaultsFromUI() {
+    return normalizeAssignmentDefaults(activeAssignmentDefaults);
+}
+
+function findMatchingPresetKey(defaults, presets) {
+    const target = normalizeAssignmentDefaults(defaults);
+    const keys = Object.keys(RECOMMENDED_ASSIGNMENT_PRESETS);
+    for (const key of keys) {
+        const candidate = normalizeAssignmentDefaults(presets[key]);
+        const sameBase = candidate.mode === target.mode && candidate.guidance_mode === target.guidance_mode;
+        if (!sameBase) continue;
+        if (target.mode !== 'scaffold') return key;
+        if (
+            candidate.required_solo_solves === target.required_solo_solves &&
+            candidate.guided_credit_mode === target.guided_credit_mode &&
+            (target.guided_credit_mode !== 'percent' || candidate.guided_credit_pct === target.guided_credit_pct) &&
+            candidate.on_solo_miss === target.on_solo_miss &&
+            candidate.safety_net_solo_attempts === target.safety_net_solo_attempts &&
+            candidate.max_attempts === target.max_attempts
+        ) {
+            return key;
+        }
+    }
+    return null;
+}
+
+function formatHintStyleLabel(style) {
+    if (style === 'walkthrough') return 'Always ON';
+    if (style === 'error_blueprint') return 'After Mistake';
+    if (style === 'independent') return 'OFF';
+    return 'Fading';
+}
+
+function setAssignmentDefaultsUI(defaults, presetKey = undefined) {
+    const presets = getResolvedClassPresets();
+    const resolved = normalizeAssignmentDefaults(defaults || getClassAssignmentDefaults());
+    activeAssignmentDefaults = resolved;
+    activePresetKey = presetKey !== undefined
+        ? presetKey
+        : findMatchingPresetKey(resolved, presets);
     syncAssignmentDefaultsVisibility();
 }
 
@@ -311,44 +466,36 @@ function syncAssignmentDefaultsVisibility() {
     const isTest = document.getElementById('assessment-type')?.value === 'test';
     const panel = document.getElementById('assignment-progression-defaults');
     if (panel) panel.style.display = isTest ? 'none' : '';
-    const mode = document.getElementById('default-block-mode')?.value || 'scaffold';
-    document.querySelectorAll('#assignment-progression-defaults .guided-default-only').forEach(el => {
-        el.style.display = mode === 'scaffold' ? '' : 'none';
+    updateEditPresetsLink();
+
+    const defaultKey = getClassDefaultPresetKey();
+    Object.entries(RECOMMENDED_ASSIGNMENT_PRESETS).forEach(([key, meta]) => {
+        const btn = document.getElementById(`preset-btn-${key}`);
+        if (!btn) return;
+        btn.classList.toggle('active', key === activePresetKey);
+        btn.textContent = `${meta.label}${key === defaultKey ? ' ★' : ''}`;
     });
-    const creditMode = document.getElementById('default-guided-credit-mode')?.value || 'percent';
-    const pctEl = document.getElementById('default-guided-credit-pct');
-    if (pctEl) pctEl.style.display = creditMode === 'percent' ? '' : 'none';
+
+    const summaryEl = document.getElementById('active-preset-summary');
+    if (summaryEl) {
+        const eff = getAssignmentDefaultsFromUI();
+        const hintText = formatHintStyleLabel(eff.guidance_mode);
+        const ruleSummary = eff.mode === 'scaffold'
+            ? summarizeBlockProgression({ ...eff, count: 1 }, false)
+            : eff.mode === 'all_hints'
+                ? 'Practice (Hints ON until solved for 100%)'
+                : 'Assessment Mode (No Hints)';
+        const labelPrefix = activePresetKey && RECOMMENDED_ASSIGNMENT_PRESETS[activePresetKey]
+            ? `Active preset (${RECOMMENDED_ASSIGNMENT_PRESETS[activePresetKey].label}):`
+            : 'Active assignment defaults:';
+        summaryEl.textContent = `${labelPrefix} ${ruleSummary} · Hint Style: ${hintText}. Click ⚙ Customize on any block to override individual questions.`;
+    }
 }
 
 function applyBuilderPreset(presetName) {
-    if (presetName === 'mastery') {
-        setAssignmentDefaultsUI({
-            mode: 'scaffold',
-            guidance_mode: 'fading',
-            required_solo_solves: 2,
-            guided_credit_mode: 'equal_share',
-            guided_credit_pct: 33,
-            on_solo_miss: 'student_choice',
-            safety_net_solo_attempts: null,
-            max_attempts: null
-        });
-    } else if (presetName === 'practice') {
-        setAssignmentDefaultsUI({
-            ...getAssignmentDefaultsFromUI(),
-            mode: 'all_hints'
-        });
-    } else {
-        setAssignmentDefaultsUI({
-            mode: 'scaffold',
-            guidance_mode: 'fading',
-            required_solo_solves: 1,
-            guided_credit_mode: 'percent',
-            guided_credit_pct: 50,
-            on_solo_miss: 'auto_hints',
-            safety_net_solo_attempts: 2,
-            max_attempts: null
-        });
-    }
+    const presets = getResolvedClassPresets();
+    const key = RECOMMENDED_ASSIGNMENT_PRESETS[presetName] ? presetName : 'guided_practice';
+    setAssignmentDefaultsUI(presets[key], key);
     applyDefaultBlockMode();
 }
 window.applyBuilderPreset = applyBuilderPreset;
@@ -409,7 +556,7 @@ function resolveEffectiveBlock(block) {
         };
     }
     const normMode = block.mode === 'mastery' ? 'scaffold' : (block.mode || defaults.mode);
-    const solo = Math.min(5, Math.max(1, parseInt(block.required_solo_solves ?? block.required_passes ?? block.required_clean_passes, 10) || defaults.required_solo_solves));
+    const solo = Math.min(50, Math.max(1, parseInt(block.required_solo_solves ?? block.required_passes ?? block.required_clean_passes, 10) || defaults.required_solo_solves));
     return {
         ...block,
         mode: normMode,
@@ -745,9 +892,10 @@ function renderBlocksList() {
             guidanceLabel.textContent = 'Hint Style: ';
             const guidance = document.createElement('select');
             [
-                ['fading', 'Scaffolded Fading'],
-                ['walkthrough', 'Guided Walkthrough'],
-                ['independent', 'Independent / Minimal']
+                ['walkthrough', 'Always ON (Hints upfront)'],
+                ['fading', 'Fading (1st Q only)'],
+                ['error_blueprint', 'After Mistake (After 1st miss)'],
+                ['independent', 'OFF (No inline hints)']
             ].forEach(([value, label]) => guidance.add(new Option(label, value)));
             guidance.value = eff.guidance_mode || defaultGuidanceMode();
             guidance.addEventListener('change', () => {
@@ -772,6 +920,12 @@ function renderBlocksList() {
             stepAttemptsInput.addEventListener('input', () =>
                 updateBlockStepAttempts(block.id, stepAttemptsInput.value)
             );
+            stepAttemptsInput.addEventListener('change', () => {
+                updateBlockStepAttempts(block.id, stepAttemptsInput.value);
+                if (String(stepAttemptsInput.value || '').trim() !== '') {
+                    maybeShowCreditLimitWarning('max_step_attempts');
+                }
+            });
             stepAttemptsLabel.appendChild(stepAttemptsInput);
             controls.appendChild(stepAttemptsLabel);
 
@@ -856,16 +1010,19 @@ function renderBlocksList() {
 
                 const soloLabel = document.createElement('label');
                 soloLabel.textContent = 'Solo Solves (X): ';
-                const soloSelect = document.createElement('select');
-                soloSelect.id = `required-passes-${block.id}`;
-                for (let n = 1; n <= 5; n += 1) soloSelect.add(new Option(`${n} Solo`, String(n)));
-                soloSelect.value = String(eff.required_solo_solves || 1);
-                soloSelect.addEventListener('change', () => {
+                const soloInput = document.createElement('input');
+                soloInput.type = 'number';
+                soloInput.id = `required-passes-${block.id}`;
+                soloInput.min = '1';
+                soloInput.max = '50';
+                soloInput.step = '1';
+                soloInput.value = String(eff.required_solo_solves || 1);
+                soloInput.addEventListener('change', () => {
                     markBlockCustomized(block);
-                    updateBlockCleanPasses(block.id, soloSelect.value);
+                    updateBlockCleanPasses(block.id, soloInput.value);
                     renderBlocksList();
                 });
-                soloLabel.appendChild(soloSelect);
+                soloLabel.appendChild(soloInput);
 
                 const creditLabel = document.createElement('label');
                 creditLabel.textContent = 'Guided Credit: ';
@@ -913,34 +1070,43 @@ function renderBlocksList() {
 
                 const safetyLabel = document.createElement('label');
                 safetyLabel.textContent = 'Safety Net: ';
-                const safetySelect = document.createElement('select');
-                [
-                    ['2', 'After 2 solo → 100%'],
-                    ['3', 'After 3 solo → 100%'],
-                    ['4', 'After 4 solo → 100%'],
-                    ['none', 'Off (Must solve X solo)']
-                ].forEach(([val, txt]) => safetySelect.add(new Option(txt, val)));
-                safetySelect.value = eff.safety_net_solo_attempts === null ? 'none' : String(eff.safety_net_solo_attempts ?? 2);
-                safetySelect.addEventListener('change', () => {
+                const safetyInput = document.createElement('input');
+                safetyInput.type = 'number';
+                safetyInput.className = 'wide-num';
+                safetyInput.id = `safety-net-${block.id}`;
+                safetyInput.min = '1';
+                safetyInput.max = '50';
+                safetyInput.step = '1';
+                safetyInput.placeholder = 'Off (must solve)';
+                safetyInput.title = 'Leave blank to require X solo solves, or enter how many solo attempts grant 100%';
+                safetyInput.value = eff.safety_net_solo_attempts === null || eff.safety_net_solo_attempts === undefined
+                    ? ''
+                    : String(eff.safety_net_solo_attempts);
+                safetyInput.addEventListener('change', () => {
                     markBlockCustomized(block);
-                    block.safety_net_solo_attempts = safetySelect.value === 'none' ? null : parseInt(safetySelect.value, 10);
+                    updateBlockSafetyNet(block.id, safetyInput.value);
                     renderBlocksList();
                 });
-                safetyLabel.appendChild(safetySelect);
+                safetyLabel.appendChild(safetyInput);
 
                 const maxLabel = document.createElement('label');
                 maxLabel.textContent = 'Max Solo Attempts: ';
                 const maxInput = document.createElement('input');
                 maxInput.type = 'number';
+                maxInput.className = 'wide-num';
                 maxInput.id = `max-attempts-${block.id}`;
                 maxInput.min = '1';
-                maxInput.max = '25';
+                maxInput.max = '100';
+                maxInput.step = '1';
                 maxInput.placeholder = 'Unlimited';
                 maxInput.value = eff.max_attempts ? String(eff.max_attempts) : '';
                 maxInput.addEventListener('change', () => {
                     markBlockCustomized(block);
                     updateBlockMaxAttempts(block.id, maxInput.value);
                     renderBlocksList();
+                    if (String(maxInput.value || '').trim() !== '') {
+                        maybeShowCreditLimitWarning('max_attempts');
+                    }
                 });
                 maxLabel.appendChild(maxInput);
 
@@ -960,10 +1126,23 @@ function updateBlockCleanPasses(blockId, value) {
     const block = assessmentBlocks.find(item => item.id === blockId);
     const parsed = parseInt(value, 10);
     if (block && Number.isInteger(parsed)) {
-        const clamped = Math.min(5, Math.max(1, parsed));
+        const clamped = Math.min(50, Math.max(1, parsed));
         block.required_solo_solves = clamped;
         block.required_clean_passes = clamped;
         block.required_passes = clamped;
+    }
+}
+
+function updateBlockSafetyNet(blockId, value) {
+    const block = assessmentBlocks.find(item => item.id === blockId);
+    if (!block) return;
+    if (!String(value ?? '').trim()) {
+        block.safety_net_solo_attempts = null;
+        return;
+    }
+    const parsed = parseInt(value, 10);
+    if (Number.isInteger(parsed)) {
+        block.safety_net_solo_attempts = Math.min(50, Math.max(1, parsed));
     }
 }
 
@@ -976,7 +1155,7 @@ function updateBlockMaxAttempts(blockId, value) {
     }
     const parsed = parseInt(value, 10);
     if (Number.isInteger(parsed)) {
-        block.max_attempts = Math.min(25, Math.max(1, parsed));
+        block.max_attempts = Math.min(100, Math.max(1, parsed));
     }
 }
 
@@ -1084,7 +1263,7 @@ async function loadTeacherClasses() {
         select.value = currentClasses[0].id;
     }
     setPolicyFromSelectedClass();
-    setAssignmentDefaultsUI(getClassAssignmentDefaults());
+    setAssignmentDefaultsUI(getClassAssignmentDefaults(), getClassDefaultPresetKey());
     if (!currentClasses.length) showBuilderError('Create a class from the teacher dashboard before publishing an assessment.');
     else if (select.value) await loadClassAssessments();
 }
@@ -1163,8 +1342,8 @@ async function publishAssessment() {
             const parsedMax = eff.max_attempts === null || eff.max_attempts === undefined || eff.max_attempts === ''
                 ? null
                 : parseInt(eff.max_attempts, 10);
-            const safeMaxAttempts = Number.isInteger(parsedMax) && parsedMax >= 1 ? Math.min(25, parsedMax) : null;
-            const solo = Math.min(5, Math.max(1, parseInt(eff.required_solo_solves ?? eff.required_passes, 10) || 1));
+            const safeMaxAttempts = Number.isInteger(parsedMax) && parsedMax >= 1 ? Math.min(100, parsedMax) : null;
+            const solo = Math.min(50, Math.max(1, parseInt(eff.required_solo_solves ?? eff.required_passes, 10) || 1));
             return {
                 ...cleanBlock,
                 id: block.id,
@@ -1187,7 +1366,7 @@ async function publishAssessment() {
                     on_solo_miss: eff.on_solo_miss || 'auto_hints',
                     safety_net_solo_attempts: eff.safety_net_solo_attempts === null || eff.safety_net_solo_attempts === undefined
                         ? null
-                        : Math.min(10, Math.max(1, parseInt(eff.safety_net_solo_attempts, 10) || 2)),
+                        : Math.min(50, Math.max(1, parseInt(eff.safety_net_solo_attempts, 10) || 2)),
                     max_attempts: safeMaxAttempts
                 }),
                 ...(block.topic.startsWith('reg_') && block.notation_style ? { notation_style: block.notation_style } : {}),
@@ -1263,7 +1442,7 @@ document.getElementById('builder-skill-search').addEventListener('input', filter
 document.getElementById('class-select').addEventListener('change', () => {
     clearBuilderError();
     setPolicyFromSelectedClass();
-    setAssignmentDefaultsUI(getClassAssignmentDefaults());
+    setAssignmentDefaultsUI(getClassAssignmentDefaults(), getClassDefaultPresetKey());
     applyDefaultBlockMode();
     if (document.getElementById('assessment-type').value === 'test_correction') {
         assessmentBlocks = [];
@@ -1277,19 +1456,6 @@ document.getElementById('assessment-type').addEventListener('change', () => {
     setTutorPermissionDefault();
     updateCorrectionFields();
     importParentExam();
-});
-[
-    'default-block-mode',
-    'default-hint-style',
-    'default-solo-solves',
-    'default-guided-credit-mode',
-    'default-guided-credit-pct',
-    'default-on-solo-miss',
-    'default-safety-net',
-    'default-max-attempts'
-].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener('change', () => applyDefaultBlockMode());
 });
 document.getElementById('correction-policy-select').addEventListener('change', updateCorrectionFields);
 document.getElementById('parent-exam-select').addEventListener('change', importParentExam);
@@ -1342,11 +1508,6 @@ async function initializeBuilder() {
         document.getElementById('test-time-limit').value = assessment.config?.time_limit_minutes ?? '';
         document.getElementById('correction-policy-select').value = assessment.config?.correction_policy || 'separate';
         document.getElementById('recovery-pct').value = assessment.config?.recovery_pct ?? 50;
-        if (assessment.config?.assignment_defaults) {
-            setAssignmentDefaultsUI(assessment.config.assignment_defaults);
-        } else {
-            syncAssignmentDefaultsVisibility();
-        }
         updateCorrectionFields();
         assessmentBlocks = Array.isArray(assessment.config?.blocks)
             ? assessment.config.blocks.map(block => {
@@ -1388,6 +1549,11 @@ async function initializeBuilder() {
             setAssessmentToolPolicy(restoredToolPolicy);
             document.getElementById('corrections-scope-select').value =
                 assessment.config?.corrections_scope || currentClasses.find(item => String(item.id) === classSelect.value)?.tool_policy?.corrections_scope || 'missed_steps';
+        }
+        if (assessment.config?.assignment_defaults) {
+            setAssignmentDefaultsUI(assessment.config.assignment_defaults);
+        } else {
+            setAssignmentDefaultsUI(getClassAssignmentDefaults(), getClassDefaultPresetKey());
         }
         renderBlocksList();
         if (assessment.type === 'test_correction' && assessment.parent_assessment_id && !assessmentBlocks.length) {

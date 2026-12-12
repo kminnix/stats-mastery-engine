@@ -42,6 +42,24 @@ MASTERY_PRESET: Dict[str, Any] = {
 }
 
 
+PRACTICE_PRESET: Dict[str, Any] = {
+    "mode": "all_hints",
+    "required_solo_solves": 1,
+    "guided_credit_mode": "percent",
+    "guided_credit_pct": 50,
+    "on_solo_miss": "auto_hints",
+    "safety_net_solo_attempts": None,
+    "max_attempts": None,
+    "guidance_mode": "walkthrough",
+}
+
+DEFAULT_ASSIGNMENT_PRESETS: Dict[str, Dict[str, Any]] = {
+    "guided_practice": dict(GUIDED_PRACTICE_PRESET),
+    "mastery": dict(MASTERY_PRESET),
+    "practice": dict(PRACTICE_PRESET),
+}
+
+
 def _int_or_none(value: Any, low: int, high: int) -> Optional[int]:
     if value is None or value == "" or isinstance(value, bool):
         return None
@@ -86,7 +104,7 @@ def resolve_assignment_defaults(
         ),
         base["required_solo_solves"],
         1,
-        5,
+        50,
     )
 
     credit_mode = overrides.get(
@@ -114,16 +132,16 @@ def resolve_assignment_defaults(
         on_solo_miss = base["on_solo_miss"]
 
     if "safety_net_solo_attempts" in overrides:
-        safety_net = _int_or_none(overrides.get("safety_net_solo_attempts"), 1, 10)
+        safety_net = _int_or_none(overrides.get("safety_net_solo_attempts"), 1, 50)
     elif "default_guided_safety_net" in policy:
-        safety_net = _int_or_none(policy.get("default_guided_safety_net"), 1, 10)
+        safety_net = _int_or_none(policy.get("default_guided_safety_net"), 1, 50)
     else:
         safety_net = base["safety_net_solo_attempts"]
 
     if "max_attempts" in overrides:
-        max_attempts = _int_or_none(overrides.get("max_attempts"), 1, 25)
+        max_attempts = _int_or_none(overrides.get("max_attempts"), 1, 100)
     elif "default_guided_max_attempts" in policy:
-        max_attempts = _int_or_none(policy.get("default_guided_max_attempts"), 1, 25)
+        max_attempts = _int_or_none(policy.get("default_guided_max_attempts"), 1, 100)
     else:
         max_attempts = base["max_attempts"]
 
@@ -152,7 +170,7 @@ def compute_guided_credit_pct(block_state: Dict[str, Any]) -> float:
         block_state.get("requiredSoloSolves", block_state.get("requiredPasses", block_state.get("required_solo_solves", 1))),
         1,
         1,
-        5,
+        50,
     )
     credit_mode = block_state.get("guidedCreditMode", block_state.get("guided_credit_mode"))
     if credit_mode == "none":
@@ -196,7 +214,7 @@ def compute_block_score_fraction(block_state: Dict[str, Any]) -> float:
             block_state.get("requiredSoloSolves", block_state.get("requiredPasses", 1)),
             1,
             1,
-            5,
+            50,
         )
         guided_frac = compute_guided_credit_pct(block_state) / 100.0
         solo_frac = min(1.0, float(clean_passes) / float(required_solo))
@@ -257,7 +275,7 @@ def compute_draft_live_progress(
                 b_state.get("requiredSoloSolves", b_state.get("requiredPasses", 1)),
                 1,
                 1,
-                5,
+                50,
             )
             summaries.append({
                 "index": idx + 1,
@@ -273,8 +291,8 @@ def compute_draft_live_progress(
                 "clean_passes": max(0, _clamp_int(b_state.get("cleanPassesCount", 0), 0, 0, 100)),
                 "required_solo": required_solo,
                 "solo_attempts": max(0, _clamp_int(b_state.get("soloAttemptsCount", b_state.get("attemptsCount", 0)), 0, 0, 500)),
-                "safety_net_solo_attempts": _int_or_none(b_state.get("safetyNetSoloAttempts"), 1, 10),
-                "max_attempts": _int_or_none(b_state.get("maxAttempts"), 1, 25),
+                "safety_net_solo_attempts": _int_or_none(b_state.get("safetyNetSoloAttempts"), 1, 50),
+                "max_attempts": _int_or_none(b_state.get("maxAttempts"), 1, 100),
                 "correct_count": max(0, _clamp_int(b_state.get("correctCount", 0), 0, 0, 50)),
                 "count": max(1, _clamp_int(b_state.get("count", 1), 1, 1, 50)),
             })
