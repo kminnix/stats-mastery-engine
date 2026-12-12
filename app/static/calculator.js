@@ -28,6 +28,7 @@ function suppressMathLiveIcons() {
         window.mathVirtualKeyboard.visible = false;
     }
     const mf = getMathField();
+    if (mf) window.configureMathFieldClipboard?.(mf);
     if (mf && mf.shadowRoot) {
         mf.mathVirtualKeyboardPolicy = "manual";
         const badElements = mf.shadowRoot.querySelectorAll(

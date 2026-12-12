@@ -1,4 +1,4 @@
-﻿document.addEventListener('wheel', window.preventNumberInputWheel, { passive: false });
+document.addEventListener('wheel', window.preventNumberInputWheel, { passive: false });
 
 const STORAGE_KEY = 'qederam_state_v1';
 const ACTIVE_SESSION_KEY = 'qederam_active_session_v1';
@@ -187,6 +187,9 @@ function getTaskProblemContext(taskState = activeTaskState, questionIndex = task
 }
 
 function normalizeQuestionPaste(text) {
+    if (typeof window.stripMathClipboardDelimiters === 'function') {
+        return window.stripMathClipboardDelimiters(text).trim();
+    }
     let value = String(text || '').trim();
     if (value.startsWith('$$') && value.endsWith('$$')) {
         value = value.slice(2, -2).trim();
@@ -195,11 +198,13 @@ function normalizeQuestionPaste(text) {
 }
 
 document.addEventListener('paste', event => {
+    if (event.defaultPrevented) return;
     const target = event.target;
     if (!(target instanceof HTMLElement) ||
         !target.matches(
-            '#answer-input, .frq-text-input, .stage-input-row input, ' +
-            '.stage-input-row textarea, .stage-input-row math-field, #multi-stage-panel math-field'
+            '#answer-input, .frq-text-input, [data-frq-number], #frq-mathfield, ' +
+            '.stage-input-row input, .stage-input-row textarea, .stage-input-row math-field, ' +
+            '#multi-stage-panel math-field, #floating-stats-window input, #floating-stats-window textarea'
         )) {
         return;
     }

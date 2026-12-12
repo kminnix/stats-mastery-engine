@@ -254,3 +254,126 @@ assert.equal(global.document.getElementById('dist-n').value, '8');
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_calculator_to_stats_clipboard_strips_math_delimiters():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js not available")
+
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+
+const docListeners = {};
+class FakeHTMLElement {
+    constructor(tagName, type = '') {
+        this.tagName = tagName;
+        this.type = type;
+        this.value = '';
+        this.selectionStart = 0;
+        this.selectionEnd = 0;
+        this.dataset = {};
+        this.listeners = {};
+        this.events = [];
+    }
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+    dispatchEvent(ev) { this.events.push(ev.type); }
+    setRangeText(text, start, end) {
+        this.value = this.value.slice(0, start) + text + this.value.slice(end);
+        this.selectionStart = this.selectionEnd = start + text.length;
+    }
+}
+class FakeHTMLInputElement extends FakeHTMLElement {
+    constructor(type = 'text') { super('INPUT', type); }
+}
+class FakeHTMLTextAreaElement extends FakeHTMLElement {
+    constructor() { super('TEXTAREA'); }
+}
+
+global.HTMLElement = FakeHTMLElement;
+global.HTMLInputElement = FakeHTMLInputElement;
+global.HTMLTextAreaElement = FakeHTMLTextAreaElement;
+global.Event = function(type) { this.type = type; };
+global.ResizeObserver = class { observe() {} };
+global.window = {
+    innerWidth: 1024,
+    innerHeight: 768,
+    addEventListener() {},
+    dispatchEvent() {},
+};
+const mathFields = [];
+const calcMf = new FakeHTMLElement('MATH-FIELD');
+calcMf.selection = { ranges: [[0, 5]] };
+calcMf.getValue = () => '$$ 47.25 $$';
+mathFields.push(calcMf);
+
+global.document = {
+    body: { classList: { contains: () => false } },
+    documentElement: { clientWidth: 1024, style: { setProperty() {} } },
+    getElementById: () => null,
+    querySelectorAll: sel => sel === 'math-field' ? mathFields : [],
+    addEventListener: (ev, fn) => { (docListeners[ev] ||= []).push(fn); },
+};
+
+eval(fs.readFileSync('app/static/dock_manager.js', 'utf8'));
+
+// 1. Delimiter stripping helper handles $$, \( \), \[ \] without harming prices or multi-block text
+assert.strictEqual(window.stripMathClipboardDelimiters('$$ 47.25 $$'), '47.25');
+assert.strictEqual(window.stripMathClipboardDelimiters('$$47.25$$'), '47.25');
+assert.strictEqual(window.stripMathClipboardDelimiters('\\( 47.25 \\)'), '47.25');
+assert.strictEqual(window.stripMathClipboardDelimiters('\\[ -1.96 \\]'), '-1.96');
+assert.strictEqual(window.stripMathClipboardDelimiters('$47.25'), '$47.25');
+assert.strictEqual(window.stripMathClipboardDelimiters('$$a$$ + $$b$$'), '$$a$$ + $$b$$');
+assert.strictEqual(window.stripMathClipboardDelimiters('47.25'), '47.25');
+
+// 2. DOMContentLoaded wires MathLive onExport & copy/cut on math-field elements
+(docListeners['DOMContentLoaded'] || []).forEach(fn => fn());
+assert.strictEqual(typeof calcMf.onExport, 'function');
+assert.strictEqual(calcMf.onExport(calcMf, '$$ 47.25 $$'), '47.25');
+assert.strictEqual(calcMf.onExport(calcMf, '47.25'), '47.25');
+const copied = {};
+(calcMf.listeners['copy'] || []).forEach(fn => fn({
+    clipboardData: { setData: (k, v) => { copied[k] = v; } }
+}));
+assert.strictEqual(copied['text/plain'], '47.25');
+
+// 3. Universal paste handler strips $$ 47.25 $$ into Stats & Graphing text and number inputs
+const statsExpectedInput = new FakeHTMLInputElement('text');
+let prevented = false;
+(docListeners['paste'] || []).forEach(fn => fn({
+    defaultPrevented: prevented,
+    target: statsExpectedInput,
+    clipboardData: { getData: () => '$$ 47.25 $$' },
+    preventDefault: () => { prevented = true; },
+}));
+assert.strictEqual(prevented, true);
+assert.strictEqual(statsExpectedInput.value, '47.25');
+assert(statsExpectedInput.events.includes('input'));
+
+const statsNumInput = new FakeHTMLInputElement('number');
+let numPrevented = false;
+(docListeners['paste'] || []).forEach(fn => fn({
+    defaultPrevented: numPrevented,
+    target: statsNumInput,
+    clipboardData: { getData: () => '$$ 47.25 $$' },
+    preventDefault: () => { numPrevented = true; },
+}));
+assert.strictEqual(numPrevented, true);
+assert.strictEqual(statsNumInput.value, '47.25');
+assert(statsNumInput.events.includes('input'));
+
+// 4. Plain text paste is not needlessly intercepted
+const plainInput = new FakeHTMLInputElement('text');
+let plainPrevented = false;
+(docListeners['paste'] || []).forEach(fn => fn({
+    defaultPrevented: plainPrevented,
+    target: plainInput,
+    clipboardData: { getData: () => '47.25' },
+    preventDefault: () => { plainPrevented = true; },
+}));
+assert.strictEqual(plainPrevented, false);
+"""
+    result = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, f"Clipboard test failed:\n{result.stdout}\n{result.stderr}"
+

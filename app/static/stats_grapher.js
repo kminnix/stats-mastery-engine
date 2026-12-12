@@ -223,16 +223,22 @@
             q1, q3, iqr: q1 === null ? null : q3 - q1, sorted };
     }
 
+    function cleanPastedMathText(text) {
+        return typeof window.stripMathClipboardDelimiters === 'function'
+            ? window.stripMathClipboardDelimiters(text)
+            : String(text || '');
+    }
+
     function parsePastedGrid(event) {
-        const text = event.clipboardData?.getData('text/plain') || '';
+        const text = cleanPastedMathText(event.clipboardData?.getData('text/plain') || '');
         if (!/[\t,\n]|\s{2,}/.test(text)) return null;
         const lines = text.replace(/\r\n?/g, '\n').split('\n');
         while (lines.length && !lines[lines.length - 1]) lines.pop();
-        return lines.map(line => line.split(/\t|,| {2,}/).map(value => value.trim()));
+        return lines.map(line => line.split(/\t|,| {2,}/).map(value => cleanPastedMathText(value).trim()));
     }
 
     function parseSingleLineValues(text) {
-        const value = String(text).trim();
+        const value = cleanPastedMathText(text).trim();
         if (!value || /[\r\n\t]/.test(value) || !/[,\s]/.test(value)) return null;
         const values = value.split(/[,\s]+/).filter(Boolean);
         return values.length > 1 ? values : null;

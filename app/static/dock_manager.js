@@ -1,13 +1,127 @@
+window.stripMathClipboardDelimiters = function stripMathClipboardDelimiters(text) {
+    const raw = String(text ?? '');
+    const trimmed = raw.trim();
+    if (trimmed.length >= 4) {
+        if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && !trimmed.slice(2, -2).includes('$$')) {
+            return trimmed.slice(2, -2).trim();
+        }
+        if (trimmed.startsWith('\\(') && trimmed.endsWith('\\)') && !trimmed.slice(2, -2).includes('\\)')) {
+            return trimmed.slice(2, -2).trim();
+        }
+        if (trimmed.startsWith('\\[') && trimmed.endsWith('\\]') && !trimmed.slice(2, -2).includes('\\]')) {
+            return trimmed.slice(2, -2).trim();
+        }
+    }
+    return raw;
+};
+
+window.configureMathFieldClipboard = function configureMathFieldClipboard(mf) {
+    if (!mf || mf.dataset?.plainClipboardBound === 'true') return;
+    if (mf.dataset) mf.dataset.plainClipboardBound = 'true';
+    // Override MathLive's default `$$ ... $$` export wrapper so Ctrl+C copies plain text/LaTeX.
+    mf.onExport = (_from, latex) => window.stripMathClipboardDelimiters(latex);
+    const sanitizeCopyEvent = event => {
+        if (!event.clipboardData) return;
+        let selected = '';
+        try {
+            if (typeof mf.getValue === 'function') {
+                selected = mf.selection
+                    ? mf.getValue(mf.selection, 'latex')
+                    : mf.getValue('latex');
+            }
+        } catch (_err) {
+            selected = '';
+        }
+        if (!selected) return;
+        const cleaned = window.stripMathClipboardDelimiters(selected);
+        event.clipboardData.setData('text/plain', cleaned);
+    };
+    if (typeof mf.addEventListener === 'function') {
+        mf.addEventListener('copy', sanitizeCopyEvent);
+        mf.addEventListener('cut', sanitizeCopyEvent);
+    }
+};
+
 window.preventNumberInputWheel = event => {
     const input = event.target;
-    if (input instanceof HTMLInputElement && input.type === 'number' && input === document.activeElement) {
+    if (typeof HTMLInputElement !== 'undefined' && input instanceof HTMLInputElement && input.type === 'number' && input === document.activeElement) {
         event.preventDefault();
     }
 };
 
-if (document.body.classList.contains('stats-standalone') || document.body.classList.contains('calculator-standalone')) {
+if (document.body?.classList?.contains('stats-standalone') || document.body?.classList?.contains('calculator-standalone')) {
     document.addEventListener('wheel', window.preventNumberInputWheel, { passive: false });
 }
+
+if (typeof document.addEventListener === 'function') {
+    const configureAllMathFields = (root = document) => {
+        if (typeof root?.querySelectorAll !== 'function') return;
+        root.querySelectorAll('math-field').forEach(mf => window.configureMathFieldClipboard(mf));
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+        configureAllMathFields(document);
+        if (typeof customElements !== 'undefined' && typeof customElements.whenDefined === 'function') {
+            customElements.whenDefined('math-field').then(() => configureAllMathFields(document)).catch(() => {});
+        }
+        if (typeof MutationObserver === 'function' && document.body) {
+            new MutationObserver(mutations => {
+                for (const m of mutations) {
+                    m.addedNodes?.forEach(node => {
+                        if (node?.nodeType !== 1) return;
+                        if (node.tagName === 'MATH-FIELD') window.configureMathFieldClipboard(node);
+                        else if (typeof node.querySelectorAll === 'function') configureAllMathFields(node);
+                    });
+                }
+            }).observe(document.body, { childList: true, subtree: true });
+        }
+    });
+
+    // Defense-in-depth paste sanitizer across ALL inputs, textareas, and math-fields
+    // (covers Stats & Plots, Inference, Distributions, pop-out tools, Calculator, FRQ, and Coach).
+    document.addEventListener('paste', event => {
+        if (event.defaultPrevented) return;
+        const target = event.target;
+        if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return;
+        const isTextInput = typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement;
+        const isTextarea = typeof HTMLTextAreaElement !== 'undefined' && target instanceof HTMLTextAreaElement;
+        const isMathField = target.tagName === 'MATH-FIELD';
+        if (!isTextInput && !isTextarea && !isMathField) return;
+        if (isTextInput && ['checkbox', 'radio', 'file', 'button', 'submit', 'reset', 'hidden'].includes(target.type)) {
+            return;
+        }
+        const pastedText = event.clipboardData?.getData('text/plain');
+        if (typeof pastedText !== 'string') return;
+        const normalizedText = window.stripMathClipboardDelimiters(pastedText);
+        if (normalizedText === pastedText) return;
+
+        event.preventDefault();
+        if (isTextarea) {
+            target.setRangeText(
+                normalizedText,
+                target.selectionStart || 0,
+                target.selectionEnd || 0,
+                'end',
+            );
+        } else if (isTextInput) {
+            if (['text', 'search', 'url', 'tel', 'password'].includes(target.type)) {
+                target.setRangeText(
+                    normalizedText,
+                    target.selectionStart || 0,
+                    target.selectionEnd || 0,
+                    'end',
+                );
+            } else {
+                target.value = normalizedText;
+            }
+        } else if (typeof target.executeCommand === 'function') {
+            target.executeCommand(['insert', normalizedText]);
+            return;
+        }
+        target.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+}
+
 
 window.dockManager = (() => {
     const slots = { left: [], right: [], bottom: [] };
