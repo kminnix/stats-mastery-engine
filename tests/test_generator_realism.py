@@ -94,12 +94,19 @@ def test_chi_square_generators_balance_reject_and_fail_to_reject():
             generate_chi_square_homogeneity,
         ):
             rejects = 0
+            small_count_seen = False
+            adequate_count_seen = False
             trials = 120
             for _ in range(trials):
                 problem = generator()
-                assert problem["metadata"]["minimum_expected_count"] >= 5
+                metadata = problem["metadata"]
+                small_count = metadata["minimum_expected_count"] < 5
+                assert small_count == ("expected_counts" in metadata["conditions_violations"])
+                small_count_seen |= small_count
+                adequate_count_seen |= not small_count
                 if problem["metadata"]["expected_decision"] == "reject H0":
                     rejects += 1
+            assert small_count_seen and adequate_count_seen, f"{generator.__name__} should generate both count cases"
             assert 25 <= rejects <= 95, f"{generator.__name__} unbalanced reject count: {rejects}/{trials}"
     finally:
         random.setstate(state)
