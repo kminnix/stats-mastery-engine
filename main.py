@@ -64,6 +64,7 @@ from app.engine.assessment_grading import (
     sanitize_draft_for_student_test,
     sanitize_problem_for_student_test,
 )
+from app.engine.assignment_progress import compute_draft_live_progress
 from app.engine.step_slicer import (
     SINGLE_STEP_TOPICS,
     generate_single_step,
@@ -240,6 +241,14 @@ class ToolPolicy(BaseModel):
     default_test_guidance_mode: Literal["independent", "fading", "walkthrough"] = "independent"
     default_test_submission_mode: Literal["whole_question", "step_by_step"] = "whole_question"
     default_test_reveal_after_exhausted: bool = False
+    default_assignment_mode: Literal["all_hints", "scaffold", "no_hints", "mastery"] = "scaffold"
+    default_guided_required_solo: int = Field(default=1, ge=1, le=5)
+    default_guided_credit_mode: Literal["percent", "equal_share", "none"] = "percent"
+    default_guided_credit_pct: int = Field(default=50, ge=0, le=100)
+    default_guided_on_solo_miss: Literal["auto_hints", "student_choice"] = "auto_hints"
+    default_guided_safety_net: Optional[int] = Field(default=2, ge=1, le=10)
+    default_guided_max_attempts: Optional[int] = Field(default=None, ge=1, le=25)
+    default_assignment_guidance_mode: Literal["walkthrough", "fading", "independent"] = "fading"
 
 class ClassSettingsPayload(BaseModel):
     default_notation: Optional[Literal["ab", "b0b1"]] = None
@@ -2495,6 +2504,7 @@ async def get_teacher_assessment_in_progress(assessment_id: str, authorization: 
             current_idx = 1
         if questions:
             current_idx = max(1, min(len(questions), current_idx))
+        progress = compute_draft_live_progress(task, state)
         drafts_out.append({
             "student_id": row["student_id"],
             "student_name": profile_names.get(row["student_id"], "Unknown Student"),
@@ -2504,6 +2514,10 @@ async def get_teacher_assessment_in_progress(assessment_id: str, authorization: 
             "current_index": current_idx,
             "total_questions": len(questions),
             "completed_count": completed_count,
+            "live_score": progress["live_score"],
+            "completed_blocks": progress["completed_blocks"],
+            "total_blocks": progress["total_blocks"],
+            "block_summaries": progress["block_summaries"],
             "timer": compute_assessment_timer(task, state),
             "questions": questions,
         })
@@ -3133,9 +3147,24 @@ def _get_student_tasks(db: Client, student_id: str):
         if identifier
     })
 
-    # 3. Get existing student submission statuses
+    # 3. Get existing student submission statuses and active drafts
     sub_res = db.table("assessment_submissions").select("*").eq("student_id", student_id).in_("assessment_id", assessment_ids).execute()
     submission_map = {s["assessment_id"]: s for s in (sub_res.data or [])}
+
+    draft_map: Dict[str, Dict[str, Any]] = {}
+    try:
+        draft_res = (
+            db.table("assessment_drafts")
+            .select("assessment_id, reset_version, state, updated_at")
+            .eq("student_id", student_id)
+            .in_("assessment_id", assessment_ids)
+            .execute()
+        )
+        for d in (draft_res.data or []):
+            if d.get("assessment_id"):
+                draft_map[d["assessment_id"]] = d
+    except Exception:
+        draft_map = {}
 
     # 4. Assemble student task view
     task_list = []
@@ -3143,6 +3172,27 @@ def _get_student_tasks(db: Client, student_id: str):
         sub = submission_map.get(a["id"])
         student_config = dict(a.get("config") or {})
         student_config.pop("access_code", None)
+        status = (sub.get("status") or "not_started") if sub else "not_started"
+        score = sub.get("score") if sub else None
+        in_progress = False
+        completed_blocks = None
+        total_blocks = None
+
+        draft = draft_map.get(a["id"])
+        expected_reset = (a.get("config") or {}).get("_submission_reset_version")
+        if (
+            draft is not None
+            and draft.get("reset_version") == expected_reset
+            and status not in ("submitted", "completed")
+        ):
+            status = "in_progress"
+            in_progress = True
+            if a.get("type") != "test":
+                progress = compute_draft_live_progress(a, draft.get("state"))
+                score = progress["live_score"]
+                completed_blocks = progress["completed_blocks"]
+                total_blocks = progress["total_blocks"]
+
         task = {
             "assessment_id": a["id"],
             "title": a["title"],
@@ -3156,8 +3206,11 @@ def _get_student_tasks(db: Client, student_id: str):
             "requires_access_code": a["requires_access_code"],
             "access_unlocked": a["access_unlocked"],
             "parent_assessment_id": a.get("parent_assessment_id"),
-            "status": (sub.get("status") or "not_started") if sub else "not_started",
-            "score": sub.get("score") if sub else None
+            "status": status,
+            "score": score,
+            "in_progress": in_progress,
+            "completed_blocks": completed_blocks,
+            "total_blocks": total_blocks,
         }
         parent_id = a.get("parent_assessment_id")
         if a["type"] == "test_correction" and parent_id:

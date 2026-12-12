@@ -13,6 +13,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from supabase import Client
 
+from app.engine.assignment_progress import compute_draft_live_progress
+
 router = APIRouter()
 
 
@@ -43,6 +45,7 @@ def _gradebook_data(db: Client, class_id: str) -> Dict[str, Any]:
         .execute()
     )
     assessments = assess_res.data or []
+    assess_by_id = {a["id"]: a for a in assessments}
     for assessment in assessments:
         policy = _main()._correction_policy(assessment.get("config") or {})[0] if assessment.get("type") == "test_correction" else "separate"
         assessment["counts_towards_average"] = policy == "separate"
@@ -78,8 +81,56 @@ def _gradebook_data(db: Client, class_id: str) -> Dict[str, Any]:
             grades.setdefault(submission["student_id"], {})[submission["assessment_id"]] = {
                 "score": score,
                 "status": status,
+                "in_progress": False,
                 "auto_exempt": isinstance(submission.get("details"), dict) and submission["details"].get("auto_exempt") is True,
             }
+
+        # Merge live in-progress drafts so teachers see real-time assignment scores & test status
+        try:
+            draft_res = (
+                db.table("assessment_drafts")
+                .select("assessment_id, student_id, reset_version, state, updated_at")
+                .in_("assessment_id", assessment_ids)
+                .in_("student_id", student_ids)
+                .execute()
+            )
+            draft_rows = draft_res.data or []
+        except Exception:
+            draft_rows = []
+
+        for draft in draft_rows:
+            a_id = draft.get("assessment_id")
+            s_id = draft.get("student_id")
+            assessment = assess_by_id.get(a_id)
+            if not assessment or not s_id:
+                continue
+            expected_reset = (assessment.get("config") or {}).get("_submission_reset_version")
+            if draft.get("reset_version") != expected_reset:
+                continue
+            existing = grades.get(s_id, {}).get(a_id)
+            if existing and existing.get("status") in ("completed", "submitted") and existing.get("score") is not None:
+                existing["has_draft"] = True
+                continue
+            state = draft.get("state") if isinstance(draft.get("state"), dict) else {}
+            if assessment.get("type") == "test":
+                grades.setdefault(s_id, {})[a_id] = {
+                    "score": None,
+                    "status": "in_progress",
+                    "in_progress": True,
+                    "auto_exempt": False,
+                    "updated_at": draft.get("updated_at"),
+                }
+            else:
+                progress = compute_draft_live_progress(assessment, state)
+                grades.setdefault(s_id, {})[a_id] = {
+                    "score": float(progress["live_score"]),
+                    "status": "in_progress",
+                    "in_progress": True,
+                    "auto_exempt": False,
+                    "completed_blocks": progress["completed_blocks"],
+                    "total_blocks": progress["total_blocks"],
+                    "updated_at": draft.get("updated_at"),
+                }
 
     active_ids = set(assessment_ids)
     for student_grades in grades.values():

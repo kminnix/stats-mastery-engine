@@ -459,15 +459,26 @@
             const status = task.status || 'not_started';
             const statusBadge = document.createElement('span');
             statusBadge.className = `status-badge status-${status}`;
-            statusBadge.textContent = status === 'submitted' && task.score !== null && task.score !== undefined
-                ? `Submitted · ${task.score}%`
-                : status.replace('_', ' ');
+            if (status === 'submitted' && task.score !== null && task.score !== undefined) {
+                statusBadge.textContent = `Submitted · ${task.score}%`;
+            } else if (status === 'in_progress') {
+                statusBadge.style.cssText = 'background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;';
+                statusBadge.textContent = task.score !== null && task.score !== undefined
+                    ? `In Progress · ${task.score}%`
+                    : 'In Progress';
+            } else {
+                statusBadge.textContent = status.replace('_', ' ');
+            }
             const button = document.createElement('button');
             button.className = 'btn-primary';
             button.style.cssText = 'padding: 6px 14px; font-size: 0.85rem;';
             button.textContent = status === 'preview'
                 ? 'Preview'
-                : status === 'not_started' ? 'Start' : 'Continue';
+                : status === 'not_started'
+                    ? 'Start'
+                    : status === 'in_progress'
+                        ? 'Resume'
+                        : 'Continue';
             if (type === 'test_correction' && (task.perfect_on_parent || task.parent_submission_missing || task.correction_error)) {
                 button.disabled = true;
                 if (task.parent_submission_missing) metadata.textContent += ' • Submit the original assessment first.';

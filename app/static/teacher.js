@@ -1050,6 +1050,121 @@ async function updateClassAssessmentDefaults() {
     }
 }
 
+function syncClassAssignmentDefaultsUI(activeClass) {
+    const modeEl = document.getElementById('policy-assignment-mode');
+    const guidanceEl = document.getElementById('policy-assignment-guidance');
+    const soloEl = document.getElementById('policy-guided-solo-count');
+    const creditModeEl = document.getElementById('policy-guided-credit-mode');
+    const creditPctEl = document.getElementById('policy-guided-credit-pct');
+    const onMissEl = document.getElementById('policy-guided-on-miss');
+    const safetyEl = document.getElementById('policy-guided-safety-net');
+    const maxEl = document.getElementById('policy-guided-max-attempts');
+    const guidedWrap = document.getElementById('policy-guided-options');
+    const disabled = !activeClass || pendingToolPolicySaves.has(String(activeClass.id));
+    const tp = activeClass?.tool_policy || {};
+    const rawMode = tp.default_assignment_mode || 'scaffold';
+    const normMode = rawMode === 'mastery' ? 'scaffold' : rawMode;
+    const creditMode = tp.default_guided_credit_mode || 'percent';
+
+    if (modeEl) { modeEl.disabled = disabled; modeEl.value = normMode; }
+    if (guidanceEl) { guidanceEl.disabled = disabled; guidanceEl.value = tp.default_assignment_guidance_mode || 'fading'; }
+    if (soloEl) { soloEl.disabled = disabled; soloEl.value = String(tp.default_guided_required_solo ?? 1); }
+    if (creditModeEl) { creditModeEl.disabled = disabled; creditModeEl.value = creditMode; }
+    if (creditPctEl) {
+        creditPctEl.disabled = disabled || creditMode !== 'percent';
+        creditPctEl.style.display = creditMode === 'percent' ? 'block' : 'none';
+        creditPctEl.value = String(tp.default_guided_credit_pct ?? 50);
+    }
+    if (onMissEl) { onMissEl.disabled = disabled; onMissEl.value = tp.default_guided_on_solo_miss || 'auto_hints'; }
+    if (safetyEl) {
+        safetyEl.disabled = disabled;
+        const safetyVal = tp.default_guided_safety_net === undefined ? 2 : tp.default_guided_safety_net;
+        safetyEl.value = safetyVal === null ? 'none' : String(safetyVal);
+    }
+    if (maxEl) {
+        maxEl.disabled = disabled;
+        maxEl.value = tp.default_guided_max_attempts ? String(tp.default_guided_max_attempts) : '';
+    }
+    if (guidedWrap) {
+        guidedWrap.style.display = normMode === 'scaffold' ? 'grid' : 'none';
+    }
+    document.querySelectorAll('#class-settings-view .preset-pill-btn').forEach(btn => {
+        btn.disabled = disabled;
+    });
+}
+
+async function applyClassAssignmentPreset(presetName) {
+    const activeClass = getActiveClass();
+    if (!activeClass) return;
+    const isMastery = presetName === 'mastery';
+    const modeEl = document.getElementById('policy-assignment-mode');
+    const soloEl = document.getElementById('policy-guided-solo-count');
+    const creditModeEl = document.getElementById('policy-guided-credit-mode');
+    const creditPctEl = document.getElementById('policy-guided-credit-pct');
+    const onMissEl = document.getElementById('policy-guided-on-miss');
+    const safetyEl = document.getElementById('policy-guided-safety-net');
+    const maxEl = document.getElementById('policy-guided-max-attempts');
+    if (modeEl) modeEl.value = 'scaffold';
+    if (soloEl) soloEl.value = isMastery ? '2' : '1';
+    if (creditModeEl) creditModeEl.value = isMastery ? 'equal_share' : 'percent';
+    if (creditPctEl) creditPctEl.value = isMastery ? '33' : '50';
+    if (onMissEl) onMissEl.value = isMastery ? 'student_choice' : 'auto_hints';
+    if (safetyEl) safetyEl.value = isMastery ? 'none' : '2';
+    if (maxEl) maxEl.value = '';
+    await updateClassAssignmentDefaults();
+}
+
+async function updateClassAssignmentDefaults() {
+    const activeClass = getActiveClass();
+    if (!activeClass) return;
+    const id = String(activeClass.id);
+    if (pendingToolPolicySaves.has(id)) return;
+    const previous = activeClass.tool_policy || {};
+    const mode = document.getElementById('policy-assignment-mode')?.value || 'scaffold';
+    const creditMode = document.getElementById('policy-guided-credit-mode')?.value || 'percent';
+    const rawPct = parseInt(document.getElementById('policy-guided-credit-pct')?.value, 10);
+    const creditPct = Number.isInteger(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 50;
+    const rawSafety = document.getElementById('policy-guided-safety-net')?.value || '2';
+    const safetyNet = rawSafety === 'none' ? null : Math.min(10, Math.max(1, parseInt(rawSafety, 10) || 2));
+    const rawMax = (document.getElementById('policy-guided-max-attempts')?.value || '').trim();
+    const parsedMax = rawMax === '' ? null : Math.min(25, Math.max(1, parseInt(rawMax, 10) || 1));
+    const soloCount = Math.min(5, Math.max(1, parseInt(document.getElementById('policy-guided-solo-count')?.value, 10) || 1));
+
+    const policy = {
+        ...previous,
+        default_assignment_mode: mode,
+        default_assignment_guidance_mode: document.getElementById('policy-assignment-guidance')?.value || 'fading',
+        default_guided_required_solo: soloCount,
+        default_guided_credit_mode: creditMode,
+        default_guided_credit_pct: creditPct,
+        default_guided_on_solo_miss: document.getElementById('policy-guided-on-miss')?.value || 'auto_hints',
+        default_guided_safety_net: safetyNet,
+        default_guided_max_attempts: parsedMax
+    };
+    pendingToolPolicySaves.add(id);
+    syncClassAssignmentDefaultsUI(activeClass);
+    try {
+        const response = await fetch(`/api/teacher/classes/${encodeURIComponent(id)}/settings`, {
+            method: 'PATCH', headers: getAuthHeaders(), body: JSON.stringify({ tool_policy: policy })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Could not save assignment defaults.');
+        activeClass.tool_policy = result.tool_policy;
+        if (getActiveClass()?.id === activeClass.id) {
+            const statusEl = document.getElementById('class-settings-status');
+            if (statusEl) {
+                statusEl.style.display = 'flex';
+                setTimeout(() => { statusEl.style.display = 'none'; }, 2500);
+            }
+        }
+    } catch (error) {
+        window.showToast?.(error.message || 'Could not save assignment defaults.', { type: 'error' });
+    } finally {
+        pendingToolPolicySaves.delete(id);
+        syncClassAssignmentDefaultsUI(getActiveClass());
+    }
+}
+
 function showSettingsFeedback(message, isError = false) {
     const feedback = document.getElementById('settings-feedback');
     feedback.textContent = message;
@@ -1068,6 +1183,7 @@ function loadClassSettingsPanel() {
             input.disabled = true;
             input.checked = true;
         });
+        syncClassAssignmentDefaultsUI(null);
         syncClassAssessmentDefaultsUI(null);
         if (statusEl) statusEl.style.display = 'none';
         return;
@@ -1080,6 +1196,7 @@ function loadClassSettingsPanel() {
         input.disabled = pendingToolPolicySaves.has(String(activeClass.id));
         input.checked = activeClass.tool_policy?.[input.dataset.tool] !== false;
     });
+    syncClassAssignmentDefaultsUI(activeClass);
     syncClassAssessmentDefaultsUI(activeClass);
 
     if (statusEl) statusEl.style.display = 'none';
@@ -1772,18 +1889,44 @@ function renderGradebook(gradebook) {
                 const cell = document.createElement('td');
                 const grade = grades[student.id]?.[assessment.id];
                 const score = grade?.score;
+                const isInProgress = Boolean(grade?.in_progress || grade?.status === 'in_progress');
+                const liveUrl = `/teacher/assessments/${encodeURIComponent(assessment.id)}/live?student_id=${encodeURIComponent(student.id)}`;
+
                 if (score !== null && score !== undefined && Number.isFinite(Number(score))) {
                     const numericScore = Number(score);
                     if (assessment.counts_towards_average !== false) studentScores.push(numericScore);
                     classTotals[index].sum += numericScore;
                     classTotals[index].count += 1;
-                    const scoreBadge = document.createElement('span');
-                    scoreBadge.className = 'badge-streak';
-                    scoreBadge.textContent = `${numericScore}%${grade?.auto_exempt ? ' (Exempt)' : ''}`;
-                    if (grade?.original_score !== undefined) {
-                        scoreBadge.title = `Original score: ${grade.original_score}%; adjusted by corrections`;
+
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = `gradebook-score-btn${isInProgress ? ' is-inprogress' : ''}`;
+                    btn.innerHTML = isInProgress
+                        ? `<span>${numericScore}%</span><span class="gradebook-score-sub">In Progress</span>`
+                        : `<span>${numericScore}%${grade?.auto_exempt ? ' (Exempt)' : ''}</span>`;
+                    const details = [];
+                    if (isInProgress) {
+                        if (Number.isFinite(Number(grade?.total_blocks)) && Number(grade.total_blocks) > 0) {
+                            details.push(`${grade.completed_blocks || 0}/${grade.total_blocks} blocks complete`);
+                        }
+                        details.push('Click to view live progress & help remotely');
+                    } else {
+                        if (grade?.original_score !== undefined) {
+                            details.push(`Original score: ${grade.original_score}%; adjusted by corrections`);
+                        }
+                        details.push('Click to inspect submission & live view');
                     }
-                    cell.appendChild(scoreBadge);
+                    btn.title = details.join(' · ');
+                    btn.addEventListener('click', () => window.open(liveUrl, '_blank', 'noopener'));
+                    cell.appendChild(btn);
+                } else if (isInProgress) {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'gradebook-score-btn is-test-live';
+                    btn.textContent = 'In Progress';
+                    btn.title = 'Student is currently working — click to view live progress';
+                    btn.addEventListener('click', () => window.open(liveUrl, '_blank', 'noopener'));
+                    cell.appendChild(btn);
                 } else {
                     const missing = document.createElement('span');
                     missing.style.color = '#cbd5e1';

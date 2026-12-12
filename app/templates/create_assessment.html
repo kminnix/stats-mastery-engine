@@ -152,21 +152,43 @@
             font-weight: 700;
             white-space: nowrap;
         }
-        .mode-badge-scaffold { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
+        .mode-badge-scaffold { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
         .mode-badge-mastery { background: #e2e8f0; border-color: #cbd5e1; color: #1e293b; }
         .mode-badge-test { background: #f1f5f9; color: #334155; }
-        .block-actions { display: flex; gap: 4px; }
+        .mode-badge-custom { background: #fef3c7; border-color: #fcd34d; color: #92400e; }
+        .block-actions { display: flex; gap: 4px; align-items: center; }
         .block-actions button { padding: 4px 8px; }
-        .problem-block-controls { margin-top: 10px; }
-        .problem-block-controls label { color: #475569; font-size: 0.85rem; }
-        .problem-block-controls input, .problem-block-controls select { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; font: inherit; }
-        .problem-block-controls input[type="number"] { width: 58px; text-align: center; }
-        .loop-indicator { display: inline-block; margin-top: 9px; padding: 4px 8px; border-radius: 9999px; background: #f1f5f9; color: #475569; font-size: 0.78rem; }
+        .block-customize-btn { font-size: 0.8rem; font-weight: 600; }
+        .block-customize-btn.is-open, .block-customize-btn.is-custom { border-color: #3b82f6; color: #1d4ed8; background: #eff6ff; }
+        .block-summary-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.82rem; color: #475569; }
+        .block-summary-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 9999px; background: #f8fafc; border: 1px solid #e2e8f0; color: #334155; font-size: 0.78rem; }
+        .block-custom-drawer { margin-top: 10px; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; display: grid; gap: 10px; }
+        .block-custom-drawer-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.82rem; color: #475569; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
+        .problem-block-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
+        .problem-block-controls label { color: #475569; font-size: 0.84rem; display: inline-flex; align-items: center; gap: 5px; }
+        .problem-block-controls input, .problem-block-controls select { padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; font: inherit; font-size: 0.84rem; }
+        .problem-block-controls input[type="number"] { width: 64px; text-align: center; }
+        .loop-indicator { display: inline-block; margin-top: 4px; padding: 4px 8px; border-radius: 9999px; background: #eff6ff; color: #1e40af; font-size: 0.76rem; }
+        #assignment-progression-defaults {
+            margin: 10px 24px 0;
+            padding: 12px 16px;
+            border: 1px solid #cbd5e1;
+            border-radius: 10px;
+            background: #ffffff;
+        }
+        #assignment-progression-defaults legend { font-weight: 700; color: #1e293b; padding: 0 6px; font-size: 0.9rem; }
+        .defaults-preset-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+        .defaults-preset-btn { padding: 5px 11px; border-radius: 9999px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+        .defaults-preset-btn:hover { border-color: #2563eb; color: #1d4ed8; background: #eff6ff; }
+        .defaults-fields-grid { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; }
+        .defaults-field { display: flex; flex-direction: column; gap: 3px; }
+        .defaults-field label { font-size: 0.76rem; font-weight: 700; color: #475569; }
+        .defaults-field select, .defaults-field input { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; font: inherit; font-size: 0.84rem; }
         .builder-error { display: none; margin: 10px 24px 0; padding: 10px 12px; border-radius: 6px; background: #fee2e2; color: #991b1b; }
         @media (max-width: 1024px) {
             .builder-header { padding: 12px 18px; }
             .meta-bar { padding: 12px 18px; gap: 12px; }
-            #assessment-tool-policy { margin: 10px 18px 0; padding: 10px 14px; }
+            #assessment-tool-policy, #assignment-progression-defaults { margin: 10px 18px 0; padding: 10px 14px; }
             #builder-split-workspace { padding: 12px 18px 20px; gap: 16px; }
         }
         @media (max-width: 960px) {
@@ -174,7 +196,7 @@
             .builder-header > * { flex: auto; }
             .builder-header h2 { order: -1; flex-basis: 100%; }
             .meta-bar { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); padding: 12px 16px; }
-            #assessment-tool-policy { margin: 10px 16px 0; }
+            #assessment-tool-policy, #assignment-progression-defaults { margin: 10px 16px 0; }
             .builder-error { margin: 10px 16px 0; }
             #builder-split-workspace { grid-template-columns: 1fr; height: auto; min-height: 0; padding: 12px 16px 20px; }
             .builder-column { height: min(58vh, 520px); min-height: 360px; max-height: none; }
@@ -264,6 +286,75 @@
         <label><input type="checkbox" data-tool="allow_tutor"> Ask QeDe Ram</label>
         <label><input type="checkbox" data-tool="allow_popouts"> Allow Pop-Out Windows</label>
         <small>Defaults to the selected class; changes apply to this assessment.</small>
+    </fieldset>
+
+    <fieldset id="assignment-progression-defaults">
+        <legend>Assignment Mode &amp; Progression Defaults (Applies to All Uncustomized Blocks)</legend>
+        <div class="defaults-preset-row">
+            <span style="font-size: 0.78rem; font-weight: 700; color: #64748b;">Quick Presets:</span>
+            <button type="button" class="defaults-preset-btn" onclick="applyBuilderPreset('guided_practice')">📘 Guided Practice (1 solo · 50% guided · Safety Net 2)</button>
+            <button type="button" class="defaults-preset-btn" onclick="applyBuilderPreset('mastery')">🎯 Mastery (2 solo · Equal share · Student choice)</button>
+            <button type="button" class="defaults-preset-btn" onclick="applyBuilderPreset('practice')">✏️ Practice Only (Hints ON)</button>
+        </div>
+        <div class="defaults-fields-grid">
+            <div class="defaults-field">
+                <label for="default-block-mode">Default Mode</label>
+                <select id="default-block-mode">
+                    <option value="scaffold">🎓 Guided → Independent</option>
+                    <option value="all_hints">📘 Practice (Hints ON until solved)</option>
+                    <option value="no_hints">📝 Assessment Mode (No Hints)</option>
+                </select>
+            </div>
+            <div class="defaults-field">
+                <label for="default-hint-style">Hint Style</label>
+                <select id="default-hint-style">
+                    <option value="fading">Scaffolded Fading</option>
+                    <option value="walkthrough">Guided Walkthrough</option>
+                    <option value="independent">Minimal Hints</option>
+                </select>
+            </div>
+            <div class="defaults-field guided-default-only">
+                <label for="default-solo-solves">Solo Solves (X)</label>
+                <select id="default-solo-solves">
+                    <option value="1">1 Solo</option>
+                    <option value="2">2 Solo</option>
+                    <option value="3">3 Solo</option>
+                    <option value="4">4 Solo</option>
+                    <option value="5">5 Solo</option>
+                </select>
+            </div>
+            <div class="defaults-field guided-default-only">
+                <label for="default-guided-credit-mode">Guided Warm-Up Credit</label>
+                <div style="display: flex; gap: 6px; align-items: center;">
+                    <select id="default-guided-credit-mode">
+                        <option value="percent">Custom %</option>
+                        <option value="equal_share">Equal Share (1/(X+1))</option>
+                        <option value="none">0% (Solo only)</option>
+                    </select>
+                    <input id="default-guided-credit-pct" type="number" min="0" max="100" step="5" value="50" style="width: 62px; text-align: center;" aria-label="Guided warm-up credit percent">
+                </div>
+            </div>
+            <div class="defaults-field guided-default-only">
+                <label for="default-on-solo-miss">On Independent Miss</label>
+                <select id="default-on-solo-miss">
+                    <option value="auto_hints">Auto-Hints ON (Guided Refresh)</option>
+                    <option value="student_choice">Student Chooses (Hints On / Retry Solo)</option>
+                </select>
+            </div>
+            <div class="defaults-field guided-default-only">
+                <label for="default-safety-net">Safety Net (Auto-100%)</label>
+                <select id="default-safety-net">
+                    <option value="2">After 2 solo attempts → 100%</option>
+                    <option value="3">After 3 solo attempts → 100%</option>
+                    <option value="4">After 4 solo attempts → 100%</option>
+                    <option value="none">Off (Must solve X solo)</option>
+                </select>
+            </div>
+            <div class="defaults-field guided-default-only">
+                <label for="default-max-attempts">Hard Max Solo Attempts</label>
+                <input id="default-max-attempts" type="number" min="1" max="25" placeholder="Unlimited" style="width: 100px;">
+            </div>
+        </div>
     </fieldset>
     <div id="builder-error" class="builder-error" role="alert"></div>
     <section id="builder-split-workspace">

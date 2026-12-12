@@ -444,6 +444,67 @@
             #builder-blocks-list { min-height: 250px; }
             .assessment-builder-header { flex-wrap: wrap; }
         }
+        .gradebook-score-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            border: 1px solid #cbd5e1;
+            background: #f1f5f9;
+            color: #1e293b;
+            font-size: 0.82rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+            white-space: nowrap;
+        }
+        .gradebook-score-btn:hover {
+            border-color: #3b82f6;
+            box-shadow: 0 2px 6px rgba(59, 130, 246, 0.18);
+            transform: translateY(-1px);
+        }
+        .gradebook-score-btn.is-inprogress {
+            background: #eff6ff;
+            border-color: #93c5fd;
+            color: #1d4ed8;
+        }
+        .gradebook-score-btn.is-test-live {
+            background: #fffbeb;
+            border-color: #fcd34d;
+            color: #92400e;
+        }
+        .gradebook-score-sub {
+            font-size: 0.72rem;
+            font-weight: 600;
+            opacity: 0.85;
+        }
+        .preset-pill-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .preset-pill-btn {
+            padding: 7px 12px;
+            border-radius: 999px;
+            border: 1px solid #cbd5e1;
+            background: #fff;
+            color: #334155;
+            font-size: 0.84rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .preset-pill-btn:hover {
+            border-color: #2563eb;
+            color: #1d4ed8;
+            background: #eff6ff;
+        }
+        .settings-grid-2 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 12px;
+        }
     </style>
 </head>
 <body style="background: #f8fafc;">
@@ -648,7 +709,78 @@
                     </div>
                 </section>
 
-                <!-- Section 3: Default Assessment Behavior -->
+                <!-- Section 3: Default Assignment Progression (Unified Guided -> Independent) -->
+                <section style="padding: 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fafbfc;">
+                    <h3 style="margin: 0 0 8px; color: #334155; font-weight: 700;">🎓 Default Assignment Progression</h3>
+                    <p style="margin: 0 0 12px; color: #64748b; font-size: 0.9rem;">Set class-wide defaults for new Homework Assignments (each assignment and individual problem block can still override these when needed).</p>
+                    <div class="preset-pill-row">
+                        <button type="button" class="preset-pill-btn" onclick="applyClassAssignmentPreset('guided_practice')">📘 Guided Practice Preset (1 solo · 50% guided · Safety Net 2)</button>
+                        <button type="button" class="preset-pill-btn" onclick="applyClassAssignmentPreset('mastery')">🎯 Mastery Preset (2 solo · Equal share · Student choice)</button>
+                    </div>
+                    <div class="settings-grid-2">
+                        <div>
+                            <label for="policy-assignment-mode" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Default Mode:</label>
+                            <select id="policy-assignment-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                <option value="scaffold">🎓 Guided → Independent (Warm-Up + Solo)</option>
+                                <option value="all_hints">📘 Practice (Hints ON until solved)</option>
+                                <option value="no_hints">📝 Assessment Mode (No Hints)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="policy-assignment-guidance" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Hint Style (when hints are ON):</label>
+                            <select id="policy-assignment-guidance" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                <option value="fading">Scaffolded Fading</option>
+                                <option value="walkthrough">Guided Walkthrough</option>
+                                <option value="independent">Minimal Hints</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="policy-guided-options" class="settings-grid-2" style="margin-top: 12px;">
+                        <div>
+                            <label for="policy-guided-solo-count" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Solo Solves Required (X):</label>
+                            <select id="policy-guided-solo-count" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                <option value="1">1 Independent Solve</option>
+                                <option value="2">2 Independent Solves</option>
+                                <option value="3">3 Independent Solves</option>
+                                <option value="4">4 Independent Solves</option>
+                                <option value="5">5 Independent Solves</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="policy-guided-credit-mode" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Guided Warm-Up Credit:</label>
+                            <div style="display: flex; gap: 6px;">
+                                <select id="policy-guided-credit-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; flex: 1;">
+                                    <option value="percent">Custom % (e.g. 50%)</option>
+                                    <option value="equal_share">Equal Share (1 / (X+1))</option>
+                                    <option value="none">0% (Solo solves only)</option>
+                                </select>
+                                <input id="policy-guided-credit-pct" type="number" min="0" max="100" step="5" value="50" onchange="updateClassAssignmentDefaults()" aria-label="Guided warm-up credit percent" style="width: 72px; padding: 8px; border-radius: 6px; border: 1px solid #cbd5e1; text-align: center;">
+                            </div>
+                        </div>
+                        <div>
+                            <label for="policy-guided-on-miss" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">On Independent Miss:</label>
+                            <select id="policy-guided-on-miss" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                <option value="auto_hints">Auto-turn Hints ON (Guided Refresh)</option>
+                                <option value="student_choice">Student Chooses (Hints On or Retry Solo)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="policy-guided-safety-net" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Safety Net (Auto-100% Cap):</label>
+                            <select id="policy-guided-safety-net" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                <option value="2">After 2 solo attempts → 100%</option>
+                                <option value="3">After 3 solo attempts → 100%</option>
+                                <option value="4">After 4 solo attempts → 100%</option>
+                                <option value="none">Off (Must earn all X solo solves)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="policy-guided-max-attempts" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Hard Max Solo Attempts:</label>
+                            <input id="policy-guided-max-attempts" type="number" min="1" max="25" placeholder="Unlimited (default)" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%; box-sizing: border-box;">
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Section 4: Default Assessment Behavior -->
                 <section style="padding: 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fafbfc;">
                     <h3 style="margin: 0 0 12px; color: #334155; font-weight: 700;">📝 Default Assessment Behavior</h3>
                     <p style="margin: 0 0 12px; color: #64748b; font-size: 0.9rem;">Set default guidance and step-checking behavior when creating new Assessments for this class (you can override per block in the Assessment Builder).</p>

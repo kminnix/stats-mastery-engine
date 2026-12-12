@@ -280,6 +280,11 @@
         >
     </div>
 
+    <div id="focused-student-banner" style="display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 14px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; color: #1e3a8a; font-size: 0.88rem;">
+        <span id="focused-student-text">Showing selected student from Gradebook.</span>
+        <button type="button" class="btn-secondary btn-sm" onclick="clearFocusedStudent()">Show All Students</button>
+    </div>
+
     <div id="live-manage-status" role="status"></div>
 
     <section class="live-panel" id="results-live-section">
@@ -335,11 +340,37 @@
     let cachedDrafts = [];
     let cachedSubmissions = [];
     let serverDraftsAvailable = true;
-    let expandedStudentId = null;
+    let focusedStudentId = new URLSearchParams(window.location.search).get('student_id') || null;
+    let expandedStudentId = focusedStudentId;
     let openPreviewKeys = new Set();
     let autoRefreshTimer = null;
     let currentTimeLimitMinutes = null;
     const AUTO_REFRESH_MS = 15000;
+
+    function updateFocusedStudentBanner() {
+        const banner = document.getElementById('focused-student-banner');
+        const text = document.getElementById('focused-student-text');
+        if (!banner || !text) return;
+        if (!focusedStudentId) {
+            banner.style.display = 'none';
+            return;
+        }
+        const match = cachedDrafts.find(d => String(d.student_id) === String(focusedStudentId))
+            || cachedSubmissions.find(s => String(s.student_id) === String(focusedStudentId));
+        const name = match?.student_name || 'selected student';
+        text.textContent = `Viewing live progress for ${name} (opened from Gradebook).`;
+        banner.style.display = 'flex';
+    }
+
+    function clearFocusedStudent() {
+        focusedStudentId = null;
+        const url = new URL(window.location.href);
+        url.searchParams.delete('student_id');
+        window.history.replaceState({}, '', url.toString());
+        updateFocusedStudentBanner();
+        renderInProgressTable();
+        renderSubmittedTable();
+    }
 
     function formatRemainingClock(totalSeconds) {
         const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -467,13 +498,17 @@
             tbody.innerHTML = '<tr><td colspan="4" style="color: #92400e; background: #fffbeb; padding: 14px; text-align: left;">Server live drafts are not enabled in this database yet. Apply the <code>assessment_drafts</code> Supabase migrations to enable live student progress, question previews, and overrides.</td></tr>';
             return;
         }
+        updateFocusedStudentBanner();
         const query = getStudentFilterQuery();
-        const filtered = query
-            ? cachedDrafts.filter(d => String(d.student_name || '').toLowerCase().includes(query))
+        let filtered = focusedStudentId
+            ? cachedDrafts.filter(d => String(d.student_id) === String(focusedStudentId))
             : cachedDrafts;
+        if (query) {
+            filtered = filtered.filter(d => String(d.student_name || '').toLowerCase().includes(query));
+        }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="4" style="color: #94a3b8; padding: 20px;">${query ? 'No in-progress students match that filter.' : 'No students currently in progress.'}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="4" style="color: #94a3b8; padding: 20px;">${query || focusedStudentId ? 'No in-progress session for this student.' : 'No students currently in progress.'}</td></tr>`;
             return;
         }
 
@@ -488,7 +523,16 @@
                 : 1;
             const totalQ = Number(draft.total_questions || 0);
             const completedQ = Number(draft.completed_count || 0);
-            const pct = totalQ > 0 ? Math.min(100, Math.round((completedQ / totalQ) * 100)) : 0;
+            const hasLiveScore = currentItemType !== 'test' && Number.isFinite(Number(draft.live_score));
+            const pct = hasLiveScore
+                ? Math.min(100, Math.max(0, Math.round(Number(draft.live_score))))
+                : (totalQ > 0 ? Math.min(100, Math.round((completedQ / totalQ) * 100)) : 0);
+            const liveScorePill = hasLiveScore
+                ? `<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:999px;font-size:0.76rem;font-weight:700;margin-left:8px;white-space:nowrap;">Live: ${pct}%</span>`
+                : '';
+            const blockCountText = Number(draft.total_blocks || 0) > 0
+                ? `${draft.completed_blocks || 0} / ${draft.total_blocks} blocks`
+                : `${completedQ} / ${totalQ} completed`;
             const currentPill = totalQ > 0
                 ? `<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-size:0.76rem;font-weight:700;margin-left:8px;white-space:nowrap;">On Q${currentQNum}</span>`
                 : '';
@@ -507,7 +551,7 @@
                 <td class="col-left"><strong>${escapeHtml(draft.student_name || 'Unknown Student')}</strong></td>
                 <td>
                     <span class="progress-track-inline" aria-hidden="true"><span class="progress-fill-inline" style="width:${pct}%;"></span></span>
-                    <span>${completedQ} / ${totalQ} completed</span>${currentPill}${timerPill}
+                    <span>${escapeHtml(blockCountText)}</span>${liveScorePill}${currentPill}${timerPill}
                 </td>
                 <td>${escapeHtml(updatedText)}</td>
                 <td class="live-actions-cell"><div class="live-actions-group"></div></td>
@@ -521,6 +565,27 @@
             cell.className = 'col-left';
             cell.style.background = '#f8fafc';
             cell.style.padding = '12px 16px';
+
+            if (Array.isArray(draft.block_summaries) && draft.block_summaries.length > 0 && currentItemType !== 'test') {
+                const strip = document.createElement('div');
+                strip.style.cssText = 'display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;';
+                draft.block_summaries.forEach(b => {
+                    const chip = document.createElement('span');
+                    const bg = b.completed ? '#dcfce7' : (b.score_pct > 0 ? '#eff6ff' : '#f1f5f9');
+                    const fg = b.completed ? '#166534' : (b.score_pct > 0 ? '#1d4ed8' : '#475569');
+                    chip.style.cssText = `display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:0.78rem;font-weight:600;background:${bg};color:${fg};border:1px solid rgba(15,23,42,0.08);`;
+                    let detail = `${b.score_pct}%`;
+                    if (b.mode === 'scaffold' || b.mode === 'mastery') {
+                        const guidedTag = b.first_guided_passed ? 'Guided ✔' : 'Guided …';
+                        detail = `${guidedTag} · Solo ${b.clean_passes}/${b.required_solo} · ${b.score_pct}%`;
+                    } else if (b.mode === 'all_hints') {
+                        detail = `${b.correct_count}/${b.count} solved · ${b.score_pct}%`;
+                    }
+                    chip.textContent = `Block ${b.index}: ${b.title} (${detail})`;
+                    strip.appendChild(chip);
+                });
+                cell.appendChild(strip);
+            }
 
             const qTableWrap = document.createElement('div');
             qTableWrap.className = 'live-nested-table-wrap';
@@ -671,13 +736,17 @@
         document.getElementById('results-submission-count').textContent = String(cachedSubmissions.length);
 
         tbody.replaceChildren();
+        updateFocusedStudentBanner();
         const query = getStudentFilterQuery();
-        const filtered = query
-            ? cachedSubmissions.filter(s => String(s.student_name || '').toLowerCase().includes(query))
+        let filtered = focusedStudentId
+            ? cachedSubmissions.filter(s => String(s.student_id) === String(focusedStudentId))
             : cachedSubmissions;
+        if (query) {
+            filtered = filtered.filter(s => String(s.student_name || '').toLowerCase().includes(query));
+        }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="4" style="color: #94a3b8; padding: 20px;">${query ? 'No submitted students match that filter.' : 'No submissions yet.'}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="4" style="color: #94a3b8; padding: 20px;">${query || focusedStudentId ? 'No submitted result for this student.' : 'No submissions yet.'}</td></tr>`;
             return;
         }
 
@@ -698,7 +767,8 @@
             `;
 
             const drawer = document.createElement('tr');
-            drawer.hidden = true;
+            const autoOpen = Boolean(focusedStudentId && String(submission.student_id) === String(focusedStudentId));
+            drawer.hidden = !autoOpen;
             const cell = document.createElement('td');
             cell.colSpan = 4;
             cell.className = 'col-left';
@@ -726,8 +796,8 @@
             toggle.type = 'button';
             toggle.className = 'btn-secondary btn-sm';
             toggle.style.marginLeft = '10px';
-            toggle.textContent = 'View Breakdown ▾';
-            toggle.setAttribute('aria-expanded', 'false');
+            toggle.textContent = autoOpen ? 'Hide Breakdown ▴' : 'View Breakdown ▾';
+            toggle.setAttribute('aria-expanded', String(autoOpen));
             toggle.addEventListener('click', () => {
                 drawer.hidden = !drawer.hidden;
                 toggle.setAttribute('aria-expanded', String(!drawer.hidden));

@@ -1029,13 +1029,24 @@ function updateTaskRunnerUI() {
                 ? 'Full Missed Questions' : 'Missed Steps Only';
             badges.push(`<span class="badge">🩹 Test Corrections (${scopeLabel})</span>`);
         }
-        if (activeTaskState.blockMode === 'scaffold') {
-            badges.push(`<span class="badge" style="background: #e0f2fe; color: #0369a1;">🎓 Scaffolded (${getActiveGuidanceMode() === 'independent' ? 'Hints OFF' : 'Hints ON'})</span>`);
-        } else if (activeTaskState.blockMode === 'mastery') {
-            const attempt = Math.max(1, activeTaskState.masteryAttempts);
-            badges.push(`<span class="badge" style="background: #f3e8ff; color: #6b21a8;">🎯 Mastery Mode (Attempt ${attempt} of ${activeTaskState.maxMasteryAttempts} max) • [${getActiveGuidanceMode() === 'independent' ? 'Hints OFF' : 'Hints ON'}]</span>`);
+        const curBlockState = activeTaskState.blockStates?.[activeTaskState.currentBlockIndex];
+        if (activeTaskState.taskType !== 'test' && activeTaskState.blockStates?.length) {
+            const prog = computeAssignmentProgress(activeTaskState);
+            badges.push(`<span class="badge" id="assignment-live-score-badge" style="background: #dcfce7; color: #166534; font-weight: 700;">Score: ${prog.liveScore}%</span>`);
+        }
+        if (activeTaskState.blockMode === 'scaffold' || activeTaskState.blockMode === 'mastery') {
+            const isGuided = activeTaskState.currentPhase === 'guided';
+            const soloDone = curBlockState?.cleanPassesCount || 0;
+            const soloReq = curBlockState?.requiredSoloSolves || curBlockState?.requiredPasses || 1;
+            const maxCap = curBlockState?.maxAttempts ? ` · Max ${curBlockState.maxAttempts}` : '';
+            const phaseText = isGuided
+                ? 'Guided Warm-Up · Hints ON'
+                : `Independent (${soloDone}/${soloReq} solo${maxCap}) · Hints OFF`;
+            badges.push(`<span class="badge" style="background: #eff6ff; color: #1d4ed8;">🎓 Guided → Independent (${phaseText})</span>`);
         } else if (activeTaskState.blockMode === 'all_hints') {
-            badges.push(`<span class="badge" style="background: #dbeafe; color: #1e40af;">📘 Practice (Hints ${getActiveGuidanceMode() === 'independent' ? 'OFF' : 'ON'})</span>`);
+            const solved = curBlockState?.correctCount || 0;
+            const target = curBlockState?.count || 1;
+            badges.push(`<span class="badge" style="background: #dbeafe; color: #1e40af;">📘 Practice (${solved}/${target} solved · Hints ON)</span>`);
         }
         modeBadges.innerHTML = badges.join('');
         const item = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
@@ -1347,19 +1358,21 @@ function showTaskAdvanceButton() {
         const nextBlock = activeTaskState.blockStates.some((item, index) =>
             index !== activeTaskState.currentBlockIndex && !item.completed
         );
-        let label = activeTaskState.taskType === 'test' ? 'Submit Assessment' : 'Review & Submit Assessment 🏁';
-        if (currentQuestion?.maxAttemptsReached) label = 'Next Block →';
-        else if (blockState?.mode === 'mastery' && blockState.phase === 'guided' && blockState.attemptsCount > 1) {
-            label = 'Try Guided Practice Again →';
-        } else if (blockState?.mode === 'mastery' && blockState.guidedPassed && !blockState.completed) {
-            label = `${blockState.cleanPassesCount ? 'Continue' : 'Start'} Unassisted Mastery Problem →`;
-        } else if (blockState?.mode === 'scaffold' && blockState.phase === 'independent' && !blockState.completed) {
-            label = 'Next Step: Independent Problem →';
-        } else if (blockState?.mode === 'scaffold' && blockState.phase === 'guided' && blockState.attemptsCount > 1) {
-            label = 'Try Guided Practice Again →';
+        let label = activeTaskState.taskType === 'test' ? 'Submit Assessment' : 'Finish Assignment 🏁';
+        if (currentQuestion?.maxAttemptsReached) label = nextBlock ? 'Continue to Next Block →' : 'Finish Assignment 🏁';
+        else if ((blockState?.mode === 'scaffold' || blockState?.mode === 'mastery') && !blockState.completed) {
+            if (blockState.phase === 'guided') {
+                label = 'Try Guided Problem (Hints ON) →';
+            } else {
+                label = blockState.cleanPassesCount > 0
+                    ? 'Next Independent Problem (Hints OFF) →'
+                    : 'Start Independent Problem (Hints OFF) →';
+            }
+        } else if (blockState?.mode === 'all_hints' && !blockState.completed) {
+            label = 'Try Another Practice Problem →';
         } else if (nextInBlock >= 0) label = 'Continue in This Block →';
         else if (nextBlock) label = 'Continue to Next Block →';
-        else if (activeTaskState.taskType !== 'test') label = 'Review & Submit Assessment 🏁';
+        else if (activeTaskState.taskType !== 'test') label = 'Finish Assignment 🏁';
         button.textContent = label;
     } else {
         button.textContent = currentQuestion?.maxAttemptsReached
@@ -1621,6 +1634,75 @@ async function submitTestPin(event) {
     }
 }
 
+function computeGuidedCreditPct(blockState) {
+    if (!blockState) return 50;
+    const reqSolo = Math.min(5, Math.max(1, parseInt(blockState.requiredSoloSolves ?? blockState.requiredPasses ?? 1, 10) || 1));
+    const creditMode = blockState.guidedCreditMode ?? blockState.guided_credit_mode;
+    if (creditMode === 'none') return 0;
+    if (creditMode === 'equal_share') return 100 / (reqSolo + 1);
+    if (creditMode === 'percent') {
+        const raw = Number(blockState.guidedCreditPct ?? blockState.guided_credit_pct ?? 50);
+        return Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 50;
+    }
+    return blockState.mode === 'mastery' ? (100 / (reqSolo + 1)) : 50;
+}
+
+function computeBlockScoreFraction(blockState) {
+    if (!blockState || typeof blockState !== 'object') return 0;
+    const mode = blockState.mode || 'scaffold';
+    if (mode === 'scaffold' || mode === 'mastery') {
+        if (blockState.completed && !blockState.maxAttemptsReached) return 1;
+        const firstGuided = Boolean(blockState.firstGuidedPassed ?? blockState.guidedPassed);
+        const cleanPasses = Math.max(0, Number(blockState.cleanPassesCount || 0));
+        if (!firstGuided && cleanPasses === 0) return 0;
+        const reqSolo = Math.min(5, Math.max(1, parseInt(blockState.requiredSoloSolves ?? blockState.requiredPasses ?? 1, 10) || 1));
+        const g = computeGuidedCreditPct(blockState) / 100;
+        const soloFrac = Math.min(1, cleanPasses / reqSolo);
+        return Math.max(0, Math.min(1, g + (1 - g) * soloFrac));
+    }
+    const count = Math.max(1, parseInt(blockState.count, 10) || 1);
+    if (mode === 'all_hints') {
+        if (blockState.completed) return 1;
+        const correct = Math.max(0, Number(blockState.correctCount ?? blockState.completedCount ?? 0));
+        return Math.max(0, Math.min(1, correct / count));
+    }
+    const earned = Number.isFinite(Number(blockState.earnedPoints))
+        ? Number(blockState.earnedPoints)
+        : Number(blockState.correctCount || 0);
+    return Math.max(0, Math.min(1, earned / count));
+}
+
+function computeAssignmentProgress(taskState) {
+    const blocks = taskState?.blockStates;
+    if (!Array.isArray(blocks) || !blocks.length) {
+        const responses = Array.isArray(taskState?.responses) ? taskState.responses : [];
+        const total = Math.max(Number(taskState?.totalQuestions || 0), responses.length, 1);
+        const earned = responses.reduce((sum, r) => sum + (Number.isFinite(r?.score) ? r.score : r?.correct ? 1 : 0), 0);
+        return {
+            liveScore: Math.max(0, Math.min(100, Math.round((earned / total) * 100))),
+            earnedWeight: earned,
+            totalWeight: total,
+            completedBlocks: 0,
+            totalBlocks: 0
+        };
+    }
+    let earnedWeight = 0;
+    let totalWeight = 0;
+    let completedBlocks = 0;
+    blocks.forEach(bs => {
+        if (!bs) return;
+        const weight = (bs.mode === 'scaffold' || bs.mode === 'mastery')
+            ? 1
+            : Math.max(1, parseInt(bs.count, 10) || 1);
+        const frac = computeBlockScoreFraction(bs);
+        totalWeight += weight;
+        earnedWeight += weight * frac;
+        if (bs.completed) completedBlocks += 1;
+    });
+    const liveScore = totalWeight > 0 ? Math.max(0, Math.min(100, Math.round((earnedWeight / totalWeight) * 100))) : 0;
+    return { liveScore, earnedWeight, totalWeight, completedBlocks, totalBlocks: blocks.length };
+}
+
 async function startStudentTask(task) {
     if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
         throw new Error('Exit or complete the active assessment before starting another task.');
@@ -1661,9 +1743,13 @@ async function startStudentTask(task) {
         ? task.missed_questions.map((question, index) => ({
             ...question,
             id: `correction-${index}`,
-            count: 2,
+            count: 1,
             mode: 'mastery',
-            required_passes: question.required_passes,
+            required_solo_solves: question.required_passes || 2,
+            required_passes: question.required_passes || 2,
+            guided_credit_mode: 'equal_share',
+            on_solo_miss: 'student_choice',
+            safety_net_solo_attempts: null,
             max_attempts: 6
         }))
         : Array.isArray(task.config?.blocks) ? task.config.blocks : null;
@@ -1700,20 +1786,12 @@ async function startStudentTask(task) {
             if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 50) {
                 throw new Error('This task contains an invalid question count.');
             }
-            const count = !isTest && block.mode === 'mastery'
-                ? 2
-                : !isTest && block.mode === 'scaffold' ? Math.max(2, parsedCount)
-                : parsedCount;
-            for (let index = 0; index < count; index += 1) {
-                let phase = 'standard';
-                let allowHints = block.mode === 'all_hints';
-                if (!isTest && block.mode === 'scaffold') {
-                    phase = index === 0 ? 'guided' : 'independent';
-                    allowHints = index === 0;
-                } else if (!isTest && block.mode === 'mastery') {
-                    phase = index === 0 ? 'guided' : 'independent';
-                    allowHints = index === 0;
-                }
+            const isGuidedIndependent = !isTest && (block.mode === 'scaffold' || block.mode === 'mastery');
+            // Guided -> Independent starts with 1 guided warm-up problem; independent problems unlock dynamically once passed!
+            const initialCount = isGuidedIndependent ? 1 : parsedCount;
+            for (let index = 0; index < initialCount; index += 1) {
+                const phase = isGuidedIndependent ? 'guided' : 'standard';
+                const allowHints = isGuidedIndependent ? true : block.mode === 'all_hints';
                 questionQueue.push({
                     topic: block.topic,
                     allow_hints: allowHints,
@@ -1811,37 +1889,65 @@ async function startStudentTask(task) {
         currentIndex: 1,
         correctCount: 0,
         earnedPoints: 0,
+        liveScore: 0,
         responses: [],
         selectedTopic,
         topics: assignedTopic ? [assignedTopic] : topics,
         questionQueue,
         blocks: taskBlocks,
-        blockStates: taskBlocks.map(block => ({
-            id: block.id,
-            mode: block.mode,
-            phase: block.mode === 'no_hints' ? 'independent' : 'guided',
-            guidedPassed: false,
-            cleanPassesCount: 0,
-            requiredPasses: Math.min(5, Math.max(1, parseInt(block.required_passes || block.required_clean_passes, 10) || 1)),
-            attemptsCount: 0,
-            shieldActive: false,
-            remediationStepTopic: null,
-            consecutiveStepMisses: {},
-            optionalMissedStepTopic: null,
-            maxAttempts: Math.min(15, Math.max(2, parseInt(block.max_attempts, 10) || 4)),
-            count: Math.max(1, parseInt(block.count, 10) || 1),
-            completedCount: 0,
-            completed: false,
-            cachedProblem: null,
-            cachedInputs: null
-        })),
+        blockStates: taskBlocks.map(block => {
+            const isLegacyMastery = block.mode === 'mastery';
+            const requiredSolo = Math.min(
+                5,
+                Math.max(1, parseInt(block.required_solo_solves ?? block.required_passes ?? block.required_clean_passes, 10) || (isLegacyMastery ? 2 : 1))
+            );
+            const rawMax = block.max_attempts;
+            const parsedMax = rawMax === null || rawMax === undefined || rawMax === ''
+                ? null
+                : parseInt(rawMax, 10);
+            const maxAttempts = Number.isInteger(parsedMax) && parsedMax >= 1 ? Math.min(25, parsedMax) : null;
+            const rawSafety = block.safety_net_solo_attempts;
+            const safetyNet = rawSafety === undefined
+                ? (isLegacyMastery ? null : 2)
+                : (rawSafety === null || rawSafety === '' ? null : Math.min(10, Math.max(1, parseInt(rawSafety, 10) || 2)));
+            return {
+                id: block.id,
+                topic: block.topic,
+                mode: block.mode,
+                phase: block.mode === 'no_hints' ? 'independent' : 'guided',
+                firstGuidedPassed: false,
+                guidedPassed: false,
+                cleanPassesCount: 0,
+                requiredSoloSolves: requiredSolo,
+                requiredPasses: requiredSolo,
+                guidedCreditMode: block.guided_credit_mode || (isLegacyMastery ? 'equal_share' : 'percent'),
+                guidedCreditPct: Number.isFinite(Number(block.guided_credit_pct)) ? Number(block.guided_credit_pct) : 50,
+                onSoloMiss: block.on_solo_miss || (isLegacyMastery ? 'student_choice' : 'auto_hints'),
+                safetyNetSoloAttempts: safetyNet,
+                soloAttemptsCount: 0,
+                attemptsCount: 0,
+                maxAttempts,
+                maxAttemptsReached: false,
+                shieldActive: false,
+                remediationStepTopic: null,
+                consecutiveStepMisses: {},
+                optionalMissedStepTopic: null,
+                count: Math.max(1, parseInt(block.count, 10) || 1),
+                correctCount: 0,
+                earnedPoints: 0,
+                completedCount: 0,
+                completed: false,
+                cachedProblem: null,
+                cachedInputs: null
+            };
+        }),
         currentBlockIndex: 0,
         currentBlockIdx: 0,
         currentBlock: null,
         currentBlockId: null,
         blockMode: null,
         masteryAttempts: 0,
-        maxMasteryAttempts: 4,
+        maxMasteryAttempts: null,
         currentPhase: 'guided',
         blockProgress: { qInBlock: 0, phase: 'hint_on', failedUnassisted: false },
         previousTopic: state.selectedTopic,
@@ -2682,6 +2788,12 @@ async function completeStudentTask() {
         ? activeTaskState.earnedPoints
         : activeTaskState.correctCount;
     let score = responseCount ? Math.round((earnedPoints / responseCount) * 100) : 0;
+    if (activeTaskState.taskType !== 'test' && Array.isArray(activeTaskState.blockStates) && activeTaskState.blockStates.length > 0) {
+        const progress = computeAssignmentProgress(activeTaskState);
+        score = progress.liveScore;
+        earnedPoints = progress.earnedWeight;
+        responseCount = progress.totalWeight || activeTaskState.blockStates.length;
+    }
     if (supabaseClient && currentUser && !activeTaskState.isPreview) {
         activeTaskState.isSubmitting = true;
         try {
@@ -6872,119 +6984,177 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
             activeTaskState.questionsState.splice(activeTaskState.currentIndex, 0, ...questions.map(() => null));
         };
 
-        if (blockState.mode !== 'mastery' || completedQuestion.phase === 'independent') {
-            blockState.attemptsCount += 1;
-        }
-        activeTaskState.blockProgress.failedUnassisted = completedQuestion.allow_hints === false && !isSuccess;
-        if (blockState.mode === 'scaffold') {
-            if (completedQuestion.phase === 'guided') {
-                blockState.guidedPassed = true;
-                blockState.phase = 'independent';
-                feedback.innerHTML += ' Guided step complete! Now solve a fresh problem independently without hints.';
-            } else if (isSuccess) {
-                blockState.completed = true;
-                feedback.innerHTML += ' Scaffolded block complete.';
-                discardRemainingBlockQuestions();
-            } else {
-                blockState.phase = 'guided';
-                blockState.guidedPassed = false;
-                feedback.innerHTML += ' Review the derivation, then try guided practice again.';
-                discardRemainingBlockQuestions();
-                insertBlockQuestions([makeQuestion('guided', true), makeQuestion('independent', false)]);
-            }
-        } else if (blockState.mode === 'mastery') {
-            blockState.consecutiveStepMisses = blockState.consecutiveStepMisses || {};
+        if (blockState.mode === 'scaffold' || blockState.mode === 'mastery') {
             const totalSteps = currentProblem.steps?.length || 1;
-            const passed = questionScore >= (totalSteps >= 3 ? 0.8 : 1);
+            const passed = Boolean(isSuccess) || (totalSteps >= 3 && questionScore >= 0.8);
+            const reqSolo = Math.min(5, Math.max(1, parseInt(blockState.requiredSoloSolves ?? blockState.requiredPasses ?? 1, 10) || 1));
+            const safetyNet = blockState.safetyNetSoloAttempts ?? null;
+            const maxCap = blockState.maxAttempts ?? null;
+            const onSoloMiss = blockState.onSoloMiss || (blockState.mode === 'mastery' ? 'student_choice' : 'auto_hints');
+
             activeTaskState.blockProgress.failedUnassisted = completedQuestion.phase === 'independent' && !passed;
-            const missedSteps = missedMasterySteps(completedQuestion);
+
             if (completedQuestion.phase === 'guided') {
-                blockState.guidedPassed = true;
-                blockState.phase = 'independent';
-                feedback.innerHTML += ' Guided step complete. Continue with an unassisted mastery problem.';
-            } else if (completedQuestion.phase === 'remediation') {
-                blockState.phase = 'independent';
-                blockState.remediationStepTopic = null;
-                feedback.innerHTML += ' Remediation complete. Continue with a fresh unassisted problem.';
-            } else if (passed) {
-                blockState.cleanPassesCount += 1;
-                blockState.shieldActive = true;
-                blockState.consecutiveStepMisses = {};
-                if (totalSteps >= 3 && questionScore < 1) {
-                    feedback.innerHTML += ` ✔ Mastery Pass Earned (${currentStepAttemptStates.filter(step => step.firstAttemptCorrect).length}/${totalSteps} steps)!`;
-                    blockState.optionalMissedStepTopic = missedSteps[0]?.topic || null;
-                }
-                if (blockState.cleanPassesCount >= blockState.requiredPasses) {
-                    blockState.completed = true;
-                    feedback.innerHTML += ' 🎯 Mastery block complete with the required unassisted passes.';
-                    discardRemainingBlockQuestions();
-                } else if (blockState.attemptsCount >= blockState.maxAttempts) {
-                    blockState.completed = true;
-                    if (questionState) questionState.maxAttemptsReached = true;
-                    feedback.innerHTML += ' <strong>⚠️ Max Attempts Reached for this Topic.</strong> Move on to the next section or review with your teacher.';
-                    discardRemainingBlockQuestions();
-                } else {
+                if (isSuccess) {
+                    blockState.firstGuidedPassed = true;
+                    blockState.guidedPassed = true;
                     blockState.phase = 'independent';
-                    feedback.innerHTML += ` Clean pass ${blockState.cleanPassesCount} of ${blockState.requiredPasses}! Keep going.`;
+                    const blockPct = Math.round(computeBlockScoreFraction(blockState) * 100);
+                    feedback.innerHTML += ` Guided warm-up complete (${blockPct}% earned)! Now solve an independent problem with hints OFF.`;
                     discardRemainingBlockQuestions();
                     insertBlockQuestions([makeQuestion('independent', false)]);
+                } else {
+                    blockState.phase = 'guided';
+                    const blockPct = Math.round(computeBlockScoreFraction(blockState) * 100);
+                    feedback.innerHTML += ` Keep going (${blockPct}% earned) — solve one guided problem with hints ON before unlocking independent practice.`;
+                    discardRemainingBlockQuestions();
+                    insertBlockQuestions([makeQuestion('guided', true)]);
+                }
+            } else if (completedQuestion.phase === 'remediation') {
+                if (isSuccess) {
+                    blockState.phase = 'independent';
+                    blockState.remediationStepTopic = null;
+                    feedback.innerHTML += ' Guided refresh complete! Continue with a fresh independent problem.';
+                    discardRemainingBlockQuestions();
+                    insertBlockQuestions([makeQuestion('independent', false)]);
+                } else {
+                    blockState.phase = 'guided';
+                    feedback.innerHTML += ' Review the steps and solve one guided problem to return to independent practice.';
+                    discardRemainingBlockQuestions();
+                    insertBlockQuestions([makeQuestion('guided', true)]);
                 }
             } else {
-                const missedKeys = new Set(missedSteps.map(item => item.key));
-                Object.keys(blockState.consecutiveStepMisses).forEach(key => {
-                    if (!missedKeys.has(key)) delete blockState.consecutiveStepMisses[key];
-                });
-                missedSteps.forEach(item => {
-                    blockState.consecutiveStepMisses[item.key] = (blockState.consecutiveStepMisses[item.key] || 0) + 1;
-                });
-                const protectedPass = blockState.cleanPassesCount > 0 && blockState.shieldActive;
-                if (protectedPass) blockState.shieldActive = false;
-                else blockState.cleanPassesCount = Math.max(0, blockState.cleanPassesCount - 1);
-                blockState.phase = protectedPass || blockState.cleanPassesCount > 0 ? 'remediation' : 'guided';
-                if (blockState.attemptsCount >= blockState.maxAttempts) {
-                    blockState.completed = true;
-                    if (questionState) questionState.maxAttemptsReached = true;
-                    feedback.innerHTML = '<strong>⚠️ Max Attempts Reached for this Topic.</strong><br>You have completed the allowed attempts for this practice block. Move on to the next section or review with your teacher.';
-                    discardRemainingBlockQuestions();
-                } else {
-                    discardRemainingBlockQuestions();
-                    if (blockState.phase === 'remediation') {
-                        const drill = missedSteps[0];
-                        blockState.remediationStepTopic = drill.topic;
-                        feedback.innerHTML += protectedPass
-                            ? ' Second-chance shield used. Your passes are preserved; practice the missed step.'
-                            : ' One pass was stepped back. Practice the missed step before trying again.';
-                        insertBlockQuestions([makeQuestion('remediation', true, drill), makeQuestion('independent', false)]);
+                // Independent (Hint OFF) attempt
+                blockState.soloAttemptsCount = (blockState.soloAttemptsCount || 0) + 1;
+                blockState.attemptsCount = (blockState.attemptsCount || 0) + 1;
+
+                if (passed) {
+                    blockState.cleanPassesCount = (blockState.cleanPassesCount || 0) + 1;
+                    if (blockState.cleanPassesCount >= reqSolo) {
+                        blockState.completed = true;
+                        feedback.innerHTML += ' 🎯 Problem complete — 100% earned!';
+                        discardRemainingBlockQuestions();
+                    } else if (safetyNet !== null && blockState.soloAttemptsCount >= safetyNet) {
+                        blockState.completed = true;
+                        feedback.innerHTML += ' ✔ Safety-net solo attempts complete — 100% earned!';
+                        discardRemainingBlockQuestions();
+                    } else if (maxCap !== null && blockState.soloAttemptsCount >= maxCap) {
+                        blockState.completed = true;
+                        blockState.maxAttemptsReached = true;
+                        if (questionState) questionState.maxAttemptsReached = true;
+                        feedback.innerHTML += ' <strong>⚠️ Max Attempts Reached for this Topic.</strong> Your earned progress has been saved.';
+                        discardRemainingBlockQuestions();
                     } else {
-                        blockState.guidedPassed = false;
-                        feedback.innerHTML += ' Review the derivation, then return to guided practice.';
-                        insertBlockQuestions([makeQuestion('guided', true), makeQuestion('independent', false)]);
+                        blockState.phase = 'independent';
+                        const blockPct = Math.round(computeBlockScoreFraction(blockState) * 100);
+                        feedback.innerHTML += ` ✔ Solo solve ${blockState.cleanPassesCount} of ${reqSolo} (${blockPct}% earned)! Keep going.`;
+                        discardRemainingBlockQuestions();
+                        insertBlockQuestions([makeQuestion('independent', false)]);
+                    }
+                } else {
+                    // Missed independent attempt — keep earned solo passes (cumulative!)
+                    if (safetyNet !== null && blockState.soloAttemptsCount >= safetyNet) {
+                        blockState.completed = true;
+                        feedback.innerHTML += ' ✔ Independent safety-net attempts complete — 100% earned for persistence.';
+                        discardRemainingBlockQuestions();
+                    } else if (maxCap !== null && blockState.soloAttemptsCount >= maxCap) {
+                        blockState.completed = true;
+                        blockState.maxAttemptsReached = true;
+                        if (questionState) questionState.maxAttemptsReached = true;
+                        const blockPct = Math.round(computeBlockScoreFraction(blockState) * 100);
+                        feedback.innerHTML = `<strong>⚠️ Max Attempts Reached for this Topic (${blockPct}% earned).</strong><br>Move on to the next section or review with your teacher.`;
+                        discardRemainingBlockQuestions();
+                    } else if (onSoloMiss === 'student_choice') {
+                        blockState.phase = 'independent';
+                        const blockPct = Math.round(computeBlockScoreFraction(blockState) * 100);
+                        const passesNote = blockState.cleanPassesCount > 0
+                            ? ` Your ${blockState.cleanPassesCount}/${reqSolo} solo pass${blockState.cleanPassesCount === 1 ? '' : 'es'} stay saved (${blockPct}%).`
+                            : ` (${blockPct}% earned).`;
+                        feedback.innerHTML += `${passesNote} Choose how you'd like to continue:`;
+                        discardRemainingBlockQuestions();
+                        insertBlockQuestions([makeQuestion('independent', false)]);
+
+                        const choiceRow = document.createElement('div');
+                        choiceRow.className = 'solo-miss-choice-row';
+                        choiceRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;';
+
+                        const hintsBtn = document.createElement('button');
+                        hintsBtn.type = 'button';
+                        hintsBtn.className = 'btn-secondary solo-miss-choice-hints';
+                        hintsBtn.textContent = '💡 Turn Hints On (Guided Refresh)';
+                        hintsBtn.addEventListener('click', () => {
+                            const nextSlot = activeTaskState.questionQueue[activeTaskState.currentIndex];
+                            if (nextSlot && nextSlot.blockIndex === blockIndex) {
+                                nextSlot.phase = 'guided';
+                                nextSlot.allow_hints = true;
+                            }
+                            blockState.phase = 'guided';
+                            captureTaskQuestionState();
+                            if (supportsLiveTaskDraft()) saveTestDraftToServer();
+                            loadNextTaskQuestion();
+                        });
+
+                        const retryBtn = document.createElement('button');
+                        retryBtn.type = 'button';
+                        retryBtn.className = 'btn-primary solo-miss-choice-solo';
+                        retryBtn.textContent = '🔁 Try Again Without Hints';
+                        retryBtn.addEventListener('click', () => {
+                            const nextSlot = activeTaskState.questionQueue[activeTaskState.currentIndex];
+                            if (nextSlot && nextSlot.blockIndex === blockIndex) {
+                                nextSlot.phase = 'independent';
+                                nextSlot.allow_hints = false;
+                            }
+                            blockState.phase = 'independent';
+                            captureTaskQuestionState();
+                            if (supportsLiveTaskDraft()) saveTestDraftToServer();
+                            loadNextTaskQuestion();
+                        });
+
+                        choiceRow.append(hintsBtn, retryBtn);
+                        feedback.appendChild(choiceRow);
+                    } else {
+                        // auto_hints: turn hints back ON; must solve 1 guided problem before next independent attempt
+                        blockState.phase = 'guided';
+                        const blockPct = Math.round(computeBlockScoreFraction(blockState) * 100);
+                        feedback.innerHTML += ` Hints are back ON for a guided warm-up (${blockPct}% earned). Solve one guided problem to unlock your next independent attempt.`;
+                        discardRemainingBlockQuestions();
+                        insertBlockQuestions([makeQuestion('guided', true)]);
                     }
                 }
             }
-            if (completedQuestion.phase === 'independent' && passed && totalSteps >= 3 && questionScore < 1) {
-                missedSteps.forEach(step => {
-                    const button = document.createElement('button');
-                    button.type = 'button';
-                    button.className = 'btn-secondary optional-step-practice';
-                    button.dataset.topic = step.topic;
-                    button.dataset.key = step.key;
-                    button.dataset.fallback = String(step.fallback);
-                    button.textContent = `🔧 Practice: ${step.label} (Optional)`;
-                    feedback.appendChild(button);
-                });
+        } else if (blockState.mode === 'all_hints') {
+            blockState.attemptsCount = (blockState.attemptsCount || 0) + 1;
+            if (isSuccess) {
+                blockState.correctCount = (blockState.correctCount || 0) + 1;
+                blockState.completedCount = blockState.correctCount;
+                if (blockState.correctCount >= blockState.count) {
+                    blockState.completed = true;
+                    feedback.innerHTML += ' ✔ Practice block complete (100%)!';
+                    discardRemainingBlockQuestions();
+                } else {
+                    feedback.innerHTML += ` ✔ Solved ${blockState.correctCount} of ${blockState.count}!`;
+                }
+            } else {
+                feedback.innerHTML += ' Try a fresh practice problem with hints ON until you solve it cleanly!';
+                insertBlockQuestions([makeQuestion('standard', true)]);
             }
         } else {
-            blockState.completedCount += 1;
+            blockState.attemptsCount = (blockState.attemptsCount || 0) + 1;
+            blockState.completedCount = (blockState.completedCount || 0) + 1;
+            if (isSuccess) blockState.correctCount = (blockState.correctCount || 0) + 1;
+            blockState.earnedPoints = (blockState.earnedPoints || 0) + (Number.isFinite(questionScore) ? questionScore : isSuccess ? 1 : 0);
             if (blockState.completedCount >= blockState.count) blockState.completed = true;
         }
         activeTaskState.currentBlockIndex = blockIndex;
         activeTaskState.currentBlockIdx = blockIndex;
-        activeTaskState.masteryAttempts = blockState.attemptsCount + 1;
+        activeTaskState.masteryAttempts = (blockState.soloAttemptsCount || blockState.attemptsCount || 0) + 1;
         activeTaskState.maxMasteryAttempts = blockState.maxAttempts;
         activeTaskState.totalQuestions = activeTaskState.questionQueue.length;
     }
     activeTaskState.totalQuestions = activeTaskState.questionQueue.length;
+    if (activeTaskState.taskType !== 'test' && Array.isArray(activeTaskState.blockStates) && activeTaskState.blockStates.length) {
+        activeTaskState.liveScore = computeAssignmentProgress(activeTaskState).liveScore;
+    }
     if (questionState) {
         questionState.completed = true;
         questionState.correct = Boolean(isSuccess);
