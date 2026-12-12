@@ -1325,6 +1325,118 @@ def test_live_assignment_feed_and_remote_help(monkeypatch):
     assert "saved.taskType !== expectedTaskState.taskType" in app_js
 
 
+def test_chromebook_tablet_responsive_layout():
+    """Verify dock_manager.js reflow at 768px/1024px and key responsive layout rules."""
+    with open("app/static/style.css", encoding="utf-8-sig") as fh:
+        css = fh.read()
+    with open("app/templates/index.html", encoding="utf-8-sig") as fh:
+        index_html = fh.read()
+    with open("app/templates/teacher.html", encoding="utf-8-sig") as fh:
+        teacher_html = fh.read()
+    with open("app/templates/teacher_live.html", encoding="utf-8-sig") as fh:
+        live_html = fh.read()
+    with open("app/templates/create_assessment.html", encoding="utf-8-sig") as fh:
+        create_html = fh.read()
 
+    # Practice & dock responsive guards
+    assert "container-type: inline-size;" in css
+    assert "@container (max-width: 520px)" in css
+    assert "@container (max-width: 400px)" in css
+    assert "@media (max-width: 960px)" in css
+    assert "@media (max-width: 1024px)" in css
+    assert "@media (max-width: 768px)" in css
+    assert "bottom: calc(var(--bottom-dock-h, 230px) + 14px);" in css
+    assert 'class="task-nav-actions"' in index_html
 
+    # Teacher dashboard, Live & Results, and Assessment Builder responsive guards
+    assert "#gradebook-table th:first-child" in teacher_html
+    assert "position: sticky;" in teacher_html
+    assert 'class="panel-toolbar"' in teacher_html
+    assert ".live-nested-table-wrap" in live_html
+    assert "@media (max-width: 860px)" in live_html
+    assert "#assessment-tool-policy {" in create_html
+    assert "@media (max-width: 960px)" in create_html
 
+    # Execute dock_manager.js in Node at 768x640 (tablet / short Chromebook) and 1024x768
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js not available")
+
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+
+const rootProps = {};
+const listeners = {};
+const nodes = {};
+const makeNode = id => {
+    const props = {};
+    const node = {
+        id,
+        style: {
+            setProperty: (k, v) => { props[k] = v; },
+            removeProperty: k => { delete props[k]; },
+            _props: props,
+        },
+    };
+    nodes[id] = node;
+    return node;
+};
+makeNode('floating-stats-window');
+makeNode('floating-tables-window');
+makeNode('calc-dock');
+
+global.window = {
+    innerWidth: 768,
+    innerHeight: 640,
+    addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
+    dispatchEvent: () => {},
+};
+global.Event = function(name) { this.type = name; };
+global.ResizeObserver = class { observe() {} };
+global.document = {
+    body: { classList: { contains: () => false } },
+    documentElement: {
+        clientWidth: 768,
+        style: { setProperty: (k, v) => { rootProps[k] = v; } },
+    },
+    getElementById: id => nodes[id] || null,
+    addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
+};
+
+eval(fs.readFileSync('app/static/dock_manager.js', 'utf8'));
+window.dockManager.register('stats', () => {});
+window.dockManager.register('tables', () => {});
+window.dockManager.register('calc', () => {});
+
+// Initial DOMContentLoaded reflow clears unused dock widths to 0px (fixes Coach Drawer phantom offset)
+(listeners['DOMContentLoaded'] || []).forEach(fn => fn());
+assert.strictEqual(rootProps['--left-dock-w'], '0px');
+assert.strictEqual(rootProps['--right-dock-w'], '0px');
+assert.strictEqual(rootProps['--bottom-dock-h'], '0px');
+
+// 768px viewport with BOTH left and right docks keeps >= 395px for center problem card
+window.dockManager.set('tables', 'left');
+window.dockManager.set('stats', 'right');
+const leftW = parseFloat(rootProps['--left-dock-w']);
+const rightW = parseFloat(rootProps['--right-dock-w']);
+assert(768 - leftW - rightW >= 395, `Center width too narrow on 768px: ${768 - leftW - rightW}`);
+
+// Bottom calculator on a 640px-tall Chromebook stays capped at <= 60% of viewport height
+window.dockManager.set('calc', 'bottom');
+const bottomH = parseFloat(rootProps['--bottom-dock-h']);
+assert(bottomH >= 250 && bottomH <= 640 * 0.6 + 1, `Unexpected bottom dock height: ${bottomH}`);
+
+// 1024px Chromebook with single right dock gives full 340px dock and 684px for problem card
+window.dockManager.release('tables');
+window.dockManager.release('calc');
+window.innerWidth = 1024;
+window.innerHeight = 768;
+document.documentElement.clientWidth = 1024;
+window.dockManager.reflow();
+assert.strictEqual(parseFloat(rootProps['--right-dock-w']), 340);
+assert.strictEqual(parseFloat(rootProps['--left-dock-w']), 0);
+console.log('dock_manager responsive assertions passed');
+"""
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"Node dock_manager test failed:\n{res.stdout}\n{res.stderr}"

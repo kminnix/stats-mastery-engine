@@ -26,10 +26,10 @@ window.dockManager = (() => {
 
     function sideSpace() {
         const viewport = document.documentElement.clientWidth;
-        const center = slots.bottom.length
-            ? Math.min(320, viewport * 0.55)
-            : Math.min(160, viewport * 0.3);
-        return Math.max(0, viewport - center);
+        const minCenter = slots.bottom.length
+            ? Math.min(440, viewport * 0.55)
+            : Math.min(420, viewport * 0.52);
+        return Math.max(0, viewport - minCenter);
     }
 
     function reflow() {
@@ -45,11 +45,14 @@ window.dockManager = (() => {
         const root = document.documentElement.style;
         root.setProperty('--left-dock-w', `${left}px`);
         root.setProperty('--right-dock-w', `${right}px`);
+        const maxBottomFraction = window.innerHeight <= 760 ? 0.6 : 0.85;
         let dockHeight = slots.bottom.length
-            ? Math.min(bottomHeight, window.innerHeight * 0.85)
+            ? Math.min(bottomHeight, window.innerHeight * maxBottomFraction)
             : 0;
         if (slots.bottom.includes('calc')) {
-            dockHeight = Math.max(230, Math.min(420, dockHeight));
+            const minCalcH = window.innerHeight <= 760 ? 250 : 280;
+            const maxCalcH = Math.max(minCalcH, Math.min(420, window.innerHeight * maxBottomFraction));
+            dockHeight = Math.max(minCalcH, Math.min(maxCalcH, dockHeight));
         }
         root.setProperty('--bottom-dock-h', `${dockHeight}px`);
 
@@ -107,6 +110,7 @@ window.dockManager = (() => {
 
     window.addEventListener('resize', reflow);
     document.addEventListener('DOMContentLoaded', () => {
+        reflow();
         let lastWidth = document.documentElement.clientWidth;
         new ResizeObserver(() => {
             const width = document.documentElement.clientWidth;

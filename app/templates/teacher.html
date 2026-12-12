@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -376,8 +376,63 @@
             font-size: 0.8rem;
             font-weight: 600;
         }
+        #gradebook-table th:first-child,
+        #gradebook-table td:first-child {
+            position: sticky;
+            left: 0;
+            z-index: 2;
+            background: #ffffff;
+            box-shadow: 2px 0 4px rgba(15, 23, 42, 0.05);
+        }
+        #gradebook-table thead th:first-child,
+        #gradebook-table tfoot td:first-child,
+        #gradebook-table tfoot th:first-child {
+            background: #f8fafc;
+            z-index: 3;
+        }
+        #settings-view select {
+            display: block;
+            width: 100%;
+            max-width: 420px;
+            padding: 9px 10px;
+            margin: 6px 0 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            background: #fff;
+        }
+        #settings-view section > label {
+            display: block;
+            font-weight: 600;
+            color: #475569;
+        }
+        .panel-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px 12px;
+            margin-bottom: 12px;
+        }
+        .panel-toolbar-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px 10px;
+        }
+        @media (max-width: 1024px) {
+            .dashboard-container { padding: 16px 18px; }
+            .dashboard-header { padding: 14px 18px; margin-bottom: 18px; }
+            .view-nav { gap: 6px; }
+            .view-nav-btn { padding: 7px 12px; font-size: 0.88rem; }
+            .card-panel { padding: 18px; }
+            table.data-table { font-size: 0.88rem; }
+            table.data-table th, table.data-table td { padding: 8px 10px; }
+        }
         @media (max-width: 800px) {
-            .dashboard-container { padding: 16px; }
+            .dashboard-container { padding: 12px; }
+            .dashboard-header { padding: 12px 14px; }
+            .card-panel { padding: 14px; }
+            .class-bar button { margin-left: 0 !important; }
             #create-assessment-panel .modal-card { width: min(96vw, 680px); }
             #builder-split-workspace {
                 grid-template-columns: 1fr;
@@ -413,7 +468,7 @@
     <div id="dashboard-content" style="display: none;">
         <div class="class-bar">
             <label for="class-select" style="font-weight: 600; color: #334155;">Active Section:</label>
-            <select id="class-select" onchange="onClassSelected()" style="padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1;">
+            <select id="class-select" onchange="onClassSelected()" style="padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1; max-width: 100%;">
                 <option value="">Select a class...</option>
             </select>
 
@@ -438,7 +493,7 @@
 
         <!-- 1. Roster View -->
         <div id="roster-view" class="card-panel" style="display: none;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <div class="panel-toolbar">
                 <h2 id="roster-heading" style="margin: 0; font-size: 1.2rem; color: #1e293b;">Class Roster</h2>
                 <button class="btn-secondary" onclick="refreshRoster()" style="font-size: 0.85rem; padding: 6px 12px;">↻ Refresh Roster</button>
             </div>
@@ -494,9 +549,9 @@
 
         <!-- 2. Assignments & Tests View -->
         <div id="assess-view" class="card-panel" style="display: none;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <div class="panel-toolbar">
                 <h2 style="margin: 0; font-size: 1.2rem; color: #1e293b;">Assigned Tasks &amp; Exams</h2>
-                <div style="display: flex; align-items: center; gap: 12px;">
+                <div class="panel-toolbar-actions">
                     <div class="filter-pills">
                         <button id="filter-active-tasks-btn" class="btn-pill active" onclick="setTaskArchiveFilter(false)">Active</button>
                         <button id="filter-archived-tasks-btn" class="btn-pill" onclick="setTaskArchiveFilter(true)">🗑 Trash / Archived</button>
@@ -530,9 +585,9 @@
         </div>
 
         <div id="gradebook-view" class="card-panel" style="display: block;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <div class="panel-toolbar">
                 <h2 style="margin: 0; font-size: 1.2rem; color: #1e293b;">Assignment Gradebook</h2>
-                <div style="display: flex; gap: 8px;">
+                <div class="panel-toolbar-actions">
                     <button class="btn-secondary" onclick="loadGradebook()" style="font-size: 0.85rem; padding: 6px 12px;">↻ Refresh Gradebook</button>
                     <button class="btn-secondary" onclick="exportGradebookCSV()" style="font-size: 0.85rem; padding: 6px 12px;">📥 Export CSV</button>
                     <button class="btn-secondary" type="button" onclick="chooseCanvasTemplate()" style="font-size: 0.85rem; padding: 6px 12px;">Export for Canvas (CSV)</button>

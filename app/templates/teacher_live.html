@@ -210,6 +210,39 @@
             padding: 14px 18px;
             margin-bottom: 16px;
         }
+        .live-nested-table-wrap {
+            overflow-x: auto;
+            max-width: 100%;
+        }
+        .live-actions-group {
+            display: inline-flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            align-items: center;
+            gap: 6px;
+        }
+        .q-actions-group {
+            display: inline-flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 6px;
+        }
+        @media (max-width: 1024px) {
+            .live-page-wrap { padding: 14px 16px 36px; }
+            .live-topbar { padding: 12px 16px; gap: 10px; }
+            .live-title-group h1 { font-size: 1.12rem; }
+            .live-panel { padding: 14px 16px; }
+            .data-table { font-size: 0.86rem; }
+            .data-table th, .data-table td { padding: 8px 9px; }
+        }
+        @media (max-width: 860px) {
+            .live-topbar { position: static; }
+            .live-search-input { width: 100%; min-width: 0; }
+            .live-panel { padding: 12px; }
+            .progress-track-inline { width: 60px; margin-right: 6px; }
+            .data-table th, .data-table td { padding: 7px 7px; }
+        }
     </style>
 </head>
 <body>
@@ -477,7 +510,7 @@
                     <span>${completedQ} / ${totalQ} completed</span>${currentPill}${timerPill}
                 </td>
                 <td>${escapeHtml(updatedText)}</td>
-                <td class="live-actions-cell" style="white-space: nowrap;"></td>
+                <td class="live-actions-cell"><div class="live-actions-group"></div></td>
             `;
 
             const drawer = document.createElement('tr');
@@ -489,6 +522,8 @@
             cell.style.background = '#f8fafc';
             cell.style.padding = '12px 16px';
 
+            const qTableWrap = document.createElement('div');
+            qTableWrap.className = 'live-nested-table-wrap';
             const qTable = document.createElement('table');
             qTable.style.width = '100%';
             qTable.style.borderCollapse = 'collapse';
@@ -524,7 +559,7 @@
                     <td style="padding: 8px;"><strong>Q${q.q_num}</strong>: ${escapeHtml(q.title || q.topic || 'Question')}${extraTags.join('')}</td>
                     <td style="padding: 8px;"><span style="background:${stInfo.bg};color:${stInfo.fg};padding:2px 8px;border-radius:999px;font-weight:600;font-size:0.76rem;white-space:nowrap;">${escapeHtml(stInfo.label)}</span></td>
                     <td style="padding: 8px; color: #475569;">${escapeHtml(stepSummary)}</td>
-                    <td class="q-action-cell" style="padding: 8px; text-align: right; white-space: nowrap;"></td>
+                    <td class="q-action-cell" style="padding: 8px; text-align: right;"><div class="q-actions-group"></div></td>
                 `;
 
                 const previewRow = document.createElement('tr');
@@ -536,7 +571,7 @@
                 previewCell.style.borderBottom = '1px solid #cbd5e1';
                 previewRow.appendChild(previewCell);
 
-                const actionCell = qRow.querySelector('.q-action-cell');
+                const actionCell = qRow.querySelector('.q-actions-group');
                 const viewBtn = document.createElement('button');
                 viewBtn.type = 'button';
                 viewBtn.className = 'btn-secondary btn-sm';
@@ -552,7 +587,6 @@
                 const extraBtn = document.createElement('button');
                 extraBtn.type = 'button';
                 extraBtn.className = 'btn-secondary btn-sm';
-                extraBtn.style.marginLeft = '6px';
                 extraBtn.textContent = '+1 Attempt';
                 extraBtn.title = `Grant +1 extra attempt on Q${q.q_num} without changing the question or losing earned credit`;
                 extraBtn.addEventListener('click', () => grantStudentExtraAttempt(draft.student_id, draft.student_name, q.q_num, extraBtn));
@@ -560,7 +594,6 @@
                 const resetBtn = document.createElement('button');
                 resetBtn.type = 'button';
                 resetBtn.className = 'btn-danger-subtle btn-sm';
-                resetBtn.style.marginLeft = '6px';
                 resetBtn.textContent = '↺ Reset Question';
                 resetBtn.title = currentItemType === 'test'
                     ? `Clear Q${q.q_num} and assign a fresh locked replacement problem`
@@ -571,10 +604,11 @@
                 qBody.appendChild(qRow);
                 qBody.appendChild(previewRow);
             });
-            cell.appendChild(qTable);
+            qTableWrap.appendChild(qTable);
+            cell.appendChild(qTableWrap);
             drawer.appendChild(cell);
 
-            const actionsCell = row.querySelector('.live-actions-cell');
+            const actionsCell = row.querySelector('.live-actions-group');
             const toggle = document.createElement('button');
             toggle.type = 'button';
             toggle.className = 'btn-secondary btn-sm';
@@ -591,7 +625,6 @@
                 const quickViewBtn = document.createElement('button');
                 quickViewBtn.type = 'button';
                 quickViewBtn.className = 'btn-primary btn-sm';
-                quickViewBtn.style.marginRight = '6px';
                 quickViewBtn.textContent = `👁 View Q${currentQNum}`;
                 quickViewBtn.title = `Jump straight to ${draft.student_name}'s active Q${currentQNum} to help remotely`;
                 quickViewBtn.addEventListener('click', () => {
@@ -613,7 +646,6 @@
                 const extraTimeBtn = document.createElement('button');
                 extraTimeBtn.type = 'button';
                 extraTimeBtn.className = 'btn-secondary btn-sm';
-                extraTimeBtn.style.marginRight = '6px';
                 extraTimeBtn.textContent = '⏱ +Time';
                 extraTimeBtn.title = `Grant additional minutes to ${draft.student_name} (e.g., IEP/504 accommodation)`;
                 extraTimeBtn.addEventListener('click', () => grantStudentExtraTime(draft.student_id, draft.student_name, extraTimeBtn));

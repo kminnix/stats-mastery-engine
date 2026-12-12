@@ -206,14 +206,14 @@
 
         <!-- 1. Assigned Tasks View -->
         <div id="tasks-view" class="task-card-container" style="display: none;">
-            <div id="teacher-class-filter-bar" style="display: none; align-items: center; gap: 10px; margin-bottom: 16px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 10px 14px; border-radius: 8px;">
+            <div id="teacher-class-filter-bar" style="display: none; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 10px 14px; border-radius: 8px;">
                 <span style="font-size: 0.85rem; font-weight: 600; color: #475569;">👩‍🏫 Teacher View — Class:</span>
-                <select id="teacher-practice-class-select" onchange="onTeacherPracticeClassChanged()" style="padding: 6px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.85rem; font-weight: 500;">
+                <select id="teacher-practice-class-select" onchange="onTeacherPracticeClassChanged()" style="padding: 6px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.85rem; font-weight: 500; max-width: 100%;">
                     <option value="">All Classes</option>
                 </select>
                 <span style="font-size: 0.8rem; color: #64748b; margin-left: auto;">Previewing student assignment configurations</span>
             </div>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
                 <h2 style="margin: 0; font-size: 1.25rem; color: #1e293b;">Assignments &amp; Assessments</h2>
                 <button class="btn-secondary" onclick="fetchStudentTasks(true)" style="font-size: 0.85rem; padding: 6px 12px;">↻ Refresh</button>
             </div>
@@ -230,8 +230,8 @@
                         <p>Browse and practice topics.</p>
                     </div>
                 </div>
-                <label for="lsrl-notation-select">LSRL notation:
-                    <select id="lsrl-notation-select" onchange="setLsrlNotationStyle(this.value)">
+                <label for="lsrl-notation-select" style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; max-width: 100%;">LSRL notation:
+                    <select id="lsrl-notation-select" onchange="setLsrlNotationStyle(this.value)" style="max-width: 100%;">
                         <option value="ab">ŷ = a + bx (AP standard)</option>
                         <option value="b0b1">ŷ = b₀ + b₁x (Collegiate standard)</option>
                     </select>
@@ -266,9 +266,9 @@
                     </div>
                 </div>
 
-                <div id="task-nav-bar" style="display: none; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding: 10px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                <div id="task-nav-bar" style="display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px; margin-bottom: 16px; padding: 10px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
                     <div id="task-question-chips" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;"></div>
-                    <div style="display: flex; gap: 6px; align-items: center;">
+                    <div class="task-nav-actions">
                         <button id="btn-task-prev" class="btn-secondary" onclick="jumpToTaskQuestion(activeTaskState.blocks.length ? activeTaskState.currentBlockIndex - 1 : activeTaskState.currentIndex - 1)" style="font-size: 0.8rem; padding: 5px 10px;">← Prev</button>
                         <button id="btn-task-next" class="btn-secondary" onclick="jumpToTaskQuestion(activeTaskState.blocks.length ? activeTaskState.currentBlockIndex + 1 : activeTaskState.currentIndex + 1)" style="font-size: 0.8rem; padding: 5px 10px;">Next →</button>
                         <button id="btn-task-submit-early" class="btn-primary" type="button" onclick="openAssessmentSubmitConfirmModal()" hidden style="font-size: 0.8rem; padding: 5px 12px;">Submit Assessment</button>
