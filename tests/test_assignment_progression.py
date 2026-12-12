@@ -424,17 +424,41 @@ def test_komorebi_clue_light_show_setup_and_non_floating_feedback():
     assert "roster-setup-select" in teacher_js
     assert "updateStudentSetupOverride" in teacher_js
     assert "setup-help-" in builder_js
+    assert 'id="problem-split-layout"' in index_html
+    assert 'class="problem-stem-pane"' in index_html
+    assert 'class="problem-work-pane"' in index_html
+    assert "togglePracticeSplitLayout()" in index_html
+    assert "@container practice-workspace (max-width: 860px)" in style_css
+    app_js = Path("app/static/app.js").read_text(encoding="utf-8")
+    assert "komorebi.pulseClue(promptEl, index, { scroll: false })" in app_js
+    assert "komorebi.pulseClue(promptEl, index, { scroll: true })" in app_js
 
-    # 3. Execute komorebi.js in Node and verify clue extraction + Show Setup gating
+    # 3. Execute komorebi.js in Node and verify clue extraction + Show Setup gating + click-only scroll
     node = shutil.which("node")
     assert node, "Node.js is required to test komorebi.js"
     script = r"""
 const assert = require('assert');
 const fs = require('fs');
 const src = fs.readFileSync(0, 'utf8');
-const win = { localStorage: { getItem: () => 'on', setItem: () => {} } };
+const win = { localStorage: { getItem: () => 'on', setItem: () => {} }, innerHeight: 800 };
 new Function('window', src)(win);
 assert(win.Komorebi, 'Komorebi failed to attach to window');
+
+// Verify pulseClue NEVER scrolls on hover (default / scroll:false) and ONLY scrolls on click (scroll:true) when out of view
+let scrollCalls = 0;
+const fakeTarget = {
+    classList: { remove() {}, add() {} },
+    offsetWidth: 10,
+    closest() { return null; },
+    getBoundingClientRect() { return { top: -200, bottom: -180 }; },
+    scrollIntoView() { scrollCalls += 1; }
+};
+const fakePrompt = { querySelectorAll() { return [fakeTarget]; } };
+win.Komorebi.pulseClue(fakePrompt, 0);
+win.Komorebi.pulseClue(fakePrompt, 0, { scroll: false });
+assert.equal(scrollCalls, 0, 'pulseClue must never scroll on hover');
+win.Komorebi.pulseClue(fakePrompt, 0, { scroll: true });
+assert.equal(scrollCalls, 1, 'pulseClue should scroll when explicitly clicked and out of view');
 
 const ciProblem = {
     type: 'prop_z',

@@ -531,6 +531,37 @@ function toggleGuidedBlueprints() {
     updateGuidanceControls();
 }
 
+const PRACTICE_SPLIT_LAYOUT_KEY = 'qederam_practice_layout';
+
+function applyPracticeSplitLayout() {
+    const layout = document.getElementById('problem-split-layout');
+    const btn = document.getElementById('layout-toggle-btn');
+    let stacked = false;
+    try {
+        stacked = localStorage.getItem(PRACTICE_SPLIT_LAYOUT_KEY) === 'stacked';
+    } catch (_ignore) {}
+    if (layout) layout.classList.toggle('is-stacked', stacked);
+    if (btn) {
+        btn.textContent = stacked ? '☰ Stacked' : '◫ Split View';
+        btn.setAttribute('aria-pressed', String(!stacked));
+    }
+}
+
+function togglePracticeSplitLayout() {
+    let stacked = false;
+    try {
+        stacked = localStorage.getItem(PRACTICE_SPLIT_LAYOUT_KEY) === 'stacked';
+        localStorage.setItem(PRACTICE_SPLIT_LAYOUT_KEY, stacked ? 'split' : 'stacked');
+    } catch (_ignore) {}
+    applyPracticeSplitLayout();
+}
+window.togglePracticeSplitLayout = togglePracticeSplitLayout;
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', applyPracticeSplitLayout);
+} else {
+    applyPracticeSplitLayout();
+}
+
 function getActiveTopicId() {
     if (activeTaskState.active) {
         const queuedTopic = activeTaskState.questionQueue?.[activeTaskState.currentIndex - 1]?.topic;
@@ -6527,11 +6558,11 @@ function updateStageBlueprint(idx, topic) {
         badge.addEventListener('click', () => {
             details.textContent = `${clue.symbol}: ${clue.description}`;
             if (komorebi && promptEl && matchedIndices.has(index)) {
-                komorebi.pulseClue(promptEl, index);
+                komorebi.pulseClue(promptEl, index, { scroll: true });
             }
         });
         if (komorebi && promptEl && matchedIndices.has(index)) {
-            badge.addEventListener('mouseenter', () => komorebi.pulseClue(promptEl, index));
+            badge.addEventListener('mouseenter', () => komorebi.pulseClue(promptEl, index, { scroll: false }));
         }
         badges.appendChild(badge);
     });

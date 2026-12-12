@@ -254,6 +254,7 @@
                         <span id="active-level-badge" class="level-pill" hidden>Compute</span>
                     </div>
                     <div class="problem-header-actions">
+                        <button id="layout-toggle-btn" class="btn-secondary layout-toggle-btn" type="button" onclick="togglePracticeSplitLayout()" title="Switch between side-by-side Split View and top-to-bottom Stacked View">◫ Split View</button>
                         <button id="guidance-toggle" class="btn-secondary" type="button" aria-pressed="true" onclick="toggleGuidedBlueprints()" title="Toggle Komorebi clue highlighting &amp; step guidance">☀️ Komorebi: ON</button>
                         <button type="button" class="btn-secondary problem-report-btn" data-feedback-trigger aria-haspopup="dialog" title="Report an issue with this question or send feedback">🚩 Report Issue</button>
                     </div>
@@ -281,32 +282,38 @@
                         <button id="btn-task-submit-early" class="btn-primary" type="button" onclick="openAssessmentSubmitConfirmModal()" hidden style="font-size: 0.8rem; padding: 5px 12px;">Submit Assessment</button>
                     </div>
                 </div>
-                <div id="problem-scenario-box">
-                    <div id="problem-prompt" class="problem-text">Loading procedural problem...</div>
-                </div>
-                <div class="graph-container" id="graph-wrapper">
-                    <svg id="normal-curve-svg" viewBox="0 0 600 200" preserveAspectRatio="xMidYMid meet"></svg>
-                </div>
+                <div class="problem-split-layout" id="problem-split-layout">
+                    <aside class="problem-stem-pane" aria-label="Question stem and visuals">
+                        <div class="stem-pane-label">Question</div>
+                        <div id="problem-scenario-box">
+                            <div id="problem-prompt" class="problem-text">Loading procedural problem...</div>
+                        </div>
+                        <div class="graph-container" id="graph-wrapper">
+                            <svg id="normal-curve-svg" viewBox="0 0 600 200" preserveAspectRatio="xMidYMid meet"></svg>
+                        </div>
+                    </aside>
+                    <section class="problem-work-pane" aria-label="Problem steps and answers">
+                        <div id="problem-step-box" hidden></div>
+                        <div id="single-input-panel">
+                            <div class="input-row">
+                                <label id="input-label" for="answer-input">Answer:</label>
+                                <input type="text" inputmode="decimal" id="answer-input" placeholder="e.g. 0.4532" autocomplete="off">
+                                <button id="submit-btn" onclick="submitSingleAnswer()">Submit</button>
+                                <button id="next-btn" style="display: none;" onclick="loadProblem()">Next Problem &rarr;</button>
+                            </div>
+                        </div>
 
-                <div id="problem-step-box" hidden></div>
-                <div id="single-input-panel">
-                    <div class="input-row">
-                        <label id="input-label" for="answer-input">Answer:</label>
-                        <input type="text" inputmode="decimal" id="answer-input" placeholder="e.g. 0.4532" autocomplete="off">
-                        <button id="submit-btn" onclick="submitSingleAnswer()">Submit</button>
-                        <button id="next-btn" style="display: none;" onclick="loadProblem()">Next Problem &rarr;</button>
-                    </div>
-                </div>
+                        <div id="multi-stage-panel" class="multi-stage-panel" style="display: none;" aria-live="polite"></div>
+                        <div id="feedback-banner" class="banner" style="display: none;"></div>
 
-                <div id="multi-stage-panel" class="multi-stage-panel" style="display: none;" aria-live="polite"></div>
-                <div id="feedback-banner" class="banner" style="display: none;"></div>
-
-                <div id="solution-card" class="solution-panel" style="display: none;">
-                    <h3>Step-by-Step Derivation</h3>
-                    <div id="solution-content"></div>
-                </div>
-                <div id="task-advance-container" style="display: none; text-align: right;">
-                    <button id="task-advance-btn" class="btn-primary" onclick="advanceToNextOrSummary()" style="margin-top: 15px; font-weight: 700; padding: 10px 20px;">Continue to Next Question →</button>
+                        <div id="solution-card" class="solution-panel" style="display: none;">
+                            <h3>Step-by-Step Derivation</h3>
+                            <div id="solution-content"></div>
+                        </div>
+                        <div id="task-advance-container" style="display: none; text-align: right;">
+                            <button id="task-advance-btn" class="btn-primary" onclick="advanceToNextOrSummary()" style="margin-top: 15px; font-weight: 700; padding: 10px 20px;">Continue to Next Question →</button>
+                        </div>
+                    </section>
                 </div>
             </main>
         </div>

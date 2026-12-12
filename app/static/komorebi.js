@@ -228,8 +228,9 @@
         return matchedIndices;
     }
 
-    function pulseClue(promptEl, clueIndex) {
+    function pulseClue(promptEl, clueIndex, options = {}) {
         if (!promptEl) return;
+        const shouldScroll = Boolean(options && options.scroll === true);
         const targets = promptEl.querySelectorAll(`[data-clue-idx="${clueIndex}"]`);
         if (!targets.length) return;
         targets.forEach(el => {
@@ -237,10 +238,19 @@
             void el.offsetWidth;
             el.classList.add('komorebi-pulse');
         });
+        if (!shouldScroll) return;
         const first = targets[0];
         if (first && typeof first.scrollIntoView === 'function') {
             const rect = first.getBoundingClientRect();
-            if (rect.top < 80 || rect.bottom > window.innerHeight - 80) {
+            const stemPane = first.closest('.problem-stem-pane');
+            if (stemPane) {
+                const paneRect = stemPane.getBoundingClientRect();
+                const insidePane = rect.top >= paneRect.top + 8 && rect.bottom <= paneRect.bottom - 8;
+                const paneVisible = paneRect.top < window.innerHeight - 60 && paneRect.bottom > 60;
+                if (!insidePane || !paneVisible) {
+                    first.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+            } else if (rect.top < 80 || rect.bottom > window.innerHeight - 80) {
                 first.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }
         }
