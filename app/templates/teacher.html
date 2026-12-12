@@ -733,7 +733,8 @@
                     <div class="preset-pill-row" role="tablist" aria-label="Assignment presets to edit">
                         <button type="button" id="preset-tab-guided_practice" class="preset-pill-btn active" onclick="selectPresetToEdit('guided_practice')">📘 Guided Practice</button>
                         <button type="button" id="preset-tab-mastery" class="preset-pill-btn" onclick="selectPresetToEdit('mastery')">🎯 Mastery</button>
-                        <button type="button" id="preset-tab-practice" class="preset-pill-btn" onclick="selectPresetToEdit('practice')">✏️ Practice Only</button>
+                        <button type="button" id="preset-tab-practice" class="preset-pill-btn" onclick="selectPresetToEdit('practice')">✏️ Practice (Hints ON)</button>
+                        <button type="button" id="preset-tab-practice_no_hints" class="preset-pill-btn" onclick="selectPresetToEdit('practice_no_hints')">📝 Practice (No Hints)</button>
                     </div>
 
                     <div style="padding: 16px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; display: grid; gap: 16px;">
@@ -744,34 +745,20 @@
                             </div>
                             <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                                 <button type="button" id="preset-set-default-btn" class="btn-secondary" style="font-size: 0.82rem; padding: 6px 10px;" onclick="setSelectedPresetAsDefault()">★ Set as Class Default</button>
-                                <button type="button" class="btn-secondary" style="font-size: 0.82rem; padding: 6px 10px;" onclick="resetSelectedPresetToRecommended()">↺ Reset Preset</button>
+                                <button type="button" id="preset-reset-btn" class="btn-secondary" style="font-size: 0.82rem; padding: 6px 10px;" onclick="resetSelectedPresetToRecommended()">↺ Reset Preset</button>
                             </div>
                         </div>
 
-                        <div class="settings-grid-2">
-                            <div>
-                                <label for="policy-assignment-mode" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Progression Mode:</label>
-                                <select id="policy-assignment-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
-                                    <option value="scaffold">🎓 Guided → Independent (Warm-Up + Solo)</option>
-                                    <option value="all_hints">📘 Practice (Hints ON until solved)</option>
-                                    <option value="no_hints">📝 Assessment Mode (No Hints)</option>
-                                </select>
-                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
-                                    <strong>Guided → Independent</strong> unlocks solo problems after 1 guided solve. <strong>Practice</strong> keeps giving Hints ON problems until solved.
-                                </small>
-                            </div>
-                            <div>
-                                <label for="policy-assignment-guidance" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Hint Style (when hints are ON):</label>
-                                <select id="policy-assignment-guidance" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
-                                    <option value="walkthrough">Always ON (Show formula &amp; steps upfront)</option>
-                                    <option value="fading">Fading (1st problem upfront, then OFF)</option>
-                                    <option value="error_blueprint">After Mistake (Show formula only after a miss)</option>
-                                    <option value="independent">OFF (No inline hints; tools only)</option>
-                                </select>
-                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
-                                    Controls when step formula &amp; blueprint cards appear during Hint-ON problems. Independent (Hint OFF) problems always hide hints.
-                                </small>
-                            </div>
+                        <div>
+                            <label for="policy-assignment-mode" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Progression Mode:</label>
+                            <select id="policy-assignment-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%; max-width: 460px;">
+                                <option value="scaffold">🎓 Guided → Independent (Warm-Up w/ Hints + Solo)</option>
+                                <option value="all_hints">✏️ Practice (Hints ON until solved)</option>
+                                <option value="no_hints">📝 Practice (No Hints until solved)</option>
+                            </select>
+                            <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                Hints turn ON automatically whenever a problem is in a Guided or Practice (Hints ON) phase, and OFF automatically during Solo/Independent problems or Practice (No Hints).
+                            </small>
                         </div>
 
                         <div id="policy-guided-options" class="settings-grid-2">
@@ -827,16 +814,8 @@
                 <!-- Section 4: Default Assessment Behavior -->
                 <section style="padding: 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fafbfc;">
                     <h3 style="margin: 0 0 12px; color: #334155; font-weight: 700;">📝 Default Assessment Behavior</h3>
-                    <p style="margin: 0 0 12px; color: #64748b; font-size: 0.9rem;">Set default guidance and step-checking behavior when creating new Assessments for this class (you can override per block in the Assessment Builder).</p>
+                    <p style="margin: 0 0 12px; color: #64748b; font-size: 0.9rem;">Set default step-checking behavior when creating new Assessments for this class (inline hints are always OFF on Assessments; you can override per block in the Assessment Builder).</p>
                     <div style="display: grid; gap: 12px;">
-                        <div>
-                            <label for="policy-test-guidance" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Default Assessment Blueprint Guidance:</label>
-                            <select id="policy-test-guidance" onchange="updateClassAssessmentDefaults()" style="padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.95rem; width: 100%; max-width: 460px;">
-                                <option value="independent">OFF (No inline hints — Default)</option>
-                                <option value="fading">Fading (1st Question Hints ON, Rest OFF)</option>
-                                <option value="walkthrough">Always ON (Hints upfront)</option>
-                            </select>
-                        </div>
                         <div>
                             <label for="policy-test-submission-mode" style="display: block; margin-bottom: 6px; color: #475569; font-weight: 600;">Default Multi-Step Check Mode:</label>
                             <select id="policy-test-submission-mode" onchange="updateClassAssessmentDefaults()" style="padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.95rem; width: 100%; max-width: 460px;">

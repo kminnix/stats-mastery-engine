@@ -454,9 +454,13 @@ function getActiveGuidanceMode() {
         return testMode === 'walkthrough' ? 'walkthrough' : 'independent';
     }
     if (activeTaskState.assessmentHintsDisabled || activeTaskState.allowHints === false) return 'independent';
-    const mode = question?.guidance_mode || activeTaskState.currentBlock?.guidance_mode || 'error_blueprint';
+    const blockMode = activeTaskState.blockMode || activeTaskState.currentBlock?.mode;
+    if (blockMode === 'scaffold' || blockMode === 'mastery') {
+        return 'walkthrough';
+    }
+    const mode = question?.guidance_mode || activeTaskState.currentBlock?.guidance_mode || 'walkthrough';
     if (mode === 'fading') return (question?.qInBlock ?? 0) === 0 ? 'walkthrough' : 'independent';
-    return mode === 'walkthrough' || mode === 'independent' ? mode : 'error_blueprint';
+    return mode === 'walkthrough' || mode === 'independent' || mode === 'error_blueprint' ? mode : 'walkthrough';
 }
 
 function getActiveTestSubmissionMode() {
@@ -1047,6 +1051,10 @@ function updateTaskRunnerUI() {
             const solved = curBlockState?.correctCount || 0;
             const target = curBlockState?.count || 1;
             badges.push(`<span class="badge" style="background: #dbeafe; color: #1e40af;">📘 Practice (${solved}/${target} solved · Hints ON)</span>`);
+        } else if (activeTaskState.blockMode === 'no_hints' && activeTaskState.taskType !== 'test') {
+            const solved = curBlockState?.correctCount || 0;
+            const target = curBlockState?.count || 1;
+            badges.push(`<span class="badge" style="background: #f1f5f9; color: #334155;">📝 Practice (${solved}/${target} solved · Hints OFF)</span>`);
         }
         modeBadges.innerHTML = badges.join('');
         const item = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
@@ -1370,6 +1378,8 @@ function showTaskAdvanceButton() {
             }
         } else if (blockState?.mode === 'all_hints' && !blockState.completed) {
             label = 'Try Another Practice Problem →';
+        } else if (blockState?.mode === 'no_hints' && activeTaskState.taskType !== 'test' && !blockState.completed) {
+            label = 'Try Another Practice Problem (Hints OFF) →';
         } else if (nextInBlock >= 0) label = 'Continue in This Block →';
         else if (nextBlock) label = 'Continue to Next Block →';
         else if (activeTaskState.taskType !== 'test') label = 'Finish Assignment 🏁';
@@ -7122,11 +7132,13 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
                     }
                 }
             }
-        } else if (blockState.mode === 'all_hints') {
+        } else if (blockState.mode === 'all_hints' || (blockState.mode === 'no_hints' && activeTaskState.taskType !== 'test')) {
+            const allowHintsOnRetry = blockState.mode === 'all_hints';
             blockState.attemptsCount = (blockState.attemptsCount || 0) + 1;
             if (isSuccess) {
                 blockState.correctCount = (blockState.correctCount || 0) + 1;
                 blockState.completedCount = blockState.correctCount;
+                blockState.earnedPoints = blockState.correctCount;
                 if (blockState.correctCount >= blockState.count) {
                     blockState.completed = true;
                     feedback.innerHTML += ' ✔ Practice block complete (100%)!';
@@ -7135,8 +7147,10 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
                     feedback.innerHTML += ` ✔ Solved ${blockState.correctCount} of ${blockState.count}!`;
                 }
             } else {
-                feedback.innerHTML += ' Try a fresh practice problem with hints ON until you solve it cleanly!';
-                insertBlockQuestions([makeQuestion('standard', true)]);
+                feedback.innerHTML += allowHintsOnRetry
+                    ? ' Try a fresh practice problem with hints ON until you solve it cleanly!'
+                    : ' Try a fresh practice problem (Hints OFF) until you solve it cleanly!';
+                insertBlockQuestions([makeQuestion(allowHintsOnRetry ? 'standard' : 'independent', allowHintsOnRetry)]);
             }
         } else {
             blockState.attemptsCount = (blockState.attemptsCount || 0) + 1;

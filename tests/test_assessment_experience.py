@@ -255,7 +255,7 @@ def test_assessment_renaming_and_frontend_grading_behavior():
     assert "After Tries Exhausted:" in builder_js
 
     teacher_html = client.get("/teacher").text
-    assert "Default Assessment Blueprint Guidance:" in teacher_html
+    assert "Default Assessment Blueprint Guidance:" not in teacher_html
     assert "Default Multi-Step Check Mode:" in teacher_html
     assert "When Attempts Run Out on a Step:" in teacher_html
 

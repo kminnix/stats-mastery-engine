@@ -247,20 +247,7 @@ function renderBlocksList() {
         });
         modeSelect.addEventListener('change', () => updateBlockMode(block.id, modeSelect.value));
         modeLabel.appendChild(modeSelect);
-        const guidanceLabel = document.createElement('label');
-        guidanceLabel.textContent = 'Blueprint Guidance: ';
-        const guidance = document.createElement('select');
-        [
-            ['walkthrough', 'Always ON'],
-            ['fading', 'Fading'],
-            ['error_blueprint', 'After Mistake'],
-            ['independent', 'OFF']
-        ].forEach(([value, label]) => guidance.add(new Option(label, value)));
-        guidance.value = block.guidance_mode || 'fading';
-        guidance.addEventListener('change', () => { block.guidance_mode = guidance.value; });
-        guidanceLabel.appendChild(guidance);
-        guidanceLabel.title = 'Test mode and existing unassisted phases always suppress guidance.';
-        controls.append(countLabel, modeLabel, guidanceLabel);
+        controls.append(countLabel, modeLabel);
 
         const loopIndicator = document.createElement('div');
         loopIndicator.className = 'problem-block-preview';
@@ -1042,14 +1029,9 @@ async function updateClassToolPolicy(changed) {
 }
 
 function syncClassAssessmentDefaultsUI(activeClass) {
-    const guidance = document.getElementById('policy-test-guidance');
     const subMode = document.getElementById('policy-test-submission-mode');
     const reveal = document.getElementById('policy-test-reveal-exhausted');
     const disabled = !activeClass || pendingToolPolicySaves.has(String(activeClass.id));
-    if (guidance) {
-        guidance.disabled = disabled;
-        guidance.value = activeClass?.tool_policy?.default_test_guidance_mode || 'independent';
-    }
     if (subMode) {
         subMode.disabled = disabled;
         subMode.value = activeClass?.tool_policy?.default_test_submission_mode || 'whole_question';
@@ -1068,7 +1050,7 @@ async function updateClassAssessmentDefaults() {
     const previous = activeClass.tool_policy || {};
     const policy = {
         ...previous,
-        default_test_guidance_mode: document.getElementById('policy-test-guidance').value,
+        default_test_guidance_mode: 'independent',
         default_test_submission_mode: document.getElementById('policy-test-submission-mode').value,
         default_test_reveal_after_exhausted: document.getElementById('policy-test-reveal-exhausted').value === 'true'
     };
@@ -1096,12 +1078,16 @@ async function updateClassAssessmentDefaults() {
     }
 }
 
+function autoGuidanceForPresetMode(mode) {
+    return mode === 'no_hints' ? 'independent' : 'walkthrough';
+}
+
 const RECOMMENDED_ASSIGNMENT_PRESETS = {
     guided_practice: {
         label: '📘 Guided Practice',
         description: 'Students pass 1 guided warm-up (Hints ON) for partial credit, then prove it solo (Hints OFF) with an effort safety net.',
         mode: 'scaffold',
-        guidance_mode: 'fading',
+        guidance_mode: 'walkthrough',
         required_solo_solves: 1,
         guided_credit_mode: 'percent',
         guided_credit_pct: 50,
@@ -1111,9 +1097,9 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
     },
     mastery: {
         label: '🎯 Mastery',
-        description: 'Students pass 1 guided warm-up, then earn cumulative solo solves with hints OFF. On a miss, they choose Hints On or Retry Solo.',
+        description: 'Students pass 1 guided warm-up (Hints ON), then earn cumulative solo solves (Hints OFF). On a miss, they choose Hints On or Retry Solo.',
         mode: 'scaffold',
-        guidance_mode: 'fading',
+        guidance_mode: 'walkthrough',
         required_solo_solves: 2,
         guided_credit_mode: 'equal_share',
         guided_credit_pct: 33,
@@ -1122,10 +1108,22 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         max_attempts: null
     },
     practice: {
-        label: '✏️ Practice Only',
+        label: '✏️ Practice (Hints ON)',
         description: 'Students work persistently with hints ON until they solve each problem cleanly for 100% credit.',
         mode: 'all_hints',
         guidance_mode: 'walkthrough',
+        required_solo_solves: 1,
+        guided_credit_mode: 'percent',
+        guided_credit_pct: 50,
+        on_solo_miss: 'auto_hints',
+        safety_net_solo_attempts: null,
+        max_attempts: null
+    },
+    practice_no_hints: {
+        label: '📝 Practice (No Hints)',
+        description: 'Students work persistently with hints OFF until they solve each problem cleanly for 100% credit.',
+        mode: 'no_hints',
+        guidance_mode: 'independent',
         required_solo_solves: 1,
         guided_credit_mode: 'percent',
         guided_credit_pct: 50,
@@ -1142,13 +1140,15 @@ function getResolvedClassPresets(activeClass) {
     const saved = (tp.assignment_presets && typeof tp.assignment_presets === 'object') ? tp.assignment_presets : {};
     const out = {};
     Object.entries(RECOMMENDED_ASSIGNMENT_PRESETS).forEach(([key, rec]) => {
-        out[key] = { ...rec, ...(saved[key] || {}) };
+        const merged = { ...rec, ...(saved[key] || {}) };
+        merged.guidance_mode = autoGuidanceForPresetMode(merged.mode);
+        out[key] = merged;
     });
     // Backwards compatibility if teacher saved top-level defaults before assignment_presets existed
     if (!saved.guided_practice && tp.default_assignment_mode === 'scaffold') {
         out.guided_practice = {
             ...out.guided_practice,
-            guidance_mode: tp.default_assignment_guidance_mode || out.guided_practice.guidance_mode,
+            guidance_mode: 'walkthrough',
             required_solo_solves: tp.default_guided_required_solo ?? out.guided_practice.required_solo_solves,
             guided_credit_mode: tp.default_guided_credit_mode || out.guided_practice.guided_credit_mode,
             guided_credit_pct: tp.default_guided_credit_pct ?? out.guided_practice.guided_credit_pct,
@@ -1173,7 +1173,6 @@ function selectPresetToEdit(presetKey) {
 
 function syncClassAssignmentDefaultsUI(activeClass) {
     const modeEl = document.getElementById('policy-assignment-mode');
-    const guidanceEl = document.getElementById('policy-assignment-guidance');
     const soloEl = document.getElementById('policy-guided-solo-count');
     const creditModeEl = document.getElementById('policy-guided-credit-mode');
     const creditPctEl = document.getElementById('policy-guided-credit-pct');
@@ -1212,7 +1211,6 @@ function syncClassAssignmentDefaultsUI(activeClass) {
     }
 
     if (modeEl) { modeEl.disabled = disabled; modeEl.value = normMode; }
-    if (guidanceEl) { guidanceEl.disabled = disabled; guidanceEl.value = current.guidance_mode || 'fading'; }
     if (soloEl) { soloEl.disabled = disabled; soloEl.value = String(current.required_solo_solves ?? 1); }
     if (creditModeEl) { creditModeEl.disabled = disabled; creditModeEl.value = creditMode; }
     if (creditPctEl) {
@@ -1245,7 +1243,7 @@ async function saveAssignmentPresetsPolicy(activeClass, presets, defaultPresetKe
         const p = presets[key];
         cleanPresets[key] = {
             mode: p.mode,
-            guidance_mode: p.guidance_mode,
+            guidance_mode: autoGuidanceForPresetMode(p.mode),
             required_solo_solves: p.required_solo_solves,
             guided_credit_mode: p.guided_credit_mode,
             guided_credit_pct: p.guided_credit_pct,
@@ -1259,7 +1257,7 @@ async function saveAssignmentPresetsPolicy(activeClass, presets, defaultPresetKe
         ...previous,
         default_assignment_preset: defaultPresetKey,
         default_assignment_mode: def.mode,
-        default_assignment_guidance_mode: def.guidance_mode,
+        default_assignment_guidance_mode: autoGuidanceForPresetMode(def.mode),
         default_guided_required_solo: def.required_solo_solves,
         default_guided_credit_mode: def.guided_credit_mode,
         default_guided_credit_pct: def.guided_credit_pct,
@@ -1327,7 +1325,7 @@ async function updateClassAssignmentDefaults() {
     presets[editingPresetKey] = {
         ...presets[editingPresetKey],
         mode,
-        guidance_mode: document.getElementById('policy-assignment-guidance')?.value || 'fading',
+        guidance_mode: autoGuidanceForPresetMode(mode),
         required_solo_solves: soloCount,
         guided_credit_mode: creditMode,
         guided_credit_pct: creditPct,

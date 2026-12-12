@@ -7,7 +7,7 @@
 ## Testing & Verification Rules for Antigravity
 - **Run Targeted Pytest After Code Edits:** After changing Python engines, routes, or grading logic, run `.\venv\Scripts\python.exe -m pytest` on the relevant test file(s) (such as `tests/test_frq_ci_rubric.py`, `tests/test_frq_inference.py`, `tests/test_single_step_drills.py`, or `tests/test_classroom_e2e.py`) and report exact pass/fail results.
 - **No Unrequested Full-Suite Loops:** Do not re-run the entire test suite repeatedly unless asked or needed to verify cross-module impact; keep test runs fast and targeted.
-- **Bump `STATIC_VERSION`:** Increment `STATIC_VERSION` in `main.py` by 1 whenever `app/static/` or `app/templates/` changes so browser cache-busting updates cleanly.
+- **Automatic `STATIC_VERSION` Cache-Busting:** `STATIC_VERSION` in `main.py` automatically hashes `app/static/` files—do not manually bump `STATIC_VERSION_BASE`.
 - **Manual Browser Check Reminder:** When changing `/practice`, `/teacher`, or calculator/grapher UI, list the exact page and test action to verify in the browser (plus a `Ctrl + F5` hard refresh).
 - **Minimal, Scoped Edits:** Modify only the files needed for the task; avoid unrequested rewrites or unrelated edits.
 - **Protect `.env` and Git Checkpoints:** Never read or modify `.env` secrets, and never stage or delete `.git/refs/agents/` checkpoint directories.

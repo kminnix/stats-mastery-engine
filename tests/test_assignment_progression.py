@@ -303,18 +303,22 @@ def test_frontend_progression_helpers_and_ui_wiring():
     assert "focusedStudentId = new URLSearchParams(window.location.search).get('student_id')" in teacher_live
     assert "focused-student-banner" in teacher_live
 
-    # Class Settings spacious 3-preset editor with numeric Solo Solves & Safety Net inputs
+    # Class Settings spacious 4-preset editor with numeric Solo Solves & Safety Net inputs and zero Hint Style clutter
     assert "Assignment Quick Presets &amp; Defaults" in teacher_html
     assert "preset-tab-guided_practice" in teacher_html
     assert "preset-tab-mastery" in teacher_html
     assert "preset-tab-practice" in teacher_html
+    assert "preset-tab-practice_no_hints" in teacher_html
     assert 'id="policy-guided-solo-count" type="number"' in teacher_html
     assert 'id="policy-guided-safety-net" type="number"' in teacher_html
+    assert 'id="policy-assignment-guidance"' not in teacher_html
+    assert 'id="policy-test-guidance"' not in teacher_html
     assert "selectPresetToEdit" in teacher_js
 
-    # Decluttered builder top bar: Quick Presets + link to Class Settings + dismissible warning modal
+    # Decluttered builder top bar: 4 Quick Presets + link to Class Settings + dismissible warning modal
     assert "assignment-progression-defaults" in builder_html
     assert "preset-btn-guided_practice" in builder_html
+    assert "preset-btn-practice_no_hints" in builder_html
     assert "edit-presets-link" in builder_html
     assert "credit-limit-warning-dialog" in builder_html
     assert "credit-limit-warning-dont-show" in builder_html
@@ -322,14 +326,14 @@ def test_frontend_progression_helpers_and_ui_wiring():
     assert 'id="default-safety-net"' not in builder_html
     assert 'id="default-max-attempts"' not in builder_html
 
-    # Per-block Customize drawer: numeric Solo Solves & Safety Net, all 4 hint styles, opt-out warning
+    # Per-block Customize drawer: numeric Solo Solves & Safety Net, no Hint Style dropdown, opt-out warning
     assert "⚙ Customize" in builder_js
     assert "Guided → Independent" in builder_js
     assert "soloInput.type = 'number'" in builder_js
     assert "soloInput.max = '50'" in builder_js
     assert "safetyInput.type = 'number'" in builder_js
     assert "safetyInput.max = '50'" in builder_js
-    assert "error_blueprint" in builder_js
+    assert "Hint Style:" not in builder_js
     assert "qederam_hide_credit_limit_warning" in builder_js
     assert "maybeShowCreditLimitWarning" in builder_js
     assert "solo-miss-choice-hints" in app_js

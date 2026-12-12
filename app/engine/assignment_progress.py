@@ -27,7 +27,7 @@ GUIDED_PRACTICE_PRESET: Dict[str, Any] = {
     "on_solo_miss": "auto_hints",
     "safety_net_solo_attempts": 2,
     "max_attempts": None,
-    "guidance_mode": "fading",
+    "guidance_mode": "walkthrough",
 }
 
 MASTERY_PRESET: Dict[str, Any] = {
@@ -38,7 +38,7 @@ MASTERY_PRESET: Dict[str, Any] = {
     "on_solo_miss": "student_choice",
     "safety_net_solo_attempts": None,
     "max_attempts": None,
-    "guidance_mode": "fading",
+    "guidance_mode": "walkthrough",
 }
 
 
@@ -53,10 +53,22 @@ PRACTICE_PRESET: Dict[str, Any] = {
     "guidance_mode": "walkthrough",
 }
 
+PRACTICE_NO_HINTS_PRESET: Dict[str, Any] = {
+    "mode": "no_hints",
+    "required_solo_solves": 1,
+    "guided_credit_mode": "percent",
+    "guided_credit_pct": 50,
+    "on_solo_miss": "auto_hints",
+    "safety_net_solo_attempts": None,
+    "max_attempts": None,
+    "guidance_mode": "independent",
+}
+
 DEFAULT_ASSIGNMENT_PRESETS: Dict[str, Dict[str, Any]] = {
     "guided_practice": dict(GUIDED_PRACTICE_PRESET),
     "mastery": dict(MASTERY_PRESET),
     "practice": dict(PRACTICE_PRESET),
+    "practice_no_hints": dict(PRACTICE_NO_HINTS_PRESET),
 }
 
 

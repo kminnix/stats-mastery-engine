@@ -251,7 +251,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
     guided_practice: {
         label: '📘 Guided Practice',
         mode: 'scaffold',
-        guidance_mode: 'fading',
+        guidance_mode: 'walkthrough',
         required_solo_solves: 1,
         guided_credit_mode: 'percent',
         guided_credit_pct: 50,
@@ -262,7 +262,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
     mastery: {
         label: '🎯 Mastery',
         mode: 'scaffold',
-        guidance_mode: 'fading',
+        guidance_mode: 'walkthrough',
         required_solo_solves: 2,
         guided_credit_mode: 'equal_share',
         guided_credit_pct: 33,
@@ -271,7 +271,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         max_attempts: null
     },
     practice: {
-        label: '✏️ Practice Only',
+        label: '✏️ Practice (Hints ON)',
         mode: 'all_hints',
         guidance_mode: 'walkthrough',
         required_solo_solves: 1,
@@ -280,8 +280,24 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         on_solo_miss: 'auto_hints',
         safety_net_solo_attempts: null,
         max_attempts: null
+    },
+    practice_no_hints: {
+        label: '📝 Practice (No Hints)',
+        mode: 'no_hints',
+        guidance_mode: 'independent',
+        required_solo_solves: 1,
+        guided_credit_mode: 'percent',
+        guided_credit_pct: 50,
+        on_solo_miss: 'auto_hints',
+        safety_net_solo_attempts: null,
+        max_attempts: null
     }
 };
+
+function autoGuidanceForMode(mode, isTest = false) {
+    if (isTest || mode === 'no_hints') return 'independent';
+    return 'walkthrough';
+}
 
 let activePresetKey = 'guided_practice';
 let activeAssignmentDefaults = { ...RECOMMENDED_ASSIGNMENT_PRESETS.guided_practice };
@@ -362,9 +378,7 @@ function normalizeAssignmentDefaults(raw = {}) {
         const parsedMax = parseInt(raw.max_attempts, 10);
         if (Number.isInteger(parsedMax) && parsedMax >= 1) max_attempts = Math.min(100, parsedMax);
     }
-    const guidance_mode = ['walkthrough', 'fading', 'error_blueprint', 'independent'].includes(raw.guidance_mode)
-        ? raw.guidance_mode
-        : 'fading';
+    const guidance_mode = autoGuidanceForMode(normMode, false);
     return {
         mode: normMode,
         guidance_mode,
@@ -387,7 +401,6 @@ function getResolvedClassPresets() {
     if (!saved.guided_practice && tp.default_assignment_mode === 'scaffold') {
         out.guided_practice = normalizeAssignmentDefaults({
             ...out.guided_practice,
-            guidance_mode: tp.default_assignment_guidance_mode || out.guided_practice.guidance_mode,
             required_solo_solves: tp.default_guided_required_solo ?? out.guided_practice.required_solo_solves,
             guided_credit_mode: tp.default_guided_credit_mode || out.guided_practice.guided_credit_mode,
             guided_credit_pct: tp.default_guided_credit_pct ?? out.guided_practice.guided_credit_pct,
@@ -428,8 +441,7 @@ function findMatchingPresetKey(defaults, presets) {
     const keys = Object.keys(RECOMMENDED_ASSIGNMENT_PRESETS);
     for (const key of keys) {
         const candidate = normalizeAssignmentDefaults(presets[key]);
-        const sameBase = candidate.mode === target.mode && candidate.guidance_mode === target.guidance_mode;
-        if (!sameBase) continue;
+        if (candidate.mode !== target.mode) continue;
         if (target.mode !== 'scaffold') return key;
         if (
             candidate.required_solo_solves === target.required_solo_solves &&
@@ -443,13 +455,6 @@ function findMatchingPresetKey(defaults, presets) {
         }
     }
     return null;
-}
-
-function formatHintStyleLabel(style) {
-    if (style === 'walkthrough') return 'Always ON';
-    if (style === 'error_blueprint') return 'After Mistake';
-    if (style === 'independent') return 'OFF';
-    return 'Fading';
 }
 
 function setAssignmentDefaultsUI(defaults, presetKey = undefined) {
@@ -479,16 +484,15 @@ function syncAssignmentDefaultsVisibility() {
     const summaryEl = document.getElementById('active-preset-summary');
     if (summaryEl) {
         const eff = getAssignmentDefaultsFromUI();
-        const hintText = formatHintStyleLabel(eff.guidance_mode);
         const ruleSummary = eff.mode === 'scaffold'
             ? summarizeBlockProgression({ ...eff, count: 1 }, false)
             : eff.mode === 'all_hints'
                 ? 'Practice (Hints ON until solved for 100%)'
-                : 'Assessment Mode (No Hints)';
+                : 'Practice (No Hints until solved for 100%)';
         const labelPrefix = activePresetKey && RECOMMENDED_ASSIGNMENT_PRESETS[activePresetKey]
             ? `Active preset (${RECOMMENDED_ASSIGNMENT_PRESETS[activePresetKey].label}):`
             : 'Active assignment defaults:';
-        summaryEl.textContent = `${labelPrefix} ${ruleSummary} · Hint Style: ${hintText}. Click ⚙ Customize on any block to override individual questions.`;
+        summaryEl.textContent = `${labelPrefix} ${ruleSummary}. Click ⚙ Customize on any block to override individual questions.`;
     }
 }
 
@@ -506,10 +510,8 @@ function defaultBlockMode() {
 }
 
 function defaultGuidanceMode() {
-    if (document.getElementById('assessment-type').value === 'test') {
-        return selectedClassToolPolicy().default_test_guidance_mode || 'independent';
-    }
-    return getAssignmentDefaultsFromUI().guidance_mode || 'fading';
+    const isTest = document.getElementById('assessment-type').value === 'test';
+    return autoGuidanceForMode(defaultBlockMode(), isTest);
 }
 
 function defaultTestSubmissionMode() {
@@ -560,7 +562,7 @@ function resolveEffectiveBlock(block) {
     return {
         ...block,
         mode: normMode,
-        guidance_mode: block.guidance_mode || defaults.guidance_mode,
+        guidance_mode: autoGuidanceForMode(normMode, isTest),
         required_solo_solves: solo,
         required_passes: solo,
         required_clean_passes: solo,
@@ -584,7 +586,7 @@ function summarizeBlockProgression(effective, isTest) {
         return `Practice (Hints ON) · Solve ${effective.count} to reach 100%`;
     }
     if (effective.mode === 'no_hints') {
-        return `Assessment Mode (No Hints) · ${effective.count} Q`;
+        return `Practice (No Hints) · Solve ${effective.count} to reach 100%`;
     }
     const solo = effective.required_solo_solves || 1;
     const creditText = effective.guided_credit_mode === 'none'
@@ -746,8 +748,8 @@ function renderBlocksList() {
         const modeBadge = document.createElement('span');
         const modeLabels = {
             scaffold: ['mode-badge-scaffold', 'Guided → Independent'],
-            no_hints: ['mode-badge-test', 'Assessment'],
-            all_hints: ['', 'Practice']
+            no_hints: ['mode-badge-test', isTest ? 'Assessment' : 'Practice (No Hints)'],
+            all_hints: ['', 'Practice (Hints ON)']
         };
         const [modeClass, modeText] = modeLabels[eff.mode] || modeLabels.scaffold;
         modeBadge.className = `mode-badge ${block.is_custom ? 'mode-badge-custom' : modeClass}`;
@@ -874,8 +876,8 @@ function renderBlocksList() {
                 mode.id = `mode-block-${block.id}`;
                 [
                     ['scaffold', '🎓 Guided → Independent'],
-                    ['all_hints', '📘 Practice (Hints ON until solved)'],
-                    ['no_hints', '📝 Assessment Mode (No Hints)']
+                    ['all_hints', '✏️ Practice (Hints ON until solved)'],
+                    ['no_hints', '📝 Practice (No Hints until solved)']
                 ].forEach(([value, label]) => {
                     const option = document.createElement('option');
                     option.value = value;
@@ -887,25 +889,6 @@ function renderBlocksList() {
                 modeLabel.appendChild(mode);
                 controls.appendChild(modeLabel);
             }
-
-            const guidanceLabel = document.createElement('label');
-            guidanceLabel.textContent = 'Hint Style: ';
-            const guidance = document.createElement('select');
-            [
-                ['walkthrough', 'Always ON (Hints upfront)'],
-                ['fading', 'Fading (1st Q only)'],
-                ['error_blueprint', 'After Mistake (After 1st miss)'],
-                ['independent', 'OFF (No inline hints)']
-            ].forEach(([value, label]) => guidance.add(new Option(label, value)));
-            guidance.value = eff.guidance_mode || defaultGuidanceMode();
-            guidance.addEventListener('change', () => {
-                markBlockCustomized(block);
-                block.guidance_mode = guidance.value;
-                block.guidanceIsDefault = false;
-                renderBlocksList();
-            });
-            guidanceLabel.appendChild(guidance);
-            controls.appendChild(guidanceLabel);
 
             const stepAttemptsLabel = document.createElement('label');
             stepAttemptsLabel.textContent = 'Max Tries/Step: ';
@@ -1190,6 +1173,7 @@ function updateBlockMode(blockId, newMode) {
     if (!block || !['no_hints', 'all_hints', 'scaffold', 'mastery'].includes(newMode)) return;
     markBlockCustomized(block);
     block.mode = newMode === 'mastery' ? 'scaffold' : newMode;
+    block.guidance_mode = autoGuidanceForMode(block.mode, false);
     block.modeIsDefault = false;
     renderBlocksList();
 }
