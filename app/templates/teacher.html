@@ -528,7 +528,11 @@
 
     <div id="dashboard-content" style="display: none;">
         <div class="class-bar">
-            <label for="class-select" style="font-weight: 600; color: #334155;">Active Section:</label>
+            <div class="filter-pills" role="group" aria-label="Course status filter">
+                <button id="filter-active-classes-btn" type="button" class="btn-pill active" onclick="setClassArchiveFilter(false)">Active Classes</button>
+                <button id="filter-archived-classes-btn" type="button" class="btn-pill" onclick="setClassArchiveFilter(true)">📦 Archived (<span id="archived-classes-count">0</span>)</button>
+            </div>
+            <label for="class-select" id="class-select-label" style="font-weight: 600; color: #334155;">Active Section:</label>
             <select id="class-select" onchange="onClassSelected()" style="padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1; max-width: 100%;">
                 <option value="">Select a class...</option>
             </select>
@@ -539,6 +543,11 @@
             </span>
 
             <button class="btn-secondary" onclick="promptCreateClass()" style="margin-left: auto; padding: 8px 14px;">+ Create New Class</button>
+        </div>
+
+        <div id="archived-class-banner" style="display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 11px 16px; margin-bottom: 14px; border-radius: 10px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; font-size: 0.9rem;">
+            <span><strong>📦 Archived Course:</strong> This class is hidden from your active working classes and student task lists, while all gradebooks, assignments, and student data remain preserved.</span>
+            <button type="button" class="btn-primary" onclick="restoreActiveClass()" style="padding: 6px 14px; font-size: 0.85rem;">♻️ Unarchive Course</button>
         </div>
 
         <!-- Section Navigation -->
@@ -868,10 +877,17 @@
                     <p style="margin: 0 0 12px; color: #64748b;">Generate a new code. Students with the old code will no longer be able to join.</p>
                     <button class="btn-secondary" type="button" onclick="regenerateActiveJoinCode()">Regenerate Join Code</button>
                 </section>
-                <section style="padding: 16px; border: 1px solid #fecaca; border-radius: 8px; background: #fffafa;">
-                    <h3 style="margin: 0 0 8px; color: #991b1b;">Delete Section</h3>
-                    <p style="margin: 0 0 12px; color: #7f1d1d;">Permanently delete this class section. This action cannot be undone.</p>
-                    <button class="btn-secondary" type="button" onclick="deleteActiveClass()" style="border-color: #ef4444; color: #b91c1c;">Delete Class Section</button>
+                <section id="archive-class-section" style="padding: 16px; border: 1px solid #fcd34d; border-radius: 8px; background: #fffbeb;">
+                    <h3 id="archive-class-heading" style="margin: 0 0 8px; color: #92400e;">📦 Archive Course</h3>
+                    <p id="archive-class-description" style="margin: 0 0 12px; color: #78350f;">Archive this course to remove it from your active working classes and student task lists. All gradebooks, rosters, and assignments remain saved so you can view or unarchive it later.</p>
+                    <button id="archive-class-btn" class="btn-secondary" type="button" onclick="toggleArchiveActiveClass()" style="border-color: #d97706; color: #92400e;">📦 Archive Course</button>
+                </section>
+                <section style="padding: 16px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fafbfc;">
+                    <h3 style="margin: 0 0 8px; color: #334155;">🗂️ Archived Courses</h3>
+                    <p style="margin: 0 0 12px; color: #64748b; font-size: 0.9rem;">Review past sections or restore them back into your active working classes.</p>
+                    <div id="archived-classes-list" style="display: grid; gap: 8px;">
+                        <p style="margin: 0; color: #94a3b8; font-size: 0.9rem;">No archived courses.</p>
+                    </div>
                 </section>
                 <p id="settings-feedback" role="status" style="display: none; margin: 0; color: #475569;"></p>
             </div>

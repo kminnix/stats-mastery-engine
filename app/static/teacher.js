@@ -836,32 +836,64 @@ async function preloadAllSectionData(force = false) {
     ]);
 }
 
-async function loadTeacherClasses() {
+let showArchivedClasses = false;
+
+function getVisibleClasses() {
+    return currentClasses.filter(cls => Boolean(cls.is_archived) === showArchivedClasses);
+}
+
+function syncClassFilterPills() {
+    const activeBtn = document.getElementById('filter-active-classes-btn');
+    const archivedBtn = document.getElementById('filter-archived-classes-btn');
+    const countEl = document.getElementById('archived-classes-count');
+    const labelEl = document.getElementById('class-select-label');
+    const archivedCount = currentClasses.filter(cls => Boolean(cls.is_archived)).length;
+    if (countEl) countEl.textContent = String(archivedCount);
+    if (activeBtn) activeBtn.classList.toggle('active', !showArchivedClasses);
+    if (archivedBtn) archivedBtn.classList.toggle('active', showArchivedClasses);
+    if (labelEl) labelEl.textContent = showArchivedClasses ? 'Archived Course:' : 'Active Section:';
+}
+
+function populateClassSelect(preferredClassId = null) {
+    const select = document.getElementById('class-select');
+    const visible = getVisibleClasses();
+    select.innerHTML = visible.length
+        ? ''
+        : `<option value="">${showArchivedClasses ? 'No archived courses' : 'Select a class...'}</option>`;
+
+    visible.forEach(cls => {
+        const opt = document.createElement('option');
+        opt.value = cls.id;
+        opt.innerText = cls.is_archived ? `${cls.name} (Archived)` : cls.name;
+        select.appendChild(opt);
+    });
+
+    const targetId = preferredClassId ?? teacherPreferences.class_id ?? '';
+    const savedClass = visible.find(cls => String(cls.id) === String(targetId));
+    select.value = savedClass ? String(savedClass.id) : (visible.length ? String(visible[0].id) : '');
+}
+
+function setClassArchiveFilter(archived, preferredClassId = null) {
+    showArchivedClasses = Boolean(archived);
+    syncClassFilterPills();
+    populateClassSelect(preferredClassId);
+    onClassSelected();
+}
+
+async function loadTeacherClasses(preferredClassId = null) {
     if (!currentUser) return;
     const userId = currentUser.id;
     const requestVersion = ++teacherClassesRequestVersion;
     try {
-        const res = await fetch(`/api/teacher/classes/${encodeURIComponent(userId)}`, { headers: getAuthHeaders() });
+        const res = await fetch(`/api/teacher/classes/${encodeURIComponent(userId)}?include_archived=true`, { headers: getAuthHeaders() });
         if (!res.ok) throw new Error(`Could not load classes (${res.status}).`);
         const classes = await res.json();
         if (currentUser?.id !== userId || requestVersion !== teacherClassesRequestVersion) return;
         if (!Array.isArray(classes)) throw new Error('Invalid class list received.');
         currentClasses = classes;
-        const select = document.getElementById('class-select');
-        select.innerHTML = '<option value="">Select a class...</option>';
-
-        currentClasses.forEach(cls => {
-            const opt = document.createElement('option');
-            opt.value = cls.id;
-            opt.innerText = cls.name;
-            select.appendChild(opt);
-        });
-
-        const savedClass = currentClasses.find(cls =>
-            String(cls.id) === String(teacherPreferences.class_id || '')
-        );
-        select.value = savedClass ? String(savedClass.id) :
-            currentClasses.length ? String(currentClasses[0].id) : '';
+        syncClassFilterPills();
+        populateClassSelect(preferredClassId);
+        renderArchivedClassesList();
         onClassSelected();
         switchView(activeView);
     } catch (e) {
@@ -879,11 +911,17 @@ function onClassSelected() {
     const select = document.getElementById('class-select');
     const codeContainer = document.getElementById('active-code-container');
     const codeBadge = document.getElementById('active-code-badge');
+    const archivedBanner = document.getElementById('archived-class-banner');
     const classId = select.value;
-    teacherPreferences.class_id = classId;
-    saveTeacherPreferences();
+    if (!showArchivedClasses && classId) {
+        teacherPreferences.class_id = classId;
+        saveTeacherPreferences();
+    }
     const notationSelect = document.getElementById('class-notation-select');
-    const selectedClass = currentClasses.find(item => String(item.id) === classId);
+    const selectedClass = currentClasses.find(item => String(item.id) === String(classId));
+    if (archivedBanner) {
+        archivedBanner.style.display = selectedClass?.is_archived ? 'flex' : 'none';
+    }
     notationSelect.disabled = !selectedClass || pendingNotationSaves.has(String(classId));
     notationSelect.value = selectedClass?.default_notation || 'ab';
     document.querySelectorAll('#class-settings-view input[type="checkbox"]').forEach(input => {
@@ -892,7 +930,9 @@ function onClassSelected() {
     });
     document.getElementById('policy-mastery-passes').value = String(selectedClass?.tool_policy?.mastery_required_passes || 2);
     document.getElementById('policy-corrections-scope').value = selectedClass?.tool_policy?.corrections_scope || 'missed_steps';
+    syncClassAssignmentDefaultsUI(selectedClass);
     syncClassAssessmentDefaultsUI(selectedClass);
+    syncArchiveClassUI(selectedClass);
 
     if (teacherCache.classId !== classId) {
         teacherCache.classId = classId;
@@ -910,10 +950,10 @@ function onClassSelected() {
         return;
     }
 
-    const activeCls = currentClasses.find(c => c.id === classId);
+    const activeCls = currentClasses.find(c => String(c.id) === String(classId));
     if (activeCls) {
         codeBadge.innerText = activeCls.join_code;
-        codeContainer.style.display = 'inline-flex';
+        codeContainer.style.display = activeCls.is_archived ? 'none' : 'inline-flex';
         if (activeView === 'class-settings') loadClassSettingsPanel();
         else if (activeView === 'settings') loadClassSettings();
         else if (activeView === 'item-analysis') loadItemAnalysis();
@@ -1202,6 +1242,92 @@ function loadClassSettingsPanel() {
     if (statusEl) statusEl.style.display = 'none';
 }
 
+function syncArchiveClassUI(activeClass) {
+    const section = document.getElementById('archive-class-section');
+    const heading = document.getElementById('archive-class-heading');
+    const desc = document.getElementById('archive-class-description');
+    const btn = document.getElementById('archive-class-btn');
+    if (!section || !heading || !desc || !btn) return;
+    const isArchived = Boolean(activeClass?.is_archived);
+    if (isArchived) {
+        section.style.borderColor = '#93c5fd';
+        section.style.background = '#eff6ff';
+        heading.style.color = '#1e3a8a';
+        heading.textContent = '♻️ Unarchive Course';
+        desc.style.color = '#1e40af';
+        desc.textContent = 'Restore this course back into your active working classes. Students will see its active assignments again and can join using its code.';
+        btn.style.borderColor = '#2563eb';
+        btn.style.color = '#1d4ed8';
+        btn.textContent = '♻️ Unarchive Course';
+    } else {
+        section.style.borderColor = '#fcd34d';
+        section.style.background = '#fffbeb';
+        heading.style.color = '#92400e';
+        heading.textContent = '📦 Archive Course';
+        desc.style.color = '#78350f';
+        desc.textContent = 'Archive this course to remove it from your active working classes and student task lists. All gradebooks, rosters, and assignments remain saved so you can view or unarchive it later.';
+        btn.style.borderColor = '#d97706';
+        btn.style.color = '#92400e';
+        btn.textContent = '📦 Archive Course';
+    }
+    btn.disabled = !activeClass;
+}
+
+function renderArchivedClassesList() {
+    const container = document.getElementById('archived-classes-list');
+    if (!container) return;
+    const archived = currentClasses.filter(cls => Boolean(cls.is_archived));
+    container.replaceChildren();
+    if (!archived.length) {
+        const empty = document.createElement('p');
+        empty.style.cssText = 'margin: 0; color: #94a3b8; font-size: 0.9rem;';
+        empty.textContent = 'No archived courses.';
+        container.appendChild(empty);
+        return;
+    }
+    archived.forEach(cls => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff;';
+
+        const info = document.createElement('div');
+        const title = document.createElement('strong');
+        title.style.color = '#1e293b';
+        title.textContent = cls.name || 'Archived Course';
+        info.appendChild(title);
+        if (cls.archived_at) {
+            const meta = document.createElement('div');
+            meta.style.cssText = 'font-size: 0.78rem; color: #64748b;';
+            const d = new Date(cls.archived_at);
+            meta.textContent = Number.isNaN(d.getTime()) ? 'Archived' : `Archived ${d.toLocaleDateString()}`;
+            info.appendChild(meta);
+        }
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display: flex; gap: 6px; flex-wrap: wrap;';
+
+        const viewBtn = document.createElement('button');
+        viewBtn.type = 'button';
+        viewBtn.className = 'btn-secondary btn-sm';
+        viewBtn.textContent = '👁 View';
+        viewBtn.addEventListener('click', () => viewArchivedClass(cls.id));
+
+        const restoreBtn = document.createElement('button');
+        restoreBtn.type = 'button';
+        restoreBtn.className = 'btn-primary btn-sm';
+        restoreBtn.textContent = '♻️ Unarchive';
+        restoreBtn.addEventListener('click', () => restoreActiveClass(cls.id));
+
+        actions.append(viewBtn, restoreBtn);
+        row.append(info, actions);
+        container.appendChild(row);
+    });
+}
+
+function viewArchivedClass(classId) {
+    setClassArchiveFilter(true, classId);
+    switchView('gradebook');
+}
+
 function loadClassSettings() {
     const activeClass = getActiveClass();
     const nameInput = document.getElementById('settings-class-name');
@@ -1209,10 +1335,13 @@ function loadClassSettings() {
     nameInput.value = activeClass?.name || '';
     nameInput.disabled = !activeClass;
     document.querySelectorAll('#settings-view button').forEach(button => {
+        if (button.closest('#archived-classes-list')) return;
         button.disabled = !activeClass;
     });
     document.getElementById('policy-mastery-passes').disabled = !activeClass || pendingToolPolicySaves.has(String(activeClass.id));
     document.getElementById('policy-corrections-scope').disabled = !activeClass || pendingToolPolicySaves.has(String(activeClass.id));
+    syncArchiveClassUI(activeClass);
+    renderArchivedClassesList();
     if (feedback) feedback.style.display = 'none';
     if (!activeClass) showSettingsFeedback('Select a class to manage its settings.', true);
 }
@@ -1272,7 +1401,8 @@ async function renameActiveClass() {
         activeClass.name = result.name;
         const option = Array.from(document.getElementById('class-select').options)
             .find(item => item.value === String(activeClass.id));
-        if (option) option.textContent = result.name;
+        if (option) option.textContent = activeClass.is_archived ? `${result.name} (Archived)` : result.name;
+        renderArchivedClassesList();
         showSettingsFeedback('Section name updated.');
     } catch (error) {
         showSettingsFeedback(error.message || 'Could not rename this section.', true);
@@ -1299,27 +1429,66 @@ async function regenerateActiveJoinCode() {
     }
 }
 
-async function deleteActiveClass() {
+async function toggleArchiveActiveClass() {
     const activeClass = getActiveClass();
     if (!activeClass) return showSettingsFeedback('Select a class first.', true);
-    const confirmation = await window.showPrompt(
-        `This permanently deletes "${activeClass.name}". Type DELETE to confirm.`,
-        '',
-        { title: 'Delete Class Section?', confirmText: 'Delete Class', placeholder: 'DELETE' }
+    if (activeClass.is_archived) return restoreActiveClass(activeClass.id);
+    return archiveActiveClass(activeClass.id);
+}
+
+async function archiveActiveClass(targetClassId = null) {
+    const targetClass = targetClassId
+        ? currentClasses.find(c => String(c.id) === String(targetClassId))
+        : getActiveClass();
+    if (!targetClass) return showSettingsFeedback('Select a class first.', true);
+    const confirmed = await window.showConfirm(
+        `Archive "${targetClass.name}"? It will be removed from your active working classes and student task lists, while keeping all gradebooks, rosters, and assignments accessible in Archived Classes.`,
+        { title: 'Archive Course?', confirmText: 'Archive Course' }
     );
-    if (confirmation !== 'DELETE') return;
+    if (!confirmed) return;
 
     try {
-        const response = await fetch(`/api/teacher/classes/${encodeURIComponent(activeClass.id)}`, {
-            method: 'DELETE',
+        const response = await fetch(`/api/teacher/classes/${encodeURIComponent(targetClass.id)}/archive`, {
+            method: 'PATCH',
             headers: getAuthHeaders()
         });
         const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.detail || 'Could not delete this section.');
+        if (!response.ok) throw new Error(result.detail || 'Could not archive this course.');
+        showArchivedClasses = false;
+        window.showToast?.(`Archived "${targetClass.name}". You can view or unarchive it anytime under Archived Classes.`, { type: 'success' });
         await loadTeacherClasses();
         switchView('gradebook');
     } catch (error) {
-        showSettingsFeedback(error.message || 'Could not delete this section.', true);
+        showSettingsFeedback(error.message || 'Could not archive this course.', true);
+        window.showToast?.(error.message || 'Could not archive this course.', { type: 'error' });
+    }
+}
+
+async function restoreActiveClass(targetClassId = null) {
+    const targetClass = targetClassId
+        ? currentClasses.find(c => String(c.id) === String(targetClassId))
+        : getActiveClass();
+    if (!targetClass) return showSettingsFeedback('Select a class first.', true);
+    const confirmed = await window.showConfirm(
+        `Unarchive "${targetClass.name}" and return it to your active working classes?`,
+        { title: 'Unarchive Course?', confirmText: 'Unarchive Course' }
+    );
+    if (!confirmed) return;
+
+    try {
+        const response = await fetch(`/api/teacher/classes/${encodeURIComponent(targetClass.id)}/restore`, {
+            method: 'PATCH',
+            headers: getAuthHeaders()
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.detail || 'Could not unarchive this course.');
+        showArchivedClasses = false;
+        window.showToast?.(`Unarchived "${targetClass.name}".`, { type: 'success' });
+        await loadTeacherClasses(targetClass.id);
+        switchView('gradebook');
+    } catch (error) {
+        showSettingsFeedback(error.message || 'Could not unarchive this course.', true);
+        window.showToast?.(error.message || 'Could not unarchive this course.', { type: 'error' });
     }
 }
 
@@ -2613,8 +2782,10 @@ async function promptCreateClass() {
             body: JSON.stringify({ teacher_id: currentUser.id, name: name.trim() })
         });
         if (res.ok) {
+            const created = await res.json().catch(() => null);
+            showArchivedClasses = false;
             window.showToast?.(`Created "${name.trim()}".`, { type: 'success' });
-            await loadTeacherClasses();
+            await loadTeacherClasses(created?.id || null);
         } else {
             window.showToast?.('Error creating section.', { type: 'error' });
         }

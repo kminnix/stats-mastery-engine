@@ -484,16 +484,92 @@ async def create_class(payload: CreateClassPayload, authorization: Optional[str]
         raise HTTPException(status_code=400, detail="Could not create class")
     return res.data[0]
 
+def _is_missing_class_archive_column_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return ("is_archived" in msg or "archived_at" in msg) and (
+        "does not exist" in msg or "schema cache" in msg or "42703" in msg or "pgrst204" in msg
+    )
+
+
+def _is_class_archived(row: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(row, dict):
+        return False
+    if "is_archived" in row and row["is_archived"] is not None:
+        return bool(row["is_archived"])
+    tp = row.get("tool_policy")
+    return bool(isinstance(tp, dict) and tp.get("_class_archived"))
+
+
+def _class_archived_at(row: Optional[Dict[str, Any]]) -> Optional[str]:
+    if not isinstance(row, dict):
+        return None
+    if row.get("archived_at"):
+        return row["archived_at"]
+    tp = row.get("tool_policy")
+    if isinstance(tp, dict) and tp.get("_class_archived_at"):
+        return tp["_class_archived_at"]
+    return None
+
+
+def _normalize_class_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(row)
+    out["is_archived"] = _is_class_archived(row)
+    out["archived_at"] = _class_archived_at(row)
+    return out
+
+
+def _set_class_archive_state(db: Client, class_id: str, teacher_id: str, archived: bool) -> Dict[str, Any]:
+    now_iso = datetime.now(timezone.utc).isoformat() if archived else None
+    try:
+        res = (
+            db.table("classes")
+            .update({"is_archived": archived, "archived_at": now_iso})
+            .eq("id", class_id)
+            .eq("teacher_id", teacher_id)
+            .execute()
+        )
+        if not res.data:
+            raise HTTPException(status_code=404, detail="Class section not found")
+        return _normalize_class_row(res.data[0])
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if not _is_missing_class_archive_column_error(exc):
+            raise HTTPException(status_code=400, detail=f"Could not update archive status: {exc}") from exc
+        # Fallback if the is_archived column migration has not been applied yet:
+        existing = db.table("classes").select("*").eq("id", class_id).eq("teacher_id", teacher_id).execute()
+        if not existing.data:
+            raise HTTPException(status_code=404, detail="Class section not found")
+        tp = dict(existing.data[0].get("tool_policy") or {})
+        tp["_class_archived"] = archived
+        if archived:
+            tp["_class_archived_at"] = now_iso
+        else:
+            tp.pop("_class_archived_at", None)
+        res = (
+            db.table("classes")
+            .update({"tool_policy": tp})
+            .eq("id", class_id)
+            .eq("teacher_id", teacher_id)
+            .execute()
+        )
+        if not res.data:
+            raise HTTPException(status_code=400, detail="Could not update archive status")
+        return _normalize_class_row(res.data[0])
+
+
 @app.post("/api/classes/join")
 async def join_class(payload: JoinClassPayload, authorization: Optional[str] = Header(None)):
     db = get_scoped_supabase(authorization)
     clean_code = payload.join_code.strip().upper()
 
-    cls_query = db.table("classes").select("id, name").eq("join_code", clean_code).execute()
+    cls_query = db.table("classes").select("*").eq("join_code", clean_code).execute()
     if not cls_query.data:
         raise HTTPException(status_code=404, detail="Class code not found. Check code and retry.")
 
     class_data = cls_query.data[0]
+    if _is_class_archived(class_data):
+        raise HTTPException(status_code=400, detail="This class has been archived and is no longer accepting new students.")
     class_id = class_data["id"]
 
     db.table("enrollments").upsert({
@@ -504,13 +580,20 @@ async def join_class(payload: JoinClassPayload, authorization: Optional[str] = H
     return {"message": f"Successfully enrolled in {class_data['name']}", "class_name": class_data["name"]}
 
 @app.get("/api/teacher/classes/{teacher_id}")
-async def list_teacher_classes(teacher_id: str, authorization: Optional[str] = Header(None)):
+async def list_teacher_classes(
+    teacher_id: str,
+    include_archived: bool = False,
+    authorization: Optional[str] = Header(None),
+):
     access = verify_teacher_access(authorization)
     if teacher_id != access["user"].id:
         raise HTTPException(status_code=403, detail="Forbidden: Teacher ID mismatch")
     db = get_scoped_supabase(authorization)
     classes_res = db.table("classes").select("*").eq("teacher_id", teacher_id).order("created_at").execute()
-    return classes_res.data or []
+    rows = [_normalize_class_row(row) for row in (classes_res.data or [])]
+    if not include_archived:
+        rows = [row for row in rows if not row["is_archived"]]
+    return rows
 
 @app.patch("/api/teacher/classes/{class_id}")
 async def rename_teacher_class(
@@ -534,7 +617,7 @@ async def rename_teacher_class(
     )
     if not result.data:
         raise HTTPException(status_code=400, detail="Could not update section name")
-    return result.data[0]
+    return _normalize_class_row(result.data[0])
 
 @app.patch("/api/teacher/classes/{class_id}/settings")
 async def update_teacher_class_settings(
@@ -549,7 +632,18 @@ async def update_teacher_class_settings(
     if payload.default_notation is not None:
         updates["default_notation"] = payload.default_notation
     if payload.tool_policy is not None:
-        updates["tool_policy"] = payload.tool_policy.model_dump()
+        dumped = payload.tool_policy.model_dump()
+        # Preserve fallback archive markers if stored inside tool_policy before SQL migration
+        try:
+            existing_tp_res = db.table("classes").select("tool_policy").eq("id", class_id).execute()
+            existing_tp = (existing_tp_res.data[0].get("tool_policy") or {}) if existing_tp_res.data else {}
+            if isinstance(existing_tp, dict) and "_class_archived" in existing_tp:
+                dumped["_class_archived"] = existing_tp["_class_archived"]
+                if "_class_archived_at" in existing_tp:
+                    dumped["_class_archived_at"] = existing_tp["_class_archived_at"]
+        except Exception:
+            pass
+        updates["tool_policy"] = dumped
     if not updates:
         raise HTTPException(status_code=400, detail="No class settings provided")
     result = (
@@ -561,7 +655,7 @@ async def update_teacher_class_settings(
     )
     if not result.data:
         raise HTTPException(status_code=400, detail="Could not update class settings")
-    return result.data[0]
+    return _normalize_class_row(result.data[0])
 
 @app.post("/api/teacher/classes/{class_id}/join-code")
 async def regenerate_teacher_class_join_code(
@@ -583,6 +677,32 @@ async def regenerate_teacher_class_join_code(
         raise HTTPException(status_code=400, detail="Could not regenerate student join code")
     return {"join_code": result.data[0]["join_code"]}
 
+@app.patch("/api/teacher/classes/{class_id}/archive")
+async def archive_teacher_class(
+    class_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """Archives a class section so it leaves the active working list while remaining accessible later."""
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    verify_teacher_class_access(db, class_id, access["user"].id)
+    updated = _set_class_archive_state(db, class_id, access["user"].id, archived=True)
+    return {"status": "archived", "is_archived": True, "archived_at": updated.get("archived_at"), "class": updated}
+
+
+@app.patch("/api/teacher/classes/{class_id}/restore")
+async def restore_teacher_class(
+    class_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """Unarchives a class section back into the teacher's active working classes."""
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    verify_teacher_class_access(db, class_id, access["user"].id)
+    updated = _set_class_archive_state(db, class_id, access["user"].id, archived=False)
+    return {"status": "restored", "is_archived": False, "archived_at": None, "class": updated}
+
+
 @app.delete("/api/teacher/classes/{class_id}")
 async def delete_teacher_class(
     class_id: str,
@@ -598,23 +718,26 @@ async def delete_teacher_class(
 async def get_teacher_class_tasks(
     teacher_id: str,
     class_id: Optional[str] = None,
+    include_archived: bool = False,
     authorization: Optional[str] = Header(None)
 ):
-    """Fetches active assessments for one or all classes owned by a teacher."""
+    """Fetches active assessments for one or all active classes owned by a teacher."""
     access = verify_teacher_access(authorization)
     if teacher_id != access["user"].id:
         raise HTTPException(status_code=403, detail="Forbidden: Teacher ID mismatch")
     db = get_scoped_supabase(authorization)
     classes_res = (
         db.table("classes")
-        .select("id, name, default_notation, tool_policy")
+        .select("*")
         .eq("teacher_id", teacher_id)
         .execute()
     )
-    teacher_classes = classes_res.data or []
-    class_ids = [item["id"] for item in teacher_classes]
-    if class_id and class_id not in class_ids:
+    all_classes = [_normalize_class_row(item) for item in (classes_res.data or [])]
+    all_ids = {item["id"] for item in all_classes}
+    if class_id and class_id not in all_ids:
         raise HTTPException(status_code=403, detail="Forbidden: Class access denied")
+    teacher_classes = all_classes if (include_archived or class_id) else [c for c in all_classes if not c["is_archived"]]
+    class_ids = [item["id"] for item in teacher_classes]
     if not teacher_classes:
         return {"classes": [], "tasks": []}
 
@@ -3131,12 +3254,14 @@ def _get_student_tasks(db: Client, student_id: str):
     if not class_ids:
         return []
 
-    cls_res = db.table("classes").select("id, name, default_notation, tool_policy").in_("id", class_ids).execute()
-    class_map = {course["id"]: course for course in (cls_res.data or [])}
+    cls_res = db.table("classes").select("*").in_("id", class_ids).execute()
+    class_rows = cls_res.data or []
+    archived_class_ids = {course["id"] for course in class_rows if _is_class_archived(course)}
+    class_map = {course["id"]: course for course in class_rows}
 
-    # 2. Get active assessments for these classes
+    # 2. Get active assessments for these classes (excluding archived courses)
     assess_res = db.rpc("student_assessment_list", {}).execute()
-    assessments = assess_res.data or []
+    assessments = [a for a in (assess_res.data or []) if a.get("class_id") not in archived_class_ids]
     if not assessments:
         return []
 
