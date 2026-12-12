@@ -42,6 +42,30 @@ def _alternative_symbol(alternative: str) -> str:
     return r"\neq" if alternative == "!=" else alternative
 
 
+def _target_test_statistic(alternative: str, alpha: float, df: Optional[int] = None) -> float:
+    """Samples a textbook-realistic target z or t statistic (~50/50 reject vs fail-to-reject)."""
+    tail = alpha / 2.0 if alternative == "!=" else alpha
+    critical = float(t.ppf(1.0 - tail, df) if df is not None else norm.ppf(1.0 - tail))
+    should_reject = random.random() < 0.5
+    if should_reject:
+        low = critical + 0.18
+        high = max(low + 0.45, min(critical + 1.45, 3.6))
+        magnitude = random.uniform(low, high)
+        if alternative == "<":
+            return -magnitude
+        if alternative == ">":
+            return magnitude
+        return random.choice([-1.0, 1.0]) * magnitude
+
+    high = max(0.35, critical - 0.18)
+    magnitude = random.uniform(0.12, high)
+    if alternative == "<":
+        return -magnitude if random.random() < 0.78 else random.uniform(0.1, 1.4)
+    if alternative == ">":
+        return magnitude if random.random() < 0.78 else -random.uniform(0.1, 1.4)
+    return random.choice([-1.0, 1.0]) * magnitude
+
+
 def _parameter_definition_options(
     test_type: str,
     parameter_description: str,
@@ -576,16 +600,16 @@ def generate_one_sample_prop_z_test() -> Dict[str, Any]:
     context_noun, claimant, sample_unit, sample_success = random.choice(contexts)
     p0 = random.choice([0.2, 0.25, 0.4, 0.5, 0.6, 0.75])
     n = random.choice([50, 80, 100, 150, 200])
-    x = random.randint(0, n)
     if choose_small_counts():
         n = random.choice(SMALL_COUNT_SAMPLE_SIZES)
         p0 = random.choice([0.2, 0.25, 0.75])
-        x = random.randint(0, n)
-    phat = x / n
     se0 = math.sqrt(p0 * (1 - p0) / n)
-    z_stat = (phat - p0) / se0
     alternative = random.choice(ALTERNATIVES)
     alpha = random.choice(ALPHA_LEVELS)
+    target_z = _target_test_statistic(alternative, alpha)
+    x = max(1, min(n - 1, int(round(n * (p0 + target_z * se0)))))
+    phat = x / n
+    z_stat = (phat - p0) / se0
     p_value = _tail_probability(z_stat, alternative)
     decision = _decision(p_value, alpha)
     direction = {"<": "less than", ">": "greater than", "!=": "different from"}[alternative]
@@ -660,10 +684,11 @@ def generate_one_sample_mean_t_test() -> Dict[str, Any]:
     df = n - 1
     s = round(random.uniform(4.0, 15.0), 1)
     se = s / math.sqrt(n)
-    xbar = round(mu0 + random.uniform(-3.0, 3.0) * se, 1)
-    t_stat = (xbar - mu0) / se
     alternative = random.choice(ALTERNATIVES)
     alpha = random.choice(ALPHA_LEVELS)
+    target_t = _target_test_statistic(alternative, alpha, df)
+    xbar = round(mu0 + target_t * se, 1)
+    t_stat = (xbar - mu0) / se
     p_value = _tail_probability(t_stat, alternative, df)
     decision = _decision(p_value, alpha)
     direction = {"<": "less than", ">": "greater than", "!=": "different from"}[alternative]
@@ -718,12 +743,13 @@ def generate_two_sample_mean_t_test() -> Dict[str, Any]:
     s1 = round(random.uniform(*deviation_range), 1)
     s2 = round(random.uniform(*deviation_range), 1)
     se = math.sqrt(s1**2 / n1 + s2**2 / n2)
-    xbar2 = round(random.uniform(*mean_range), 1)
-    xbar1 = round(xbar2 + random.uniform(-2.0, 2.0) * se, 1)
-    difference = xbar1 - xbar2
-    t_stat = difference / se
     alternative = random.choice(ALTERNATIVES)
     alpha = random.choice(ALPHA_LEVELS)
+    target_t = _target_test_statistic(alternative, alpha, df)
+    xbar2 = round(random.uniform(*mean_range), 1)
+    xbar1 = round(max(1.0, xbar2 + target_t * se), 1)
+    difference = xbar1 - xbar2
+    t_stat = difference / se
     p_value = _cdf_tail_probability(t_stat, alternative, df)
     decision = _decision(p_value, alpha)
     direction = {"<": "less than", ">": "greater than", "!=": "different from"}[alternative]
@@ -776,19 +802,26 @@ def generate_two_sample_prop_z_test() -> Dict[str, Any]:
         ("voter poll", "voters in Region A", "voters in Region B", "approve of the proposal")
     ]
     context_noun, group1, group2, success_phrase = random.choice(scenarios)
+    alternative = random.choice(ALTERNATIVES)
+    alpha = random.choice(ALPHA_LEVELS)
     n1 = random.choice([100, 150, 200, 250, 300])
     n2 = random.choice([100, 150, 200, 250, 300])
-    x1 = random.randint(int(0.15 * n1), int(0.85 * n1))
-    x2 = random.randint(int(0.15 * n2), int(0.85 * n2))
     if choose_small_counts():
         n1, n2 = random.choice(SMALL_COUNT_SAMPLE_SIZES), random.choice(SMALL_COUNT_SAMPLE_SIZES)
         x1, x2 = random.randint(3, 8), random.randint(3, 9)
+    else:
+        p_base = random.uniform(0.28, 0.72)
+        se_base = math.sqrt(p_base * (1 - p_base) * (1 / n1 + 1 / n2))
+        target_z = _target_test_statistic(alternative, alpha)
+        delta = target_z * se_base
+        p1_target = max(0.14, min(0.86, p_base + delta / 2.0))
+        p2_target = max(0.14, min(0.86, p_base - delta / 2.0))
+        x1 = max(12, min(n1 - 12, int(round(n1 * p1_target))))
+        x2 = max(12, min(n2 - 12, int(round(n2 * p2_target))))
     p1_hat, p2_hat = x1 / n1, x2 / n2
     pooled = (x1 + x2) / (n1 + n2)
     se = math.sqrt(pooled * (1 - pooled) * (1 / n1 + 1 / n2))
     z_stat = (p1_hat - p2_hat) / se
-    alternative = random.choice(ALTERNATIVES)
-    alpha = random.choice(ALPHA_LEVELS)
     p_value = _cdf_tail_probability(z_stat, alternative)
     decision = _decision(p_value, alpha)
     direction = {"<": "less than", ">": "greater than", "!=": "different from"}[alternative]
@@ -851,10 +884,11 @@ def generate_matched_pairs_t_test() -> Dict[str, Any]:
     df = n - 1
     s_d = round(random.uniform(2.0, 10.0), 1)
     se = s_d / math.sqrt(n)
-    d_bar = round(random.uniform(-2.0, 2.0) * se, 1)
-    t_stat = d_bar / se
     alternative = random.choice(ALTERNATIVES)
     alpha = random.choice(ALPHA_LEVELS)
+    target_t = _target_test_statistic(alternative, alpha, df)
+    d_bar = round(target_t * se, 1)
+    t_stat = d_bar / se
     p_value = _cdf_tail_probability(t_stat, alternative, df)
     decision = _decision(p_value, alpha)
     direction = {"<": "less than", ">": "greater than", "!=": "different from"}[alternative]

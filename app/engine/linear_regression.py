@@ -107,18 +107,18 @@ def generate_lsrl_equation_problem(notation: str = "ab", reading_difficulty: str
     if notation not in {"ab", "b0b1"}:
         raise ValueError(f"Unknown LSRL notation style: {notation}")
     scenarios = [
-        ("study time (hours)", "exam score (points)", 1),
-        ("car weight (1000 lb)", "fuel economy (mpg)", -1),
-        ("temperature (°C)", "ice cream sales (hundreds of dollars)", 1),
-        ("experience (years)", "salary (thousands of dollars)", 1),
+        ("study time (hours)", "exam score (points)", 1, (3.0, 8.0), (1.0, 2.2), (68.0, 84.0), (6.0, 12.0)),
+        ("car weight (1000 lb)", "fuel economy (mpg)", -1, (2.6, 4.2), (0.45, 0.9), (24.0, 36.0), (4.0, 7.5)),
+        ("temperature (°C)", "ice cream sales (hundreds of dollars)", 1, (20.0, 30.0), (3.0, 6.0), (22.0, 48.0), (5.0, 11.0)),
+        ("experience (years)", "salary (thousands of dollars)", 1, (4.0, 12.0), (2.0, 4.5), (58.0, 92.0), (8.0, 18.0)),
     ]
-    x_name, y_name, direction = random.choice(scenarios)
+    x_name, y_name, direction, xm_rng, xs_rng, ym_rng, ys_rng = random.choice(scenarios)
     x_variable = x_name.split(" (")[0]
     y_variable = y_name.split(" (")[0]
-    x_mean = round(random.uniform(4.0, 20.0), 2)
-    x_sd = round(random.uniform(1.0, 5.0), 2)
-    y_mean = round(random.uniform(30.0, 100.0), 2)
-    y_sd = round(random.uniform(5.0, 25.0), 2)
+    x_mean = round(random.uniform(*xm_rng), 2)
+    x_sd = round(random.uniform(*xs_rng), 2)
+    y_mean = round(random.uniform(*ym_rng), 2)
+    y_sd = round(random.uniform(*ys_rng), 2)
     correlation = round(direction * random.uniform(0.5, 0.94), 3)
     slope = correlation * y_sd / x_sd
     intercept = y_mean - slope * x_mean
@@ -257,22 +257,22 @@ def generate_lsrl_equation_problem(notation: str = "ab", reading_difficulty: str
 def generate_prediction_residual_problem(notation: str = "ab", reading_difficulty: str = "standard") -> Dict[str, Any]:
     intercept_symbol, slope_symbol = _notation_symbols(notation)
     scenarios = [
-        ("study time (hours)", "exam score (points)", 1),
-        ("car weight (1000 lb)", "fuel economy (mpg)", -1),
-        ("temperature (°C)", "ice cream sales (hundreds of dollars)", 1),
-        ("experience (years)", "salary (thousands of dollars)", 1),
+        ("study time (hours)", "exam score (points)", (50.0, 66.0), (2.2, 4.8), (2, 8), (1.5, 6.0), True),
+        ("car weight (1000 lb)", "fuel economy (mpg)", (44.0, 56.0), (-5.5, -3.0), (2.2, 5.0), (1.2, 4.5), False),
+        ("temperature (°C)", "ice cream sales (hundreds of dollars)", (2.0, 10.0), (0.6, 1.5), (18, 34), (1.0, 4.5), True),
+        ("experience (years)", "salary (thousands of dollars)", (42.0, 60.0), (1.8, 4.2), (2, 15), (2.0, 7.5), True),
     ]
-    x_name, y_name, direction = random.choice(scenarios)
+    x_name, y_name, intercept_rng, slope_rng, x_rng, resid_rng, x_is_int = random.choice(scenarios)
     x_variable = x_name.split(" (")[0]
     y_variable = y_name.split(" (")[0]
     response_hat, contextual_explanatory, response_options, explanatory_options = (
         _contextual_equation_options(x_variable, y_variable)
     )
-    slope = round(direction * random.uniform(1.2, 5.0), 2)
-    intercept = round(random.uniform(15.0, 60.0), 2)
-    x_observed = random.randint(3, 18)
+    slope = round(random.uniform(*slope_rng), 2)
+    intercept = round(random.uniform(*intercept_rng), 2)
+    x_observed = random.randint(int(x_rng[0]), int(x_rng[1])) if x_is_int else round(random.uniform(*x_rng), 1)
     y_hat_observed = intercept + slope * x_observed
-    residual = round(random.choice([-1, 1]) * random.uniform(2.0, 9.0), 2)
+    residual = round(random.choice([-1, 1]) * random.uniform(*resid_rng), 2)
     y_observed = round(y_hat_observed + residual, 2)
     residual = round(y_observed - y_hat_observed, 2)
     direction_answer = "overestimated" if residual < 0 else "underestimated"
@@ -1073,17 +1073,33 @@ def generate_slope_significance_test(
         )
     ]
     observed_pairs = None
+    alpha = random.choice([0.01, 0.05, 0.10])
     if reading_difficulty == "advanced":
         n = random.randint(6, 8)
         trend = 1 if direction == ">" else -1 if direction == "<" else random.choice([-1, 1])
         x_values, y_values, slope, standard_error = _generate_slope_sample(n, trend)
         observed_pairs = list(zip(x_values, y_values))
+        df = n - 2
     else:
         n = random.choice([15, 20, 25, 30])
-        slope = round(random.choice([-1, 1]) * random.uniform(0.2, 4.0), 3)
-        standard_error = round(random.uniform(0.15, 1.5), 3)
-    df = n - 2
-    alpha = random.choice([0.01, 0.05, 0.10])
+        df = n - 2
+        standard_error = round(random.uniform(0.20, 1.25), 3)
+        tail = alpha / 2.0 if direction == "!=" else alpha
+        crit = float(t.ppf(1.0 - tail, df))
+        if random.random() < 0.5:
+            mag = random.uniform(crit + 0.18, max(crit + 0.6, min(crit + 1.45, 3.6)))
+            target_t = -mag if direction == "<" else mag if direction == ">" else random.choice([-1.0, 1.0]) * mag
+        else:
+            mag = random.uniform(0.15, max(0.35, crit - 0.18))
+            if direction == "<":
+                target_t = -mag if random.random() < 0.8 else random.uniform(0.1, 1.2)
+            elif direction == ">":
+                target_t = mag if random.random() < 0.8 else -random.uniform(0.1, 1.2)
+            else:
+                target_t = random.choice([-1.0, 1.0]) * mag
+        slope = round(target_t * standard_error, 3)
+        if abs(slope) < 0.05:
+            slope = 0.05 if target_t >= 0 else -0.05
     test_statistic = slope / standard_error
     if direction == ">":
         p_value = float(t.sf(test_statistic, df))
@@ -1545,6 +1561,7 @@ def _influence_scatter_svg(
     candidate: Optional[Tuple[float, float]] = None,
     x_label: str = "x",
     y_label: str = "y",
+    show_line: Optional[bool] = None,
 ) -> str:
     width, height = 720, 390
     left, right, top, bottom = 72, 24, 28, 62
@@ -1560,12 +1577,27 @@ def _influence_scatter_svg(
         return px, py
 
     base_fit = _regression_summary(pairs)
+    draw_line = (candidate is not None) if show_line is None else show_line
+    caption = (
+        "Scatterplot of the main data set and candidate point P*"
+        if candidate is not None
+        else "Scatterplot of paired observations"
+    )
+    trend_desc = (
+        "near-zero"
+        if abs(base_fit["correlation"]) < 0.18
+        else ("negative" if base_fit["slope"] < 0 else "positive")
+    )
+    aria_desc = (
+        f"Scatterplot with a {trend_desc} linear data cloud and candidate point P star; "
+        if candidate is not None
+        else f"Scatterplot showing a {trend_desc} association across paired points; "
+    )
     parts = [
         f'<figure style="max-width:{width}px;margin:12px auto;">',
-        '<figcaption>Scatterplot of the main data set and candidate point P*</figcaption>',
+        f"<figcaption>{caption}</figcaption>",
         f'<svg viewBox="0 0 {width} {height}" role="img" '
-        f'aria-label="Scatterplot with a {("negative" if base_fit["slope"] < 0 else "positive")} linear data cloud and candidate point P star; '
-        f'horizontal axis {x_label}, vertical axis {y_label}" '
+        f'aria-label="{aria_desc}horizontal axis {x_label}, vertical axis {y_label}" '
         'style="display:block;width:100%;height:auto;font-family:system-ui,sans-serif;">',
     ]
     x_tick_step = 4 if x_max > 12 else 3
@@ -1575,7 +1607,8 @@ def _influence_scatter_svg(
             f'<line x1="{px:.1f}" y1="{top}" x2="{px:.1f}" y2="{height-bottom}" stroke="#e2e8f0"/>',
             f'<text x="{px:.1f}" y="{height-bottom+20}" text-anchor="middle" font-size="12">{tick:g}</text>',
         ])
-    for tick in range(0, int(y_max) + 1, 10):
+    y_tick_step = 10 if y_max <= 60 else 20
+    for tick in range(0, int(y_max) + 1, y_tick_step):
         _, py = point_position(x_min, tick)
         parts.extend([
             f'<line x1="{left}" y1="{py:.1f}" x2="{width-right}" y2="{py:.1f}" stroke="#e2e8f0"/>',
@@ -1588,21 +1621,42 @@ def _influence_scatter_svg(
         f'<text x="18" y="{(top+height-bottom)/2:.1f}" text-anchor="middle" font-size="13" '
         f'transform="rotate(-90 18 {(top+height-bottom)/2:.1f})">{y_label}</text>',
     ])
-    line_start = point_position(x_min, base_fit["intercept"])
-    line_end = point_position(x_max, base_fit["intercept"] + base_fit["slope"] * x_max)
-    parts.append(
-        f'<line x1="{line_start[0]:.1f}" y1="{line_start[1]:.1f}" '
-        f'x2="{line_end[0]:.1f}" y2="{line_end[1]:.1f}" '
-        'stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 5"/>'
-    )
+    if draw_line:
+        # Clip the dashed regression line to [x_min, x_max] x [y_min, y_max] so it never pokes through axes.
+        slope_val = base_fit["slope"]
+        intercept_val = base_fit["intercept"]
+        xs = [x_min, x_max]
+        if abs(slope_val) > 1e-9:
+            for y_edge in (y_min, y_max):
+                x_cross = (y_edge - intercept_val) / slope_val
+                if x_min <= x_cross <= x_max:
+                    xs.append(x_cross)
+        in_box = sorted(
+            {
+                (xv, intercept_val + slope_val * xv)
+                for xv in xs
+                if y_min - 1e-6 <= intercept_val + slope_val * xv <= y_max + 1e-6
+            },
+            key=lambda pt: pt[0],
+        )
+        if len(in_box) >= 2:
+            line_start = point_position(*in_box[0])
+            line_end = point_position(*in_box[-1])
+            parts.append(
+                f'<line x1="{line_start[0]:.1f}" y1="{line_start[1]:.1f}" '
+                f'x2="{line_end[0]:.1f}" y2="{line_end[1]:.1f}" '
+                'stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 5"/>'
+            )
     for x_value, y_value in pairs:
         px, py = point_position(x_value, y_value)
         parts.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5" fill="#2563eb"/>')
     if candidate is not None:
         px, py = point_position(*candidate)
+        label_x = px - 24 if px > width - right - 38 else px + 11
+        label_y = py + 18 if py < top + 24 else py - 10
         parts.extend([
             f'<circle cx="{px:.1f}" cy="{py:.1f}" r="7" fill="#f59e0b" stroke="#92400e" stroke-width="2"/>',
-            f'<text x="{px+11:.1f}" y="{py-10:.1f}" font-size="14" font-weight="700">P*</text>',
+            f'<text x="{label_x:.1f}" y="{label_y:.1f}" font-size="14" font-weight="700">P*</text>',
         ])
     parts.append("</svg></figure>")
     return "".join(parts)
@@ -1977,24 +2031,76 @@ def generate_reg_correlation_influence_problem(
     }
 
 
+def _generate_correlation_cloud(target_r: float, count: int = 14) -> List[Tuple[float, float]]:
+    """Generates a readable positive-quadrant scatterplot whose exact sample r is close to target_r."""
+    xs = [round(1.0 + i * (10.0 / (count - 1)) + random.uniform(-0.25, 0.25), 2) for i in range(count)]
+    x_mean = sum(xs) / count
+    cx = [x - x_mean for x in xs]
+    norm_x = math.sqrt(sum(v * v for v in cx))
+
+    for _ in range(40):
+        noise = [random.uniform(-1.0, 1.0) for _ in range(count)]
+        n_mean = sum(noise) / count
+        cn = [v - n_mean for v in noise]
+        proj = sum(a * b for a, b in zip(cx, cn)) / (norm_x * norm_x)
+        orth = [b - proj * a for a, b in zip(cx, cn)]
+        norm_o = math.sqrt(sum(v * v for v in orth))
+        if norm_o < 1e-6:
+            continue
+        y_center = 24.0
+        y_spread = 32.0
+        ys = [
+            round(y_center + y_spread * (target_r * (a / norm_x) + math.sqrt(max(0.0, 1.0 - target_r * target_r)) * (b / norm_o)), 1)
+            for a, b in zip(cx, orth)
+        ]
+        if min(ys) >= 4.0 and max(ys) <= 44.0:
+            pairs = list(zip(xs, ys))
+            actual_r = _regression_summary(pairs)["correlation"]
+            if abs(actual_r - target_r) <= 0.04:
+                return pairs
+
+    # Deterministic fallback with guaranteed exact correlation match
+    ys = [round(24.0 + 1.4 * target_r * (x - x_mean), 1) for x in xs]
+    return list(zip(xs, ys))
+
+
 def generate_reg_corr_estimate_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
-    pairs = [
-        (1.0, 18.0), (2.0, 22.0), (3.0, 13.0), (4.0, 24.0),
-        (5.0, 18.0), (6.0, 29.0), (7.0, 21.0), (8.0, 31.0),
-    ]
-    fit = _regression_summary(pairs)
     options = [-0.8, -0.4, 0.0, 0.4, 0.7, 0.9]
+    target_r = random.choice(options)
+    pairs = _generate_correlation_cloud(target_r, count=random.randint(12, 16))
+    fit = _regression_summary(pairs)
     estimate = min(options, key=lambda value: abs(value - fit["correlation"]))
     if reading_difficulty == "advanced":
-        frame = (
-            "A sample of students has paired weekly study hours and quiz scores (points). "
-            "Use the scatterplot to estimate the linear correlation."
-        )
-        x_label, y_label = "Study hours per week", "Quiz score (points)"
+        if estimate < -0.15:
+            frame = (
+                "A sample of vehicles has paired weight (1000 lb) and fuel economy (mpg). "
+                "Use the scatterplot to estimate the linear correlation."
+            )
+            x_label, y_label = "Vehicle weight (1000 lb)", "Fuel economy (mpg)"
+        elif estimate > 0.15:
+            frame = (
+                "A sample of students has paired weekly study hours and quiz scores (points). "
+                "Use the scatterplot to estimate the linear correlation."
+            )
+            x_label, y_label = "Study hours per week", "Quiz score (points)"
+        else:
+            frame = (
+                "A sample of students has paired shoe sizes and quiz scores (points). "
+                "Use the scatterplot to estimate the linear correlation."
+            )
+            x_label, y_label = "Shoe size", "Quiz score (points)"
     else:
         frame = "Use the coordinate scatterplot to estimate r and identify a property of correlation."
         x_label, y_label = "x", "y"
-    plot = _influence_scatter_svg(pairs, x_label=x_label, y_label=y_label)
+    plot = _influence_scatter_svg(pairs, x_label=x_label, y_label=y_label, show_line=False)
+    strength_phrase = {
+        -0.8: "strong negative linear association",
+        -0.4: "weak-to-moderate negative linear association",
+        0.0: "near-zero linear association (no clear linear trend)",
+        0.4: "weak-to-moderate positive linear association",
+        0.7: "moderate-to-strong positive linear association",
+        0.9: "very strong positive linear association",
+    }.get(estimate, "linear association")
     return {
         "type": "reg_corr_estimate",
         "title": "Correlation r: Estimation & Properties",
@@ -2028,8 +2134,8 @@ def generate_reg_corr_estimate_problem(reading_difficulty: str = "standard") -> 
         }],
         "metadata": {"correlation": fit["correlation"]},
         "solution": (
-            f"<p>The scatterplot has a positive, moderate linear association, so the closest "
-            f"listed estimate is r ≈ {estimate:+.1f}. Correlation is unitless, unchanged by "
+            f"<p>The scatterplot shows a {strength_phrase} (actual r ≈ {fit['correlation']:+.2f}), "
+            f"so the closest listed estimate is r ≈ {estimate:+.1f}. Correlation is unitless, unchanged by "
             "positive linear changes of scale, and symmetric when x and y are exchanged.</p>"
         ),
     }

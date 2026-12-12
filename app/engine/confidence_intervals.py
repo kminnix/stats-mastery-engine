@@ -1,4 +1,4 @@
-﻿import random
+import random
 import math
 from scipy.stats import norm, t
 from .inference_conditions import (
@@ -432,18 +432,9 @@ def generate_mean_t_interval():
 def generate_proportion_z_interval():
     """Generates a 1-sample z confidence interval problem for a population proportion."""
     scenario = random.choice(PROPORTION_SCENARIOS)
-    n = random.choice([100, 150, 200, 250, 400, 500])
-    p_true = random.uniform(0.25, 0.75)
-    if choose_small_counts():
-        n = random.choice(SMALL_COUNT_SAMPLE_SIZES)
-        p_true = random.choice([0.05, 0.1, 0.15, 0.85, 0.9])
-    x = int(round(n * p_true))
-    phat = round(x / n, 4)
-    qhat = round(1.0 - phat, 4)
-    
     conf_level = random.choice([90, 95, 98, 99])
     alpha = (100 - conf_level) / 100.0
-    
+
     z_star_exact = norm.ppf(1.0 - alpha / 2.0)
     z_star_rounded = round(z_star_exact, 3)
     if conf_level == 90:
@@ -452,11 +443,24 @@ def generate_proportion_z_interval():
         z_star_rounded = 1.96
     elif conf_level == 99:
         z_star_rounded = 2.576
-        
+
+    if choose_small_counts():
+        # Preserve Large Counts failure (min(x, n-x) < 10) while keeping CI bounds inside (0, 1).
+        n = random.choice([size for size in SMALL_COUNT_SAMPLE_SIZES if size >= 25] or [25, 30, 36])
+        k_min = 8 if conf_level >= 98 else 7
+        k = random.randint(k_min, 9)
+        x = k if random.random() < 0.5 else n - k
+    else:
+        n = random.choice([100, 150, 200, 250, 400, 500])
+        p_true = random.uniform(0.25, 0.75)
+        x = int(round(n * p_true))
+    phat = round(x / n, 4)
+    qhat = round(1.0 - phat, 4)
+
     se = math.sqrt((phat * qhat) / n)
     moe_exact = z_star_exact * se
     moe_table = z_star_rounded * se
-    
+
     lower_exact = round(phat - moe_exact, 4)
     upper_exact = round(phat + moe_exact, 4)
     lower_table = round(phat - moe_table, 4)

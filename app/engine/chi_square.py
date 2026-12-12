@@ -202,8 +202,16 @@ def generate_chi_square_gof() -> Dict[str, Any]:
     scenario, categories, proportions, sample_description = random.choice(scenarios)
     n = random.randint(100, 300)
     population_size = n * 20
+    sampling_weights = list(proportions)
+    if random.random() < 0.55:
+        donor_candidates = [i for i, p in enumerate(sampling_weights) if p >= 0.16]
+        donor = random.choice(donor_candidates)
+        recipient = random.choice([i for i in range(len(sampling_weights)) if i != donor])
+        delta = random.uniform(0.05, min(0.085, sampling_weights[donor] - 0.05))
+        sampling_weights[donor] -= delta
+        sampling_weights[recipient] += delta
     observed = [0] * len(categories)
-    for selected_category in random.choices(range(len(categories)), weights=proportions, k=n):
+    for selected_category in random.choices(range(len(categories)), weights=sampling_weights, k=n):
         observed[selected_category] += 1
 
     expected = [n * proportion for proportion in proportions]
@@ -393,22 +401,38 @@ def _generate_chi_square_two_way(kind: str) -> Dict[str, Any]:
         ]
     population, row_variable, response, row_labels, column_labels, row_probabilities = random.choice(scenarios)
     row_count = len(row_labels)
+    col_count = len(column_labels)
+    shared_probs = [
+        sum(row_probabilities[r][c] for r in range(row_count)) / row_count
+        for c in range(col_count)
+    ]
+    if random.random() < 0.38:
+        effective_probs = [list(shared_probs) for _ in range(row_count)]
+    else:
+        blend = random.uniform(0.70, 0.95)
+        effective_probs = [
+            [
+                shared_probs[c] + blend * (row_probabilities[r][c] - shared_probs[c])
+                for c in range(col_count)
+            ]
+            for r in range(row_count)
+        ]
     while True:
         if kind == "chi_independence":
-            n = random.randint(150, 300)
-            cells = [(r, c) for r in range(row_count) for c in range(len(column_labels))]
-            weights = [row_probabilities[r][c] / row_count for r, c in cells]
+            n = random.randint(150, 260)
+            cells = [(r, c) for r in range(row_count) for c in range(col_count)]
+            weights = [effective_probs[r][c] / row_count for r, c in cells]
             draws = random.choices(cells, weights=weights, k=n)
-            observed = [[draws.count((r, c)) for c in range(len(column_labels))]
+            observed = [[draws.count((r, c)) for c in range(col_count)]
                         for r in range(row_count)]
         else:
-            row_totals = [random.randint(50, 150) for _ in row_labels]
+            row_totals = [random.randint(55, 130) for _ in row_labels]
             observed = []
-            for probabilities, row_total in zip(row_probabilities, row_totals):
-                draws = random.choices(range(len(column_labels)), weights=probabilities, k=row_total)
-                observed.append([draws.count(column) for column in range(len(column_labels))])
+            for probabilities, row_total in zip(effective_probs, row_totals):
+                draws = random.choices(range(col_count), weights=probabilities, k=row_total)
+                observed.append([draws.count(column) for column in range(col_count)])
         row_totals = [sum(row) for row in observed]
-        column_totals = [sum(row[c] for row in observed) for c in range(len(column_labels))]
+        column_totals = [sum(row[c] for row in observed) for c in range(col_count)]
         grand_total = sum(row_totals)
         if all(row * col / grand_total >= 5 for row in row_totals for col in column_totals):
             break
