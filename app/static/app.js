@@ -656,10 +656,11 @@ function getTopicEntry(topicId) {
 Object.entries(window.TARGETED_STEP_LABELS || {}).forEach(([parentId, labels]) => {
     const parent = TOPIC_REGISTRY.find(topic => topic.id === parentId);
     if (!parent) return;
+    const baseTitle = parent.title.replace(/\s*\(Full\)\s*$/i, '').trim();
     labels.forEach((label, index) => TOPIC_REGISTRY.push({
         ...parent,
         id: `step__${parentId}__${index + 1}`,
-        title: `${parent.title}: ${label}`
+        title: `${baseTitle} — Step ${index + 1}: ${label}`
     }));
 });
 
@@ -772,11 +773,16 @@ function renderTopicCatalog() {
             if (topic.id === 'frq_eda_graphs') {
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
-                [['FRQ Compute', 'standard'], ['FRQ Apply', 'advanced']].forEach(([label, difficulty]) => {
+                [
+                    ['btn-secondary catalog-level-btn', 'FRQ Compute', 'Guided SOCS free-response prompt', 'standard'],
+                    ['btn-primary catalog-level-btn', 'FRQ Apply', 'Applied context free-response prompt', 'advanced'],
+                    ['btn-challenge catalog-level-btn', 'FRQ Challenge', 'AP exam comparative FRQ without SOCS checklist giveaway', 'challenge']
+                ].forEach(([className, label, tooltip, difficulty]) => {
                     const button = document.createElement('button');
                     button.type = 'button';
-                    button.className = difficulty === 'advanced' ? 'btn-primary catalog-level-btn' : 'btn-secondary catalog-level-btn';
+                    button.className = className;
                     button.textContent = label;
+                    button.title = tooltip;
                     button.addEventListener('click', () =>
                         startPracticingTopic(topic.id, topic.title, difficulty, true)
                     );
@@ -792,7 +798,8 @@ function renderTopicCatalog() {
                     ['btn-primary catalog-level-btn', 'Apply', 'Apply: AP narrative, scrubbed symbols & variance', topic.id, 'advanced', false],
                     ['btn-challenge catalog-level-btn', 'Challenge', 'Challenge: AP exam rigor (raw datasets, indirect phrasing & condensed steps)', topic.id, 'challenge', false],
                     ['btn-secondary catalog-level-btn', 'FRQ Compute', 'Compute free-response practice', frqTopicId, 'standard', true],
-                    ['btn-primary catalog-level-btn', 'FRQ Apply', 'Apply free-response practice', frqTopicId, 'advanced', true]
+                    ['btn-primary catalog-level-btn', 'FRQ Apply', 'Apply free-response practice', frqTopicId, 'advanced', true],
+                    ['btn-challenge catalog-level-btn', 'FRQ Challenge', 'AP exam free-response (raw data, indirect phrasing & distractors)', frqTopicId, 'challenge', true]
                 ].forEach(([className, label, tooltip, selectedTopicId, difficulty, isFrqMode]) => {
                     const button = document.createElement('button');
                     button.type = 'button';
@@ -5000,8 +5007,8 @@ function renderFullFrqUI(container) {
     checklist.className = 'step-blueprint';
     checklist.style.gridColumn = '1 / -1';
     checklist.textContent = currentProblem.type === 'frq_eda_graphs'
-        ? 'Step Blueprint: Describe shape and unusual features, center, spread, and context.'
-        : 'Step Blueprint: State the parameter and question; plan the procedure and conditions; show calculations; conclude in context.';
+        ? '☀️ Komorebi: Describe shape and unusual features, center, spread, and context.'
+        : '☀️ Komorebi: State the parameter and question; plan the procedure and conditions; show calculations; conclude in context.';
     const frqAttempts = document.createElement('div');
     frqAttempts.id = 'frq-attempts-badge';
     frqAttempts.className = 'attempts-badge frq-attempts-badge';

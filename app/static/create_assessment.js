@@ -128,8 +128,9 @@ function supportsAdvancedReading(topicId) {
 Object.entries(window.TARGETED_STEP_LABELS || {}).forEach(([parentId, labels]) => {
     const parent = ASSESSABLE_SKILLS.find(skill => skill.id === parentId);
     if (!parent) return;
+    const baseTitle = parent.title.replace(/\s*\(Full\)\s*$/i, '').trim();
     labels.forEach((label, index) => ASSESSABLE_SKILLS.push({
-        ...parent, id: `step__${parentId}__${index + 1}`, title: `${parent.title}: ${label}`
+        ...parent, id: `step__${parentId}__${index + 1}`, title: `${baseTitle} — Step ${index + 1}: ${label}`
     }));
 });
 
@@ -205,8 +206,9 @@ function renderCatalog() {
             };
             const frqTopicId = FRQ_TOPIC_MAP[skill.id];
             if (skill.id === 'frq_eda_graphs') {
-                addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', skill.id, true, 'Direct notation & standard FRQ prompt');
+                addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', skill.id, true, 'Direct notation & guided SOCS FRQ prompt');
                 addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', skill.id, true, 'Real-world context & applied FRQ prompt');
+                addButton('+ FRQ Challenge', 'btn-challenge btn-sm', 'challenge', skill.id, true, 'AP exam comparative FRQ without SOCS checklist giveaway');
             } else if (frqTopicId) {
                 row.classList.add('catalog-frq-modes');
                 addButton('+ Compute', 'btn-secondary btn-sm', 'standard', skill.id, false, 'Compute: explicit setup & direct notation');
@@ -214,6 +216,7 @@ function renderCatalog() {
                 addButton('+ Challenge', 'btn-challenge btn-sm', 'challenge', skill.id, false, 'Challenge: AP rigor (raw datasets, indirect phrasing, condensed steps)');
                 addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', frqTopicId, true, 'Free-response (Compute level)');
                 addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', frqTopicId, true, 'Free-response (Apply level)');
+                addButton('+ FRQ Challenge', 'btn-challenge btn-sm', 'challenge', frqTopicId, true, 'Free-response (AP rigor: raw data / indirect phrasing / distractors)');
             } else if (supportsAdvancedReading(skill.id)) {
                 addButton('+ Compute', 'btn-secondary btn-sm', 'standard', skill.id, false, 'Compute: explicit setup & direct notation');
                 addButton('+ Apply', 'btn-primary btn-sm', 'advanced', skill.id, false, 'Apply: real-world context, tables & implied setup');

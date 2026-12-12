@@ -1129,12 +1129,24 @@ def generate_eda_variables_problem(reading_difficulty: str = "standard") -> Dict
 
 
 def generate_eda_summary_problem(reading_difficulty: str = "standard") -> Dict[str, Any]:
-    if reading_difficulty == "advanced":
-        n = random.randint(10, 14)
-        distinct_values = sorted(random.sample(range(2, 13), random.choice([4, 5])))
-        frequencies = [1] * len(distinct_values)
-        for _ in range(n - len(distinct_values)):
-            frequencies[random.randrange(len(frequencies))] += 1
+    if reading_difficulty in ("advanced", "challenge"):
+        is_challenge = reading_difficulty == "challenge"
+        n = random.randint(12, 16) if is_challenge else random.randint(10, 14)
+        k_distinct = random.choice([4, 5])
+        include_outlier = random.random() < (0.65 if is_challenge else 0.5)
+        if include_outlier:
+            core = sorted(random.sample(range(2, 10), k_distinct - 1))
+            outlier_val = max(core) + random.randint(12, 22)
+            distinct_values = core + [outlier_val]
+            frequencies = [1] * len(distinct_values)
+            # Keep outlier frequency at 1 so it stays a true outlier
+            for _ in range(n - len(distinct_values)):
+                frequencies[random.randrange(len(core))] += 1
+        else:
+            distinct_values = sorted(random.sample(range(2, 13), k_distinct))
+            frequencies = [1] * len(distinct_values)
+            for _ in range(n - len(distinct_values)):
+                frequencies[random.randrange(len(frequencies))] += 1
         values = [
             value
             for value, frequency in zip(distinct_values, frequencies)
@@ -1178,14 +1190,17 @@ def generate_eda_summary_problem(reading_difficulty: str = "standard") -> Dict[s
     avg, sd = mean(values), stdev(values)
     sorted_display = ", ".join(f"{value:g}" for value in ordered)
     outlier_display = ", ".join(f"{value:g}" for value in outliers) or "None"
+    prompt_instruction = (
+        "Find the five-number summary, interquartile range, outlier boundaries, "
+        "number of outliers, sample mean, and sample standard deviation."
+        if reading_difficulty == "challenge"
+        else "Find the five-number summary (Min, Q1, Median, Q3, Max), interquartile range (IQR), "
+        "1.5 × IQR outlier boundaries, number of outliers, mean, and sample standard deviation."
+    )
     return {
         "type": "eda_summary",
         "title": "1-Variable Summary Stats, IQR & Outliers",
-        "prompt": (
-            f"{data_prompt} "
-            "Find the five-number summary (Min, Q1, Median, Q3, Max), interquartile range (IQR), "
-            "1.5 × IQR outlier boundaries, number of outliers, mean, and sample standard deviation."
-        ),
+        "prompt": f"{data_prompt} {prompt_instruction}",
         "steps": [
             _step(1, "Five-Number Summary:", [
                 _field("eda-min", "Minimum", ordered[0]),
@@ -2296,7 +2311,7 @@ def generate_foundations_problem(
         "drill_graph_stats": lambda: _generate_graph_drill("drill_graph_stats", base_difficulty),
         "drill_graph_compare": lambda: _generate_graph_drill("drill_graph_compare", base_difficulty),
         "eda_variables": lambda: generate_eda_variables_problem(base_difficulty),
-        "eda_summary": lambda: generate_eda_summary_problem(base_difficulty),
+        "eda_summary": lambda: generate_eda_summary_problem(reading_difficulty),
         "rv_transform_combine": lambda: generate_rv_transform_combine_problem(base_difficulty),
         "prob_twoway": lambda: generate_twoway_prob_problem(base_difficulty),
         "prob_tree": lambda: generate_prob_tree_problem(base_difficulty),

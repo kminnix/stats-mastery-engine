@@ -414,21 +414,36 @@ def generate_frq_problem(topic: str, reading_difficulty: str = "standard") -> Di
     source_topic, title = FRQ_TOPICS[topic]
     base_difficulty = "advanced" if reading_difficulty == "challenge" else reading_difficulty
     if source_topic == "eda_graphs":
-        generator = generate_eda_graph_single_problem if random.random() < 0.4 else generate_eda_graph_compare_problem
-        problem = generator(base_difficulty, graph_types=["boxplot", "dotplot", "stemplot"])
-        data = dict(problem["metadata"])
-        data["topic"] = source_topic
-        data["frq_kind"] = "eda_graphs"
-        return {
-            "type": topic, "title": title, "problem_mode": "full_frq",
-            "prompt": problem["prompt"] + (
+        if reading_difficulty == "challenge":
+            problem = generate_eda_graph_compare_problem(
+                "advanced", graph_types=["boxplot", "dotplot", "stemplot"]
+            )
+            frq_suffix = (
+                "<p>Write a complete statistical paragraph comparing the two distributions in context.</p>"
+            )
+        else:
+            generator = (
+                generate_eda_graph_single_problem if random.random() < 0.4
+                else generate_eda_graph_compare_problem
+            )
+            problem = generator(base_difficulty, graph_types=["boxplot", "dotplot", "stemplot"])
+            frq_suffix = (
                 "<p>Write a paragraph describing each distribution's shape and unusual features. "
                 "Mention outliers and any visible gaps. Use the median and IQR or range with units, "
                 "and compare groups when applicable.</p>"
-            ),
+            )
+        data = dict(problem["metadata"])
+        data["topic"] = source_topic
+        data["frq_kind"] = "eda_graphs"
+        result = {
+            "type": topic, "title": title, "problem_mode": "full_frq",
+            "prompt": problem["prompt"] + frq_suffix,
             "data": data,
             "exemplar": {"response": _eda_graphs_exemplar(data)},
         }
+        if reading_difficulty == "challenge":
+            result["reading_difficulty"] = "challenge"
+        return result
     with no_condition_violations():
         if source_topic.startswith("chi_"):
             problem = generate_chi_problem(source_topic)
@@ -439,10 +454,11 @@ def generate_frq_problem(topic: str, reading_difficulty: str = "standard") -> Di
             )
             analysis_topic = source_topic
         else:
+            gen_diff = "challenge" if reading_difficulty == "challenge" else "standard"
             problem = (
-                generate_ht_problem(source_topic)
+                generate_ht_problem(source_topic, gen_diff, apply_reading=False)
                 if source_topic.startswith("ht_")
-                else generate_ci_problem(source_topic)
+                else generate_ci_problem(source_topic, gen_diff, apply_reading=False)
             )
             analysis_topic = source_topic if source_topic.startswith("ht_") else f"ci_{source_topic}"
     data = dict(problem.get("metadata") or {})

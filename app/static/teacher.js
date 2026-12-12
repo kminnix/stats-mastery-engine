@@ -30,8 +30,9 @@ const ASSESSABLE_SKILLS = Array.isArray(window.TOPIC_CATALOG)
 Object.entries(window.TARGETED_STEP_LABELS || {}).forEach(([parentId, labels]) => {
     const parent = ASSESSABLE_SKILLS.find(skill => skill.id === parentId);
     if (!parent) return;
+    const baseTitle = parent.title.replace(/\s*\(Full\)\s*$/i, '').trim();
     labels.forEach((label, index) => ASSESSABLE_SKILLS.push({
-        ...parent, id: `step__${parentId}__${index + 1}`, title: `${parent.title}: ${label}`
+        ...parent, id: `step__${parentId}__${index + 1}`, title: `${baseTitle} — Step ${index + 1}: ${label}`
     }));
 });
 

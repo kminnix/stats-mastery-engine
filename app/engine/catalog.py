@@ -32,8 +32,8 @@ TOPIC_CATALOG: List[Dict[str, Any]] = [
     {"id": "drill_graph_compare", "title": "Comparing Graphs & Outlier Impact in Context", "topic": "Exploring One-Variable Data", "notation": "Quartiles, Mean, SD"},
     {"id": "eda_variables", "title": "Variable Types & Parameter vs. Statistic", "topic": "Exploring One-Variable Data", "notation": r"\mu, \bar{x}, p, \hat{p}"},
     {"id": "eda_summary", "title": "1-Variable Summary Stats, IQR & Outliers (Full)", "topic": "Exploring One-Variable Data", "notation": r"Q_1, Q_3, IQR"},
-    {"id": "eda_five_num", "title": "Five-Number Summary (Min, Q1, Med, Q3, Max)", "topic": "Exploring One-Variable Data", "notation": r"Q_1, Q_3"},
-    {"id": "eda_iqr_fences", "title": "IQR & 1.5×IQR Outlier Boundaries", "topic": "Exploring One-Variable Data", "notation": "IQR"},
+    {"id": "eda_five_num", "title": "Five-Number Summary", "topic": "Exploring One-Variable Data", "notation": r"Q_1, Q_3"},
+    {"id": "eda_iqr_fences", "title": "IQR & Outlier Boundaries", "topic": "Exploring One-Variable Data", "notation": "IQR"},
     {"id": "eda_mean_sd", "title": "Sample Mean & Standard Deviation", "topic": "Exploring One-Variable Data", "notation": r"\bar{x}, s"},
     {"id": "frq_eda_graphs", "title": "FRQ: Describing & Comparing Distributions (SOCS)", "topic": "Exploring One-Variable Data", "notation": "Shape, Center, Spread, Outliers"},
     {"id": "prob_venn", "title": "Labeling Venn Diagram Regions", "topic": "Probability & Random Variables", "notation": "A only, A ∩ B, B only, Neither"},
@@ -111,7 +111,7 @@ TOPIC_CATALOG: List[Dict[str, Any]] = [
     {"id": "chi_independence", "title": "Chi-Square Test for Independence", "topic": "Chi-Square Tests (χ²)", "notation": "df = (r-1)(c-1)"},
     {"id": "chi_homogeneity", "title": "Chi-Square Test for Homogeneity", "topic": "Chi-Square Tests (χ²)", "notation": "df = (r-1)(c-1)"},
     {"id": "chi_step_hypo", "title": "Stating Chi-Square Hypotheses", "topic": "Chi-Square Tests (χ²)", "notation": "H_0, H_a"},
-    {"id": "chi_step_cond", "title": "Chi-Square Conditions & Minimum Expected Count (E_min)", "topic": "Chi-Square Tests (χ²)", "notation": "E_{min}"},
+    {"id": "chi_step_cond", "title": "Chi-Square Conditions & Minimum Expected Count", "topic": "Chi-Square Tests (χ²)", "notation": "E_{min}"},
     {"id": "chi_step_df", "title": "Chi-Square Degrees of Freedom (df)", "topic": "Chi-Square Tests (χ²)", "notation": "df"},
     {"id": "chi_step_stat_pval", "title": "χ² Test Statistic & P-Value", "topic": "Chi-Square Tests (χ²)", "notation": r"\chi^2, P"},
     {"id": "chi_step_conc", "title": "Chi-Square Decision & Conclusion", "topic": "Chi-Square Tests (χ²)", "notation": r"P, \alpha"},
@@ -135,8 +135,8 @@ TOPIC_CATALOG: List[Dict[str, Any]] = [
 
 ADVANCED_SUPPORTED_TOPICS: List[str] = [
     "eda_graphs", "eda_graph_single", "eda_graph_compare", "drill_graph_shape", "drill_graph_stats",
-    "drill_graph_compare", "eda_variables", "eda_summary", "eda_mean_sd", "prob_twoway", "prob_conditional",
-    "prob_marginal_joint", "prob_discrete_rv", "prob_discrete_rv_missing",
+    "drill_graph_compare", "eda_variables", "eda_summary", "eda_five_num", "eda_iqr_fences", "eda_mean_sd",
+    "prob_twoway", "prob_conditional", "prob_marginal_joint", "prob_discrete_rv", "prob_discrete_rv_missing",
     "prob_discrete_rv_mean", "prob_discrete_rv_sd", "empirical_rule",
     "prob_venn", "prob_venn_full", "prob_venn_cond", "type_errors",
     "study_design", "study_sampling", "study_scope", "study_design_full", "study_design_type", "study_scope_inference",
@@ -147,7 +147,7 @@ ADVANCED_SUPPORTED_TOPICS: List[str] = [
 ]
 
 TARGETED_STEP_LABELS: Dict[str, List[str]] = {
-    "eda_summary": ["Five-number summary", "IQR and fences", "Outliers and sample statistics"],
+    "eda_summary": ["Five-number summary", "IQR and outlier boundaries", "Outliers and sample statistics"],
     "rv_transform_combine": ["Linear transformation", "Combining variables"],
     "prob_twoway": ["Marginal and joint probabilities", "Conditional probability", "Independence"],
     "ci_prop_z": ["Conditions", "Point estimate", "Critical value", "Margin of error", "Lower bound", "Upper bound"],

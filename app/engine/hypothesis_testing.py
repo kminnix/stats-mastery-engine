@@ -986,7 +986,9 @@ def generate_matched_pairs_t_test() -> Dict[str, Any]:
     )
 
 
-def generate_ht_problem(topic: str, reading_difficulty: str = "standard") -> Dict[str, Any]:
+def generate_ht_problem(
+    topic: str, reading_difficulty: str = "standard", apply_reading: bool = True
+) -> Dict[str, Any]:
     generators = {
         "ht_prop_z": lambda: generate_one_sample_prop_z_test(reading_difficulty),
         "ht_mean_t": lambda: generate_one_sample_mean_t_test(reading_difficulty),
@@ -999,4 +1001,5 @@ def generate_ht_problem(topic: str, reading_difficulty: str = "standard") -> Dic
         if topic == "random_ht"
         else generators.get(topic, generators["ht_prop_z"])
     )
-    return apply_reading_difficulty(generator(), reading_difficulty)
+    problem = generator()
+    return apply_reading_difficulty(problem, reading_difficulty) if apply_reading else problem

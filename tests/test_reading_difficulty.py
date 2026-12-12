@@ -409,6 +409,46 @@ class ReadingDifficultyTests(unittest.TestCase):
                 frq = generate_frq_problem(frq_topic)
                 self.assertFalse(frq["data"].get("conditions_violation"))
 
+    def test_eda_summary_challenge_removes_spoilers_and_contradictory_prompt(self):
+        random.seed(303)
+        step3_challenge = main.generate_single_step("step__eda_summary__3", reading_difficulty="challenge")
+        self.assertNotIn("Find the five-number summary", step3_challenge["prompt"])
+        self.assertNotIn("Min, Q1, Median", step3_challenge["prompt"])
+        self.assertNotIn("Given:", step3_challenge["prompt"])
+        self.assertIn("Determine the number of outliers", step3_challenge["prompt"])
+
+        step3_standard = main.generate_single_step("step__eda_summary__3", reading_difficulty="standard")
+        self.assertNotIn("Find the five-number summary", step3_standard["prompt"])
+        self.assertNotIn("Iqr", step3_standard["prompt"])
+        self.assertIn("IQR", step3_standard["prompt"])
+
+        five_num_challenge = main.generate_single_step("eda_five_num", reading_difficulty="challenge")
+        self.assertNotIn("Min, Q1, Median", five_num_challenge["prompt"])
+
+        iqr_challenge = main.generate_single_step("eda_iqr_fences", reading_difficulty="challenge")
+        self.assertNotIn("Use Q1 =", iqr_challenge["prompt"])
+
+    def test_frq_challenge_modes_and_catalog_title_cleanup(self):
+        random.seed(404)
+        eda_frq = generate_frq_problem("frq_eda_graphs", reading_difficulty="challenge")
+        self.assertNotIn("Mention outliers and any visible gaps", eda_frq["prompt"])
+        self.assertIn("comparing the two distributions", eda_frq["prompt"])
+
+        mean_frq = generate_frq_problem("frq_ci_mean_1samp", reading_difficulty="challenge")
+        self.assertIn("raw-data-box", mean_frq["prompt"])
+
+        prop_frq = generate_frq_problem("frq_ht_prop_1samp", reading_difficulty="challenge")
+        self.assertIn("did NOT", prop_frq["prompt"])
+
+        # Verify no formula/definition giveaways in five-num / IQR titles and (Full) stripped in JS step titles
+        from app.engine.catalog import TOPIC_TITLE_BY_ID
+        self.assertEqual(TOPIC_TITLE_BY_ID["eda_five_num"], "Five-Number Summary")
+        self.assertEqual(TOPIC_TITLE_BY_ID["eda_iqr_fences"], "IQR & Outlier Boundaries")
+        for path in ("app/static/app.js", "app/static/create_assessment.js", "app/static/teacher.js"):
+            src = open(path, encoding="utf-8").read()
+            self.assertIn("parent.title.replace(/\\s*\\(Full\\)\\s*$/i, '')", src, path)
+            self.assertIn("Step ${index + 1}: ${label}", src, path)
+
 
 if __name__ == "__main__":
     unittest.main()

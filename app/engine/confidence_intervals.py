@@ -853,7 +853,9 @@ def generate_matched_pairs_t_interval():
         "solution": solution_html
     }, [n])
 
-def generate_ci_problem(topic: str = "random", reading_difficulty: str = "standard"):
+def generate_ci_problem(
+    topic: str = "random", reading_difficulty: str = "standard", apply_reading: bool = True
+):
     generators = {
         "mean_t": lambda: generate_mean_t_interval(reading_difficulty),
         "prop_z": lambda: generate_proportion_z_interval(reading_difficulty),
@@ -864,4 +866,5 @@ def generate_ci_problem(topic: str = "random", reading_difficulty: str = "standa
     generator = generators.get(topic)
     if generator is None:
         generator = random.choice(list(generators.values()))
-    return apply_reading_difficulty(generator(), reading_difficulty)
+    problem = generator()
+    return apply_reading_difficulty(problem, reading_difficulty) if apply_reading else problem

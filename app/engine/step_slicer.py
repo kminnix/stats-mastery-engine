@@ -127,11 +127,18 @@ def _standalone_prompt(
     base = ""
     if kind == "eda_summary":
         base = _before(prompt, " Find the five-number summary")
-        questions = {
-            "five_num": "Find the five-number summary (Min, Q1, Median, Q3, Max).",
-            "iqr": "Calculate the interquartile range (IQR) and the lower and upper outlier fences.",
-            "mean_sd": "Calculate the sample mean (x̄) and sample standard deviation (s_x).",
-        }
+        if reading_difficulty == "challenge":
+            questions = {
+                "five_num": "Find the five-number summary.",
+                "iqr": "Calculate the interquartile range and the lower and upper outlier boundaries.",
+                "mean_sd": "Calculate the sample mean and sample standard deviation.",
+            }
+        else:
+            questions = {
+                "five_num": "Find the five-number summary (Min, Q1, Median, Q3, Max).",
+                "iqr": "Calculate the interquartile range (IQR) and the lower and upper outlier fences.",
+                "mean_sd": "Calculate the sample mean (x̄) and sample standard deviation (s_x).",
+            }
         question = questions[selector]
     elif kind == "rv_transform_combine":
         if prompt.startswith("A courier charges "):
@@ -397,6 +404,8 @@ def _given_expression(label: str, field_id: str, kind: str) -> str:
         return "Q_1"
     if normalized_label in {"q3", "q₃"}:
         return "Q_3"
+    if normalized_label == "iqr":
+        return _latex_text("IQR")
     if normalized_label in {"critical value", "critical value (t*)"}:
         return r"t^*"
     if normalized_label in {"degrees of freedom", "degrees of freedom (df)"}:
@@ -405,7 +414,9 @@ def _given_expression(label: str, field_id: str, kind: str) -> str:
     readable_label = label or field_id
     readable_label = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", readable_label)
     readable_label = re.sub(r"[-_]+", " ", readable_label).strip().rstrip(":")
-    return _latex_text(readable_label.title() or "Value")
+    titled = readable_label.title() or "Value"
+    titled = re.sub(r"\b(Iqr|Se|Moe|Lsrl|Sd)\b", lambda m: m.group(1).upper(), titled)
+    return _latex_text(titled)
 
 
 def _format_sliced_given(earlier: Dict[str, Any], kind: str) -> Optional[str]:
@@ -497,7 +508,30 @@ def slice_problem_to_step(
         if step_selector < 1 or step_selector > len(steps):
             raise ValueError(f"Step number out of range: {step_selector}")
         selected = steps[step_selector - 1]
+        is_challenge = reading_difficulty == "challenge"
+        if kind == "eda_summary" and " Find the five-number summary" in problem["prompt"]:
+            base = _before(problem["prompt"], " Find the five-number summary")
+            if is_challenge:
+                step_prompts = {
+                    1: "Find the five-number summary.",
+                    2: "Calculate the interquartile range and the lower and upper outlier boundaries.",
+                    3: "Determine the number of outliers, sample mean, and sample standard deviation.",
+                }
+            else:
+                step_prompts = {
+                    1: "Find the five-number summary (Min, Q1, Median, Q3, Max).",
+                    2: "Calculate the interquartile range (IQR) and the lower and upper outlier boundaries.",
+                    3: "Determine the number of outliers, sample mean (x̄), and sample standard deviation (s_x).",
+                }
+            problem["prompt"] = f"{base} {step_prompts.get(step_selector, '')}".strip()
         for earlier in steps[:step_selector - 1]:
+            if kind == "eda_summary":
+                # On Challenge, students compute quartiles/fences themselves from the data table.
+                if is_challenge:
+                    continue
+                # For Step 3 (outliers + mean/SD), don't dump the entire five-number summary spoiler.
+                if step_selector == 3 and earlier.get("label") == "Five-Number Summary:":
+                    continue
             given = _format_sliced_given(earlier, kind)
             if given:
                 context.append(given)
@@ -522,8 +556,9 @@ def slice_problem_to_step(
         selected = steps[0]
     elif step_selector == "iqr":
         selected = steps[1]
-        q1, q3 = steps[0]["inputs"][1]["expected"][0], steps[0]["inputs"][3]["expected"][0]
-        context.append(f"Use Q1 = {q1:g} and Q3 = {q3:g}.")
+        if reading_difficulty != "challenge":
+            q1, q3 = steps[0]["inputs"][1]["expected"][0], steps[0]["inputs"][3]["expected"][0]
+            context.append(f"Use Q1 = {q1:g} and Q3 = {q3:g}.")
     elif step_selector == "mean_sd":
         selected = deepcopy(steps[2])
         selected["inputs"] = selected["inputs"][1:]
