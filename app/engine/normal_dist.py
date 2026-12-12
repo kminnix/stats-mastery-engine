@@ -226,11 +226,12 @@ def generate_inverse_problem(reading_difficulty: str = "standard"):
 def generate_normal_problem(
     topic: str = "random", reading_difficulty: str = "standard"
 ):
+    base_difficulty = "advanced" if reading_difficulty == "challenge" else reading_difficulty
     generators = {
-        "between": lambda: generate_between_problem(reading_difficulty),
-        "left_tail": lambda: generate_left_tail_problem(reading_difficulty),
-        "right_tail": lambda: generate_right_tail_problem(reading_difficulty),
-        "inverse": lambda: generate_inverse_problem(reading_difficulty)
+        "between": lambda: generate_between_problem(base_difficulty),
+        "left_tail": lambda: generate_left_tail_problem(base_difficulty),
+        "right_tail": lambda: generate_right_tail_problem(base_difficulty),
+        "inverse": lambda: generate_inverse_problem(base_difficulty)
     }
     if topic in generators:
         return generators[topic]()

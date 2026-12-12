@@ -3,7 +3,7 @@ import random
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from scipy.stats import t
-from .inference_conditions import procedure_name_component
+from .inference_conditions import procedure_name_component, violations_enabled
 from .reading_difficulty import apply_reading_difficulty
 
 
@@ -1112,7 +1112,36 @@ def generate_slope_significance_test(
     expected_decision = "reject H₀" if reject else "fail to reject H₀"
     expected_evidence = "is convincing" if reject else "is not convincing"
     expected_assumption = "H₀ is true"
-    population_size = n * 20
+    liner_violations: List[str] = []
+    if violations_enabled() and random.random() < 0.50:
+        liner_pool = ["independent", "normal", "equal_variance", "random"]
+        if observed_pairs is None:
+            liner_pool.append("linear")
+        first_v = random.choice(liner_pool)
+        liner_violations.append(first_v)
+        if random.random() < 0.15:
+            liner_violations.append(random.choice([v for v in liner_pool if v != first_v]))
+
+    if "independent" in liner_violations:
+        population_size = max(n + 3, int(n * random.uniform(2.5, 7.5)))
+    else:
+        population_size = n * 20
+
+    linear_clause = (
+        "shows a clear curved U-shaped pattern"
+        if "linear" in liner_violations
+        else "shows no curved pattern"
+    )
+    normal_clause = (
+        "a dotplot of the residuals shows strong skewness with an extreme outlier"
+        if "normal" in liner_violations
+        else "the residuals are approximately normal"
+    )
+    spread_clause = (
+        "the spread of the residuals fans out noticeably as the predictor increases"
+        if "equal_variance" in liner_violations
+        else "their spread is roughly constant"
+    )
     research_question = (
         f"Test whether increased {explanatory} leads to higher {response}"
         if direction == ">"
@@ -1120,19 +1149,27 @@ def generate_slope_significance_test(
         if direction == "<"
         else f"Test whether there is a linear relationship between {explanatory} and {response}"
     )
-    if reading_difficulty == "advanced":
+    if reading_difficulty in ("advanced", "challenge"):
+        sample_intro = (
+            f"A convenience sample of {n} volunteers from a population of {population_size:,}"
+            if "random" in liner_violations
+            else f"A random sample of {n} observations from a population of {population_size:,}"
+        )
         prompt = (
-            f"A random sample of {n} observations from a population of {population_size:,} "
-            f"is used to study {context}. The data are shown in the table. "
-            "The residual plot can be constructed from these observations. "
+            f"{sample_intro} is used to study {context}. The data are shown in the table. "
+            f"Diagnostic checks of the residual plot indicate it {linear_clause}, "
+            f"{normal_clause}, and {spread_clause}. "
             f"{research_question} at \\(\\alpha={alpha:g}\\)."
         )
     else:
+        sample_intro = (
+            f"A convenience sample of \\(n={n}\\) volunteers from a population of \\(N={population_size}\\)"
+            if "random" in liner_violations
+            else f"A random sample of \\(n={n}\\) observations from a population of \\(N={population_size}\\)"
+        )
         prompt = (
-            f"A random sample of \\(n={n}\\) observations from a population of "
-            f"\\(N={population_size}\\) is used to study {context}. The residual plot "
-            "shows no curved pattern, the residuals are approximately normal, and their "
-            "spread is roughly constant. "
+            f"{sample_intro} is used to study {context}. The residual plot "
+            f"{linear_clause}, {normal_clause}, and {spread_clause}. "
             f"{research_question} at \\(\\alpha={alpha:g}\\). The estimated slope is "
             f"\\({slope_symbol}={slope:.3f}\\) {slope_units}, with standard error "
             f"\\(SE_{{{slope_symbol}}}={standard_error:.3f}\\)."
@@ -1157,6 +1194,8 @@ def generate_slope_significance_test(
         "p_val": p_value,
         "alpha": alpha,
         "null_value": 0,
+        "conditions_violation": liner_violations[0] if liner_violations else None,
+        "conditions_violations": list(liner_violations),
         "parameter_description": (
             f"the true population slope ({population_slope_symbol}) of the regression line relating {explanatory} to {response}"
         ),
@@ -1285,7 +1324,7 @@ def generate_slope_significance_test(
                             {"value": "Met", "label": "Met"},
                             {"value": "Not met", "label": "Not met"},
                         ],
-                        "expected": ["Met"],
+                        "expected": ["Not met" if "linear" in liner_violations else "Met"],
                     },
                     {
                         "id": "slope-condition-independent",
@@ -1294,7 +1333,7 @@ def generate_slope_significance_test(
                             {"value": "Met", "label": "Met"},
                             {"value": "Not met", "label": "Not met"},
                         ],
-                        "expected": ["Met"],
+                        "expected": ["Not met" if "independent" in liner_violations else "Met"],
                     },
                     {
                         "id": "slope-condition-normal",
@@ -1303,7 +1342,7 @@ def generate_slope_significance_test(
                             {"value": "Met", "label": "Met"},
                             {"value": "Not met", "label": "Not met"},
                         ],
-                        "expected": ["Met"],
+                        "expected": ["Not met" if "normal" in liner_violations else "Met"],
                     },
                     {
                         "id": "slope-condition-equal-variance",
@@ -1312,7 +1351,7 @@ def generate_slope_significance_test(
                             {"value": "Met", "label": "Met"},
                             {"value": "Not met", "label": "Not met"},
                         ],
-                        "expected": ["Met"],
+                        "expected": ["Not met" if "equal_variance" in liner_violations else "Met"],
                     },
                     {
                         "id": "slope-condition-random",
@@ -1321,17 +1360,17 @@ def generate_slope_significance_test(
                             {"value": "Met", "label": "Met"},
                             {"value": "Not met", "label": "Not met"},
                         ],
-                        "expected": ["Met"],
+                        "expected": ["Not met" if "random" in liner_violations else "Met"],
                     },
                 ],
                 "rows": [
                     {"label": "Linear relationship", "component": "slope-condition-linear"},
-                    {"label": f"Independent observations (n={n} ≤ 0.10N={population_size * 0.1:g})", "component": "slope-condition-independent"},
+                    {"label": "Independent observations (10% check: n ≤ 0.10N)", "component": "slope-condition-independent"},
                     {"label": "Normal residuals", "component": "slope-condition-normal"},
                     {"label": "Equal variance", "component": "slope-condition-equal-variance"},
                     {"label": "Random sample", "component": "slope-condition-random"},
                 ],
-                "hint": "Use the prompt’s sample design and residual diagnostics to evaluate LINER.",
+                "hint": "Use the prompt’s sample design, population size (n ≤ 0.10N), and residual diagnostics to evaluate each LINER condition.",
             },
             {
                 "step_num": 4,
@@ -1495,7 +1534,12 @@ def generate_slope_significance_test(
             rf"{explanatory} to {response}. "
             rf"State \(H_0:{population_slope_latex}=0\) and "
             rf"\(H_a:{population_slope_latex}{alternative_symbol}0\). "
-            rf"The regression conditions are met, and \(df=n-2={n}-2={df}\).",
+            + (
+                rf"The regression conditions are met, and \(df=n-2={n}-2={df}\)."
+                if not liner_violations
+                else rf"LINER condition check fails ({', '.join(liner_violations)}); "
+                rf"the remaining steps show the calculations with \(df=n-2={n}-2={df}\)."
+            ),
             rf"The test statistic is \(t=\frac{{{slope_symbol}}}{{SE_{{{slope_symbol}}}}}="
             rf"\frac{{{slope:.3f}}}{{{standard_error:.3f}}}={test_statistic:.3f}\). "
             + (
@@ -2147,8 +2191,9 @@ def generate_regression_problem(
     reading_difficulty: str = "standard",
     apply_reading: bool = True,
 ) -> Dict[str, Any]:
-    if reading_difficulty not in ("standard", "advanced"):
+    if reading_difficulty not in ("standard", "advanced", "challenge"):
         raise ValueError(f"Unknown reading difficulty: {reading_difficulty}")
+    base_difficulty = "advanced" if reading_difficulty == "challenge" else reading_difficulty
     generators = {
         "reg_lsrl": generate_lsrl_equation_problem,
         "reg_pred_res": generate_prediction_residual_problem,
@@ -2174,9 +2219,9 @@ def generate_regression_problem(
         "reg_correlation_influence", "reg_outlier_leverage", "reg_corr_estimate",
         "reg_influence_line", "reg_influence_fit",
     ):
-        problem = generator(reading_difficulty=reading_difficulty)
+        problem = generator(reading_difficulty=base_difficulty)
     elif topic in ("reg_lsrl", "reg_pred_res", "reg_predict_residual", "reg_raw_data", "reg_slope_ci", "reg_slope_test"):
-        problem = generator(notation, reading_difficulty=reading_difficulty)
+        problem = generator(notation, reading_difficulty=base_difficulty)
     else:
         problem = generator(notation)
     return apply_reading_difficulty(problem, reading_difficulty) if apply_reading else problem

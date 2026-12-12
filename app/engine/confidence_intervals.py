@@ -4,7 +4,7 @@ from scipy.stats import norm, t
 from .inference_conditions import (
     SMALL_COUNT_SAMPLE_SIZES, add_inference_conditions, choose_small_counts,
 )
-from .reading_difficulty import apply_reading_difficulty
+from .reading_difficulty import apply_reading_difficulty, generate_raw_sample
 
 
 PROPORTION_SCENARIOS = [
@@ -320,64 +320,98 @@ TWO_SAMPLE_MEAN_SCENARIOS = [
 ]
 
 
-def generate_mean_t_interval():
+def generate_mean_t_interval(reading_difficulty: str = "standard"):
     """Generates a 1-sample t confidence interval problem for a population mean."""
     scenario = random.choice(MEAN_SCENARIOS)
-    n = random.choice([16, 20, 25, 30, 36, 40, 49, 50])
-    df = n - 1
     conf_level = random.choice([90, 95, 98, 99])
     alpha = (100 - conf_level) / 100.0
-    
-    xbar = round(random.uniform(*scenario["mean_range"]), 1)
-    s = round(random.uniform(*scenario["sd_range"]), 1)
-    
+    raw_values = None
+
+    if reading_difficulty == "challenge":
+        n = random.choice([8, 10, 12])
+        df = n - 1
+        target_mean = round(random.uniform(*scenario["mean_range"]), 1)
+        target_sd = round(random.uniform(*scenario["sd_range"]), 1)
+        raw_values, exact_xbar, exact_s = generate_raw_sample(
+            target_mean, target_sd, n, decimals=1, min_value=0.1
+        )
+        xbar = round(exact_xbar, 4)
+        s = round(exact_s, 4)
+        se = exact_s / math.sqrt(n)
+    else:
+        n = random.choice([16, 20, 25, 30, 36, 40, 49, 50])
+        df = n - 1
+        xbar = round(random.uniform(*scenario["mean_range"]), 1)
+        s = round(random.uniform(*scenario["sd_range"]), 1)
+        exact_xbar, exact_s = xbar, s
+        se = s / math.sqrt(n)
+
     # Critical value t*
     t_star_exact = t.ppf(1.0 - alpha / 2.0, df)
     t_star_rounded = round(t_star_exact, 3)
-    
-    # Standard Error & Margin of Error
-    se = s / math.sqrt(n)
+
+    # Margin of Error
     moe_exact = t_star_exact * se
     moe_table = t_star_rounded * se
-    
-    # Interval bounds
-    lower_exact = round(xbar - moe_exact, 2)
-    upper_exact = round(xbar + moe_exact, 2)
-    lower_table = round(xbar - moe_table, 2)
-    upper_table = round(xbar + moe_table, 2)
 
+    # Interval bounds
+    lower_exact = round(exact_xbar - moe_exact, 2)
+    upper_exact = round(exact_xbar + moe_exact, 2)
+    lower_table = round(exact_xbar - moe_table, 2)
+    upper_table = round(exact_xbar + moe_table, 2)
+
+    xbar_disp = f"{xbar:.4g}" if raw_values else f"{xbar}"
+    s_disp = f"{s:.4g}" if raw_values else f"{s}"
     solution_html = (
         f"<p><strong>Parameter:</strong> Let \\(\\mu\\) denote {scenario['parameter']}.</p>"
         f"<p><strong>Step 1: Point Estimate & Degrees of Freedom</strong></p>"
-        f"$$\\bar{{x}} = {xbar},\\quad n = {n},\\quad s = {s}$$"
+        f"$$\\bar{{x}} = {xbar_disp},\\quad n = {n},\\quad s = {s_disp}$$"
         f"$$\\text{{Degrees of freedom: }}\\; df = n - 1 = {n} - 1 = {df}$$"
         f"<p><strong>Step 2: Find Critical Value \\(t^*\\)</strong></p>"
         f"$$\\text{{For a }}\\; {conf_level}\\%\\; \\text{{interval with }}\\; df = {df}:\\quad t^* \\approx {t_star_rounded}$$"
         f"<p><strong>Step 3: Calculate Standard Error and Margin of Error (E)</strong></p>"
-        f"$$SE = \\frac{{s}}{{\\sqrt{{n}}}} = \\frac{{{s}}}{{\\sqrt{{{n}}}}} = \\frac{{{s}}}{{{round(math.sqrt(n), 4)}}} \\approx {round(se, 4)}$$"
+        f"$$SE = \\frac{{s}}{{\\sqrt{{n}}}} = \\frac{{{s_disp}}}{{\\sqrt{{{n}}}}} = \\frac{{{s_disp}}}{{{round(math.sqrt(n), 4)}}} \\approx {round(se, 4)}$$"
         f"$$E = t^* \\cdot \\left(\\frac{{s}}{{\\sqrt{{n}}}}\\right) = ({t_star_rounded})({round(se, 4)}) \\approx \\mathbf{{{round(moe_table, 3)}}}$$"
         f"<p><strong>Step 4: Construct the Interval Bounds \\((L, U)\\)</strong></p>"
-        f"$$L = \\bar{{x}} - E = {xbar} - {round(moe_table, 2)} = \\mathbf{{{lower_table}}}$$"
-        f"$$U = \\bar{{x}} + E = {xbar} + {round(moe_table, 2)} = \\mathbf{{{upper_table}}}$$"
+        f"$$L = \\bar{{x}} - E = {xbar_disp} - {round(moe_table, 2)} = \\mathbf{{{lower_table}}}$$"
+        f"$$U = \\bar{{x}} + E = {xbar_disp} + {round(moe_table, 2)} = \\mathbf{{{upper_table}}}$$"
         f"<p>Confidence Interval: \\(({lower_table}, {upper_table})\\)</p>"
     )
 
-    return add_inference_conditions({
-        "type": "mean_t",
-        "title": f"1-Sample t-Interval for Mean ({conf_level}%)",
-        "metadata": {"se": se, "critical": t_star_rounded, "point": xbar, "margin": moe_table,
-                     "lower": lower_table, "upper": upper_table, "confidence": conf_level, "df": df,
-                     "sample_sizes": [n], "xbar": xbar, "s": s,
-                     "parameter_description": scenario["parameter"],
-                     "context_keywords": scenario["keywords"]},
-        "parameter_description": scenario["parameter"],
-        "context_keywords": scenario["keywords"],
-        "prompt": (
+    if raw_values is not None:
+        raw_str = ", ".join(f"{v:g}" for v in raw_values)
+        prompt_text = (
+            f"A simple random sample of {n} {scenario['sample_units']} gave the following "
+            f"{scenario['measure']} measurements (in {scenario['unit']}):"
+            f'<div class="raw-data-box">{raw_str}</div>'
+            f"Construct a <strong>{conf_level}%</strong> confidence interval for the population "
+            f"mean {scenario['measure']}."
+        )
+    else:
+        prompt_text = (
             f"A simple random sample of {n} {scenario['sample_units']} yields a sample mean "
             f"\\(\\bar{{x}} = {xbar}\\) {scenario['unit']} and sample standard deviation "
             f"\\(s = {s}\\) {scenario['unit']}. Construct a <strong>{conf_level}%</strong> "
             f"confidence interval for \\(\\mu\\), the population mean of {scenario['measure']}."
-        ),
+        )
+
+    metadata = {
+        "se": se, "critical": t_star_rounded, "point": xbar, "margin": moe_table,
+        "lower": lower_table, "upper": upper_table, "confidence": conf_level, "df": df,
+        "sample_sizes": [n], "xbar": xbar, "s": s,
+        "parameter_description": scenario["parameter"],
+        "context_keywords": scenario["keywords"],
+    }
+    if raw_values is not None:
+        metadata["raw_data"] = raw_values
+
+    return add_inference_conditions({
+        "type": "mean_t",
+        "title": f"1-Sample t-Interval for Mean ({conf_level}%)",
+        "metadata": metadata,
+        "parameter_description": scenario["parameter"],
+        "context_keywords": scenario["keywords"],
+        "prompt": prompt_text,
         "steps": [
             {
                 "step_num": 1,
@@ -429,7 +463,7 @@ def generate_mean_t_interval():
         "solution": solution_html
     }, [n])
 
-def generate_proportion_z_interval():
+def generate_proportion_z_interval(reading_difficulty: str = "standard"):
     """Generates a 1-sample z confidence interval problem for a population proportion."""
     scenario = random.choice(PROPORTION_SCENARIOS)
     conf_level = random.choice([90, 95, 98, 99])
@@ -481,22 +515,41 @@ def generate_proportion_z_interval():
         f"<p>Confidence Interval: \\(({lower_table}, {upper_table})\\)</p>"
     )
 
-    return add_inference_conditions({
-        "type": "prop_z",
-        "title": f"1-Sample z-Interval for Proportion ({conf_level}%)",
-        "metadata": {"se": se, "critical": z_star_rounded, "point": phat, "margin": moe_table,
-                     "lower": lower_table, "upper": upper_table, "confidence": conf_level,
-                     "sample_sizes": [n], "x": x, "phat": phat,
-                     "parameter_description": scenario["parameter"],
-                     "context_keywords": scenario["keywords"]},
-        "parameter_description": scenario["parameter"],
-        "context_keywords": scenario["keywords"],
-        "prompt": (
+    use_complement = reading_difficulty == "challenge"
+    if use_complement:
+        failures = n - x
+        prompt_text = (
+            f"In a random sample of {n} {scenario['sample_units']}, {failures} did NOT "
+            f"fall into the group that {scenario['success']} (all remaining sampled units "
+            f"{scenario['success']}). Construct a <strong>{conf_level}%</strong> "
+            f"confidence interval for {scenario['parameter']}. "
+            f"Round intermediate decimals and bounds to four places."
+        )
+    else:
+        prompt_text = (
             f"In a random sample of \\(n = {n}\\) {scenario['sample_units']}, "
             f"\\(x = {x}\\) {scenario['success']}. Construct a <strong>{conf_level}%</strong> "
             f"confidence interval for \\(p\\), {scenario['parameter']}. "
             f"Round intermediate decimals and bounds to four places."
-        ),
+        )
+
+    metadata = {
+        "se": se, "critical": z_star_rounded, "point": phat, "margin": moe_table,
+        "lower": lower_table, "upper": upper_table, "confidence": conf_level,
+        "sample_sizes": [n], "x": x, "phat": phat,
+        "parameter_description": scenario["parameter"],
+        "context_keywords": scenario["keywords"],
+    }
+    if use_complement:
+        metadata["complement_phrasing"] = True
+
+    return add_inference_conditions({
+        "type": "prop_z",
+        "title": f"1-Sample z-Interval for Proportion ({conf_level}%)",
+        "metadata": metadata,
+        "parameter_description": scenario["parameter"],
+        "context_keywords": scenario["keywords"],
+        "prompt": prompt_text,
         "steps": [
             {
                 "step_num": 1,
@@ -802,8 +855,8 @@ def generate_matched_pairs_t_interval():
 
 def generate_ci_problem(topic: str = "random", reading_difficulty: str = "standard"):
     generators = {
-        "mean_t": generate_mean_t_interval,
-        "prop_z": generate_proportion_z_interval,
+        "mean_t": lambda: generate_mean_t_interval(reading_difficulty),
+        "prop_z": lambda: generate_proportion_z_interval(reading_difficulty),
         "mean_t_2samp": generate_two_sample_mean_t_interval,
         "prop_z_2samp": generate_two_sample_prop_z_interval,
         "matched_pairs_t": generate_matched_pairs_t_interval,

@@ -247,20 +247,40 @@ class SingleStepDrillTests(unittest.TestCase):
                     self.assertEqual(condition["label"], "Check Conditions:")
                     components = {component["id"]: component for component in condition["components"]}
                     violation = problem["metadata"].get("conditions_violation")
+                    violations = problem["metadata"].get("conditions_violations") or []
                     expected = components["inference-conditions"]["expected"][0]
                     self.assertEqual(expected.startswith("Met"), violation is None)
                     if violation is None:
                         self.assertIn("ten times", problem["prompt"])
                     self.assertIn("procedure-name", components)
+                    self.assertIn("cond-random", components)
+                    self.assertIn("cond-ten-percent", components)
+                    self.assertIn("cond-model", components)
                     self.assertIn("inference-conditions", components)
+                    self.assertEqual(
+                        components["cond-random"]["expected"][0],
+                        "Not met" if "random" in violations else "Met",
+                    )
+                    self.assertEqual(
+                        components["cond-ten-percent"]["expected"][0],
+                        "Not met" if "ten_percent" in violations else "Met",
+                    )
                     if "prop" in topic:
-                        self.assertEqual(len(components), 3)
+                        self.assertEqual(len(components), 6)
+                        self.assertEqual(
+                            components["cond-model"]["expected"][0],
+                            "Not met" if "counts" in violations else "Met",
+                        )
                         if violation is None:
                             self.assertGreaterEqual(components["inference-min-count"]["expected"][0], 10)
-                        if violation == "counts":
+                        if "counts" in violations:
                             self.assertLess(components["inference-min-count"]["expected"][0], 10)
                     else:
-                        self.assertEqual(len(components), 2)
+                        self.assertEqual(len(components), 5)
+                        self.assertEqual(
+                            components["cond-model"]["expected"][0],
+                            "Not met" if "normality" in violations else "Met",
+                        )
                         if violation is None:
                             self.assertIn("approximately normal", problem["prompt"])
 
@@ -273,8 +293,8 @@ class SingleStepDrillTests(unittest.TestCase):
             ]
             share = sum(1 for item in problems if item["metadata"].get("conditions_violation")) / 300
             with self.subTest(topic=topic):
-                self.assertGreater(share, 0.2)
-                self.assertLess(share, 0.5)
+                self.assertGreater(share, 0.35)
+                self.assertLess(share, 0.65)
 
     def test_specific_combined_drills(self):
         conditional = main.generate_single_step("prob_conditional")["steps"][0]

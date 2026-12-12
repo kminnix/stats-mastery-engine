@@ -195,14 +195,143 @@ def _scrub_explicit_measurement_labels(prompt: str, scrub_x_counts: bool = True)
     return prompt
 
 
+VALID_READING_DIFFICULTIES = ("standard", "advanced", "challenge")
+
+CHALLENGE_OPENERS = (
+    "A prior-quarter pilot recorded 18 observations from a separate group (mean 52.4).",
+    "A regional benchmark covered 24 districts with a baseline rate of 41%, separate from the study below.",
+    "An earlier survey wave drew 31 responses from a different cohort before the policy changed.",
+    "A planning report from last year listed a target index of 15.0 for a broader population.",
+    "A nearby site reported 28 measurements under a different protocol.",
+    "A regional planning file includes summary figures from a separate 2023 collection period.",
+)
+
+
+def normalize_reading_difficulty(value: Any) -> str:
+    if value in VALID_READING_DIFFICULTIES:
+        return str(value)
+    return "standard"
+
+
+def generate_raw_sample(
+    target_mean: float,
+    target_sd: float,
+    n: int,
+    decimals: int = 1,
+    min_value: float | None = None,
+) -> tuple[list[float], float, float]:
+    """Generates a clean rounded raw mini-dataset and returns (values, exact_xbar, exact_s)."""
+    if n < 4:
+        raise ValueError("Sample size must be at least 4")
+    # Build centered, bounded pseudo-normal offsets so there are no unintended extreme outliers
+    for _ in range(40):
+        raw = [max(-2.1, min(2.1, random.gauss(0.0, 1.0))) for _ in range(n)]
+        mean_raw = sum(raw) / n
+        centered = [v - mean_raw for v in raw]
+        var_raw = sum(v * v for v in centered) / (n - 1)
+        if var_raw <= 1e-6:
+            continue
+        sd_raw = var_raw ** 0.5
+        values = [round(target_mean + target_sd * (v / sd_raw), decimals) for v in centered]
+        if min_value is not None and min(values) < min_value:
+            shift = min_value - min(values)
+            values = [round(v + shift, decimals) for v in values]
+        actual_mean = sum(values) / n
+        actual_var = sum((v - actual_mean) ** 2 for v in values) / (n - 1)
+        if actual_var > 1e-6:
+            return values, actual_mean, actual_var ** 0.5
+    # Deterministic fallback if random attempts fail
+    step = target_sd / max(1.0, (n / 3.0))
+    half = (n - 1) / 2.0
+    values = [round(target_mean + (i - half) * step, decimals) for i in range(n)]
+    actual_mean = sum(values) / n
+    actual_sd = (sum((v - actual_mean) ** 2 for v in values) / (n - 1)) ** 0.5
+    return values, actual_mean, actual_sd
+
+
+def _strip_df_giveaways(steps: list[Dict[str, Any]]) -> None:
+    for step in steps:
+        label = step.get("label")
+        if isinstance(label, str):
+            step["label"] = re.sub(r"\s*\(df\s*=\s*\d+\)", "", label)
+        hint = step.get("hint")
+        if isinstance(hint, str):
+            cleaned = re.sub(r"\bdf\s*=\s*n\s*-\s*1\s*=\s*\d+", "df = n - 1", hint)
+            cleaned = re.sub(r"\bwith\s+df\s*=\s*\d+\b", "with the appropriate degrees of freedom", cleaned)
+            cleaned = re.sub(r"\bdf\s*=\s*\d+\b", "the appropriate df", cleaned)
+            step["hint"] = cleaned
+
+
+def _condense_challenge_steps(problem: Dict[str, Any]) -> None:
+    steps = problem.get("steps")
+    if not isinstance(steps, list) or len(steps) < 4:
+        return
+    problem_type = str(problem.get("type", ""))
+    if problem_type not in ("prop_z", "mean_t", "prop_z_2samp", "mean_t_2samp", "matched_pairs_t"):
+        return
+
+    condensed: list[Dict[str, Any]] = []
+    idx = 0
+    while idx < len(steps):
+        step = steps[idx]
+        label = str(step.get("label", ""))
+        # Remove standalone Point Estimate micro-step on Challenge tier
+        if label.startswith("Point Estimate") and step.get("input_type") == "number":
+            idx += 1
+            continue
+        # Combine Lower Bound (L) + Upper Bound (U) into a single compound interval step
+        if (
+            label.startswith("Lower Bound")
+            and idx + 1 < len(steps)
+            and str(steps[idx + 1].get("label", "")).startswith("Upper Bound")
+        ):
+            lower_step = step
+            upper_step = steps[idx + 1]
+            condensed.append({
+                "step_num": 1,
+                "label": "Confidence Interval (L, U):",
+                "input_type": "compound",
+                "inputs": [
+                    {
+                        "id": "ci-lower",
+                        "label": "Lower Bound (L)",
+                        "type": "number",
+                        "input_type": "number",
+                        "placeholder": lower_step.get("placeholder", "L"),
+                        "expected": lower_step.get("expected", []),
+                        "tolerance": lower_step.get("tolerance", 0.05),
+                    },
+                    {
+                        "id": "ci-upper",
+                        "label": "Upper Bound (U)",
+                        "type": "number",
+                        "input_type": "number",
+                        "placeholder": upper_step.get("placeholder", "U"),
+                        "expected": upper_step.get("expected", []),
+                        "tolerance": upper_step.get("tolerance", 0.05),
+                    },
+                ],
+                "hint": "Compute the point estimate and margin of error, then report (Point Estimate - E, Point Estimate + E).",
+            })
+            idx += 2
+            continue
+        condensed.append(step)
+        idx += 1
+
+    for step_index, item in enumerate(condensed, 1):
+        item["step_num"] = step_index
+    problem["steps"] = condensed
+
+
 def apply_reading_difficulty(
     problem: Dict[str, Any], reading_difficulty: str = "standard"
 ) -> Dict[str, Any]:
-    if reading_difficulty not in ("standard", "advanced"):
+    if reading_difficulty not in VALID_READING_DIFFICULTIES:
         raise ValueError(f"Unknown reading difficulty: {reading_difficulty}")
     if reading_difficulty == "standard":
         return problem
 
+    is_challenge = reading_difficulty == "challenge"
     prompt = problem["prompt"]
     marker = '<div class="problem-step-context">'
     step_context = ""
@@ -212,6 +341,13 @@ def apply_reading_difficulty(
     prompt = re.sub(
         r"Assume the samples or pairs were randomly selected.*?"
         r"corresponding sample size\.\s*",
+        "",
+        prompt,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    prompt = re.sub(
+        r"Assume the groups are independent when applicable and each sampled population "
+        r"is at least ten times the corresponding sample size\.\s*",
         "",
         prompt,
         flags=re.IGNORECASE | re.DOTALL,
@@ -235,7 +371,7 @@ def apply_reading_difficulty(
     if problem_type == "chi_gof":
         prompt = re.sub(
             r"A researcher studies the ([^.]+)\. Under the null hypothesis, "
-            r"the population proportions are (.*?)\.(?= In a random sample)",
+            r"the population proportions are (.*?)\.(?= In a (?:random|convenience|voluntary-response) sample)",
             r"Historically, \1 followed this distribution: \2.",
             prompt,
         )
@@ -313,7 +449,7 @@ def apply_reading_difficulty(
                 " A plot of the measured values is roughly symmetric, with no extreme outliers."
             )
 
-    if problem.get("type") in _MEAN_TYPES:
+    if problem.get("type") in _MEAN_TYPES and not metadata.get("raw_data"):
         def variance(match: re.Match) -> str:
             squared = Decimal(match.group("value")) ** 2
             return f"s{match.group('sub') or ''}^2{match.group('space')}={match.group('after')}{squared}"
@@ -356,7 +492,17 @@ def apply_reading_difficulty(
         r"(\brandom sample of )(\d+)\b", spell_sample_size, prompt,
         flags=re.IGNORECASE,
     )
-    if problem_type != "eda_summary" and random.random() < 0.4:
-        prompt = random.choice(ADVANCED_OPENERS) + " " + prompt
+    if problem_type != "eda_summary":
+        if is_challenge and random.random() < 0.78:
+            prompt = random.choice(CHALLENGE_OPENERS) + " " + prompt
+        elif not is_challenge and random.random() < 0.4:
+            prompt = random.choice(ADVANCED_OPENERS) + " " + prompt
     problem["prompt"] = prompt + step_context
+
+    if is_challenge:
+        if isinstance(problem.get("steps"), list):
+            _strip_df_giveaways(problem["steps"])
+            _condense_challenge_steps(problem)
+        problem["reading_difficulty"] = "challenge"
+
     return problem

@@ -2285,23 +2285,26 @@ def generate_prob_tree_problem(
 def generate_foundations_problem(
     topic: str, reading_difficulty: str = "standard"
 ) -> Dict[str, Any]:
+    if reading_difficulty not in ("standard", "advanced", "challenge"):
+        raise ValueError(f"Unknown reading difficulty: {reading_difficulty}")
+    base_difficulty = "advanced" if reading_difficulty == "challenge" else reading_difficulty
     generators = {
-        "eda_graphs": lambda: generate_eda_graph_compare_problem(reading_difficulty),
-        "eda_graph_single": lambda: generate_eda_graph_single_problem(reading_difficulty),
-        "eda_graph_compare": lambda: generate_eda_graph_compare_problem(reading_difficulty),
-        "drill_graph_shape": lambda: _generate_graph_drill("drill_graph_shape", reading_difficulty),
-        "drill_graph_stats": lambda: _generate_graph_drill("drill_graph_stats", reading_difficulty),
-        "drill_graph_compare": lambda: _generate_graph_drill("drill_graph_compare", reading_difficulty),
-        "eda_variables": lambda: generate_eda_variables_problem(reading_difficulty),
-        "eda_summary": lambda: generate_eda_summary_problem(reading_difficulty),
-        "rv_transform_combine": lambda: generate_rv_transform_combine_problem(reading_difficulty),
-        "prob_twoway": lambda: generate_twoway_prob_problem(reading_difficulty),
-        "prob_tree": lambda: generate_prob_tree_problem(reading_difficulty),
-        "prob_tree_joint": lambda: generate_prob_tree_problem(reading_difficulty, "prob_tree_joint"),
-        "prob_tree_bayes": lambda: generate_prob_tree_problem(reading_difficulty, "prob_tree_bayes"),
-        "prob_venn": lambda: generate_venn_prob_problem(reading_difficulty),
-        "empirical_rule": lambda: generate_empirical_rule_problem(reading_difficulty),
-        "type_errors": lambda: generate_type_errors_problem(reading_difficulty),
+        "eda_graphs": lambda: generate_eda_graph_compare_problem(base_difficulty),
+        "eda_graph_single": lambda: generate_eda_graph_single_problem(base_difficulty),
+        "eda_graph_compare": lambda: generate_eda_graph_compare_problem(base_difficulty),
+        "drill_graph_shape": lambda: _generate_graph_drill("drill_graph_shape", base_difficulty),
+        "drill_graph_stats": lambda: _generate_graph_drill("drill_graph_stats", base_difficulty),
+        "drill_graph_compare": lambda: _generate_graph_drill("drill_graph_compare", base_difficulty),
+        "eda_variables": lambda: generate_eda_variables_problem(base_difficulty),
+        "eda_summary": lambda: generate_eda_summary_problem(base_difficulty),
+        "rv_transform_combine": lambda: generate_rv_transform_combine_problem(base_difficulty),
+        "prob_twoway": lambda: generate_twoway_prob_problem(base_difficulty),
+        "prob_tree": lambda: generate_prob_tree_problem(base_difficulty),
+        "prob_tree_joint": lambda: generate_prob_tree_problem(base_difficulty, "prob_tree_joint"),
+        "prob_tree_bayes": lambda: generate_prob_tree_problem(base_difficulty, "prob_tree_bayes"),
+        "prob_venn": lambda: generate_venn_prob_problem(base_difficulty),
+        "empirical_rule": lambda: generate_empirical_rule_problem(base_difficulty),
+        "type_errors": lambda: generate_type_errors_problem(base_difficulty),
     }
     if topic not in generators:
         raise ValueError(f"Unknown foundations topic: {topic}")

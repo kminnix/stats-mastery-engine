@@ -412,9 +412,10 @@ def generate_frq_problem(topic: str, reading_difficulty: str = "standard") -> Di
     if topic not in FRQ_TOPICS:
         raise ValueError(f"Unknown full FRQ topic: {topic}")
     source_topic, title = FRQ_TOPICS[topic]
+    base_difficulty = "advanced" if reading_difficulty == "challenge" else reading_difficulty
     if source_topic == "eda_graphs":
         generator = generate_eda_graph_single_problem if random.random() < 0.4 else generate_eda_graph_compare_problem
-        problem = generator(reading_difficulty, graph_types=["boxplot", "dotplot", "stemplot"])
+        problem = generator(base_difficulty, graph_types=["boxplot", "dotplot", "stemplot"])
         data = dict(problem["metadata"])
         data["topic"] = source_topic
         data["frq_kind"] = "eda_graphs"
@@ -428,22 +429,22 @@ def generate_frq_problem(topic: str, reading_difficulty: str = "standard") -> Di
             "data": data,
             "exemplar": {"response": _eda_graphs_exemplar(data)},
         }
-    if source_topic.startswith("chi_"):
-        problem = generate_chi_problem(source_topic)
-        analysis_topic = source_topic
-    elif source_topic.startswith("reg_slope"):
-        problem = generate_regression_problem(
-            source_topic, "b0b1", reading_difficulty, apply_reading=False
-        )
-        analysis_topic = source_topic
-    else:
-        with no_condition_violations():
+    with no_condition_violations():
+        if source_topic.startswith("chi_"):
+            problem = generate_chi_problem(source_topic)
+            analysis_topic = source_topic
+        elif source_topic.startswith("reg_slope"):
+            problem = generate_regression_problem(
+                source_topic, "b0b1", base_difficulty, apply_reading=False
+            )
+            analysis_topic = source_topic
+        else:
             problem = (
                 generate_ht_problem(source_topic)
                 if source_topic.startswith("ht_")
                 else generate_ci_problem(source_topic)
             )
-        analysis_topic = source_topic if source_topic.startswith("ht_") else f"ci_{source_topic}"
+            analysis_topic = source_topic if source_topic.startswith("ht_") else f"ci_{source_topic}"
     data = dict(problem.get("metadata") or {})
     data["topic"] = analysis_topic
     data["procedure_name"] = procedure_name_for_topic(analysis_topic)

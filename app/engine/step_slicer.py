@@ -163,7 +163,7 @@ def _standalone_prompt(
                 base = f"{description}. They are independent, with {parameters}. Define {combination}."
                 question = "Find the mean and standard deviation of the combined variable."
     elif kind == "prob_twoway":
-        if reading_difficulty == "advanced":
+        if reading_difficulty in ("advanced", "challenge"):
             base = _before(prompt, " Find the probability that")
             headers = problem["table_data"]["headers"]
             row_name = problem["table_data"]["rows"][0][0]
@@ -511,7 +511,7 @@ def slice_problem_to_step(
             ]
         parts = selected.get("parts", [])
         condition_start = next(
-            (index for index, part in enumerate(parts) if part == "Conditions: "),
+            (index for index, part in enumerate(parts) if part in ("Conditions: ", "Random: ")),
             None,
         )
         if condition_start is not None and kind != "matched_pairs_t":

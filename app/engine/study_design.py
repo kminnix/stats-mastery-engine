@@ -329,4 +329,5 @@ def generate_study_design_problem(
 ) -> Dict[str, Any]:
     if topic != "study_design":
         raise ValueError(f"Unknown study-design topic: {topic}")
-    return generate_study_design_full(reading_difficulty)
+    base_difficulty = "advanced" if reading_difficulty == "challenge" else reading_difficulty
+    return generate_study_design_full(base_difficulty)

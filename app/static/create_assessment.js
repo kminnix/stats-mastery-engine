@@ -192,11 +192,12 @@ function renderCatalog() {
             info.append(title);
             const actions = document.createElement('div');
             actions.className = 'catalog-level-actions';
-            const addButton = (label, className, difficulty, topicId = skill.id, isFrq = false) => {
+            const addButton = (label, className, difficulty, topicId = skill.id, isFrq = false, tooltip = '') => {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = className;
                 button.textContent = label;
+                if (tooltip) button.title = tooltip;
                 button.addEventListener('click', () =>
                     addSkillBlock(topicId, skill.title, difficulty, isFrq)
                 );
@@ -204,19 +205,21 @@ function renderCatalog() {
             };
             const frqTopicId = FRQ_TOPIC_MAP[skill.id];
             if (skill.id === 'frq_eda_graphs') {
-                addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', skill.id, true);
-                addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', skill.id, true);
+                addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', skill.id, true, 'Direct notation & standard FRQ prompt');
+                addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', skill.id, true, 'Real-world context & applied FRQ prompt');
             } else if (frqTopicId) {
                 row.classList.add('catalog-frq-modes');
-                addButton('+ Compute', 'btn-secondary btn-sm', 'standard');
-                addButton('+ Apply', 'btn-primary btn-sm', 'advanced');
-                addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', frqTopicId, true);
-                addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', frqTopicId, true);
+                addButton('+ Compute', 'btn-secondary btn-sm', 'standard', skill.id, false, 'Compute: explicit setup & direct notation');
+                addButton('+ Apply', 'btn-primary btn-sm', 'advanced', skill.id, false, 'Apply: real-world narrative, scrubbed symbols & variance');
+                addButton('+ Challenge', 'btn-challenge btn-sm', 'challenge', skill.id, false, 'Challenge: AP rigor (raw datasets, indirect phrasing, condensed steps)');
+                addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', frqTopicId, true, 'Free-response (Compute level)');
+                addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', frqTopicId, true, 'Free-response (Apply level)');
             } else if (supportsAdvancedReading(skill.id)) {
-                addButton('+ Compute', 'btn-secondary btn-sm', 'standard');
-                addButton('+ Apply', 'btn-primary btn-sm', 'advanced');
+                addButton('+ Compute', 'btn-secondary btn-sm', 'standard', skill.id, false, 'Compute: explicit setup & direct notation');
+                addButton('+ Apply', 'btn-primary btn-sm', 'advanced', skill.id, false, 'Apply: real-world context, tables & implied setup');
+                addButton('+ Challenge', 'btn-challenge btn-sm', 'challenge', skill.id, false, 'Challenge: AP rigor (raw data, indirect wording, condensed steps)');
             } else {
-                addButton('+ Compute', 'btn-primary btn-sm', 'standard');
+                addButton('+ Compute', 'btn-primary btn-sm', 'standard', skill.id, false, 'Compute practice');
             }
             row.append(info, actions);
             rows.appendChild(row);
@@ -693,8 +696,8 @@ function addSkillBlock(skillId, title, difficulty = 'standard', isFrq = false) {
         testSubmissionModeIsDefault: true,
         test_reveal_after_exhausted: defaultTestRevealAfterExhausted(),
         testRevealIsDefault: true,
-        reading_difficulty: supportsAdvancedReading(skillId) && difficulty === 'advanced'
-            ? 'advanced'
+        reading_difficulty: supportsAdvancedReading(skillId) && ['advanced', 'challenge'].includes(difficulty)
+            ? difficulty
             : 'standard',
         ...(isFrq ? { frq_retry_mode: 'revision' } : {}),
         required_solo_solves: defaults ? defaults.required_solo_solves : 1,
@@ -755,9 +758,14 @@ function renderBlocksList() {
 
         const levelBadge = document.createElement('span');
         if (supportsAdvancedReading(block.topic)) {
-            levelBadge.className = `level-pill${block.reading_difficulty === 'advanced' ? ' level-2' : ''}`;
+            const diff = block.reading_difficulty === 'challenge'
+                ? 'challenge'
+                : (block.reading_difficulty === 'advanced' ? 'advanced' : 'standard');
+            const levelClass = diff === 'challenge' ? ' level-3' : (diff === 'advanced' ? ' level-2' : ' level-1');
+            const levelName = diff === 'challenge' ? 'Challenge' : (diff === 'advanced' ? 'Apply' : 'Compute');
+            levelBadge.className = `level-pill${levelClass}`;
             const frq = block.topic.startsWith('frq_') ? 'FRQ ' : '';
-            levelBadge.textContent = `(${frq}${block.reading_difficulty === 'advanced' ? 'Apply' : 'Compute'})`;
+            levelBadge.textContent = `${frq}${levelName}`;
         }
 
         const notation = document.createElement('span');

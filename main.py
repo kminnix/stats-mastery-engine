@@ -1448,7 +1448,9 @@ def _generate_problem_for_topic(
     reading_difficulty: str = "standard",
     notation: str = "ab",
 ) -> Dict[str, Any]:
-    diff: Literal["standard", "advanced"] = "advanced" if reading_difficulty == "advanced" else "standard"
+    diff: Literal["standard", "advanced", "challenge"] = (
+        reading_difficulty if reading_difficulty in ("standard", "advanced", "challenge") else "standard"
+    )
     notation_style = "b0b1" if notation == "b0b1" else "ab"
     selected = str(topic or "random")
     if selected.startswith("frq_"):
@@ -1539,7 +1541,8 @@ def _extract_assessment_question_specs(
                 count = 1
             block_id = str(block.get("id") or f"block-{block_index}")
             notation = block.get("notation_style") or default_notation
-            diff = "advanced" if block.get("reading_difficulty") == "advanced" else "standard"
+            raw_diff = block.get("reading_difficulty")
+            diff = raw_diff if raw_diff in ("standard", "advanced", "challenge") else "standard"
             for _ in range(count):
                 q_num = len(specs) + 1
                 specs.append({
@@ -1556,7 +1559,8 @@ def _extract_assessment_question_specs(
             if not isinstance(question, dict) or not question.get("topic"):
                 continue
             q_num = len(specs) + 1
-            diff = "advanced" if question.get("reading_difficulty") == "advanced" else "standard"
+            raw_diff = question.get("reading_difficulty")
+            diff = raw_diff if raw_diff in ("standard", "advanced", "challenge") else "standard"
             specs.append({
                 "questionIndex": q_num,
                 "topic": str(question["topic"]),
@@ -1574,7 +1578,8 @@ def _extract_assessment_question_specs(
                 count = max(1, min(50, int(skill.get("count", 1))))
             except (TypeError, ValueError):
                 count = 1
-            diff = "advanced" if skill.get("reading_difficulty") == "advanced" else "standard"
+            raw_diff = skill.get("reading_difficulty")
+            diff = raw_diff if raw_diff in ("standard", "advanced", "challenge") else "standard"
             for _ in range(count):
                 q_num = len(specs) + 1
                 specs.append({

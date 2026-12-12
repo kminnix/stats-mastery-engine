@@ -582,8 +582,11 @@ function updateActiveLevelBadge() {
     }
     const difficulty = getActiveReadingDifficulty();
     const frq = activeTopic.startsWith('frq_');
-    badge.textContent = `${frq ? 'FRQ ' : ''}${difficulty === 'advanced' ? 'Apply' : 'Compute'}`;
+    const levelLabel = difficulty === 'challenge' ? 'Challenge' : (difficulty === 'advanced' ? 'Apply' : 'Compute');
+    badge.textContent = `${frq ? 'FRQ ' : ''}${levelLabel}`;
+    badge.classList.toggle('level-1', difficulty === 'standard');
     badge.classList.toggle('level-2', difficulty === 'advanced');
+    badge.classList.toggle('level-3', difficulty === 'challenge');
     badge.hidden = false;
 }
 
@@ -785,8 +788,9 @@ function renderTopicCatalog() {
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
                 [
-                    ['btn-secondary catalog-level-btn', 'Compute', 'Compute practice', topic.id, 'standard', false],
-                    ['btn-primary catalog-level-btn', 'Apply', 'Apply practice', topic.id, 'advanced', false],
+                    ['btn-secondary catalog-level-btn', 'Compute', 'Compute: explicit setup & direct notation', topic.id, 'standard', false],
+                    ['btn-primary catalog-level-btn', 'Apply', 'Apply: AP narrative, scrubbed symbols & variance', topic.id, 'advanced', false],
+                    ['btn-challenge catalog-level-btn', 'Challenge', 'Challenge: AP exam rigor (raw datasets, indirect phrasing & condensed steps)', topic.id, 'challenge', false],
                     ['btn-secondary catalog-level-btn', 'FRQ Compute', 'Compute free-response practice', frqTopicId, 'standard', true],
                     ['btn-primary catalog-level-btn', 'FRQ Apply', 'Apply free-response practice', frqTopicId, 'advanced', true]
                 ].forEach(([className, label, tooltip, selectedTopicId, difficulty, isFrqMode]) => {
@@ -805,8 +809,9 @@ function renderTopicCatalog() {
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
                 [
-                    ['btn-secondary catalog-level-btn', 'Compute', 'Explicit setup and direct notation', 'standard'],
-                    ['btn-primary catalog-level-btn', 'Apply', 'Real-world context, tables, and implied setup', 'advanced']
+                    ['btn-secondary catalog-level-btn', 'Compute', 'Compute: explicit setup and direct notation', 'standard'],
+                    ['btn-primary catalog-level-btn', 'Apply', 'Apply: real-world context, tables, and implied setup', 'advanced'],
+                    ['btn-challenge catalog-level-btn', 'Challenge', 'Challenge: AP exam rigor (raw data, indirect wording & condensed steps)', 'challenge']
                 ].forEach(([className, label, tooltip, difficulty]) => {
                     const button = document.createElement('button');
                     button.type = 'button';
@@ -961,8 +966,8 @@ function startPracticingTopic(topicId, title, difficulty = 'standard', frqMode =
 
     state.selectedTopic = topicId;
     isFrqMode = Boolean(frqMode);
-    state.readingDifficulty = supportsAdvancedReading(topicId) && difficulty === 'advanced'
-        ? 'advanced'
+    state.readingDifficulty = supportsAdvancedReading(topicId) && ['advanced', 'challenge'].includes(difficulty)
+        ? difficulty
         : 'standard';
     syncFreePracticeDifficulty();
     const topicName = document.getElementById('current-skill-name');

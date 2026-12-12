@@ -8,7 +8,7 @@ from .inference_conditions import (
     SMALL_COUNT_SAMPLE_SIZES, add_inference_conditions, choose_small_counts,
     procedure_name_component,
 )
-from .reading_difficulty import apply_reading_difficulty
+from .reading_difficulty import apply_reading_difficulty, generate_raw_sample
 
 
 ALPHA_LEVELS = [0.01, 0.02, 0.025, 0.04, 0.05, 0.08, 0.10]
@@ -589,7 +589,7 @@ def _test_result(
     }, sample_sizes, minimum_count, count_formula, after_hypotheses=True)
 
 
-def generate_one_sample_prop_z_test() -> Dict[str, Any]:
+def generate_one_sample_prop_z_test(reading_difficulty: str = "standard") -> Dict[str, Any]:
     contexts = [
         ("customers who are satisfied", "A company", "customers", "report being satisfied"),
         ("manufactured items that are defective", "A factory", "manufactured items", "are defective"),
@@ -614,18 +614,33 @@ def generate_one_sample_prop_z_test() -> Dict[str, Any]:
     decision = _decision(p_value, alpha)
     direction = {"<": "less than", ">": "greater than", "!=": "different from"}[alternative]
     symbol = _alternative_symbol(alternative)
+    use_complement = reading_difficulty == "challenge"
+    if use_complement:
+        failures = n - x
+        prompt_text = (
+            f"{claimant} claims the proportion of {context_noun} is \\(p={p0:g}\\). "
+            f"In a random sample of {n} {sample_unit}, {failures} did NOT fall into the group "
+            f"of {sample_unit} that {sample_success} (the remaining sampled {sample_unit} did). "
+            f"Test whether the true proportion of {context_noun} is {direction} {p0:g} "
+            f"at \\(\\alpha={alpha:g}\\)."
+        )
+    else:
+        prompt_text = (
+            f"{claimant} claims the proportion of {context_noun} is \\(p={p0:g}\\). "
+            f"In a random sample of \\(n={n}\\) {sample_unit}, \\(x={x}\\) {sample_success}. "
+            f"Test whether the true proportion of {context_noun} is {direction} {p0:g} "
+            f"at \\(\\alpha={alpha:g}\\)."
+        )
+    scenario_data: Dict[str, Any] = {"n": n, "x": x, "p0": p0, "phat": phat}
+    if use_complement:
+        scenario_data["complement_phrasing"] = True
     return _test_result(
         test_type="ht_prop_z",
         sample_sizes=[n],
         minimum_count=min(n * p0, n * (1 - p0)),
         count_formula=r"Under \(H_0\), compare \(np_0\) and \(n(1-p_0)\).",
         title="1-Sample z-Test for Proportion",
-        prompt=(
-            f"{claimant} claims the proportion of {context_noun} is \\(p={p0:g}\\). "
-            f"In a random sample of \\(n={n}\\) {sample_unit}, \\(x={x}\\) {sample_success}. "
-            f"Test whether the true proportion of {context_noun} is {direction} {p0:g} "
-            f"at \\(\\alpha={alpha:g}\\)."
-        ),
+        prompt=prompt_text,
         parameter_description=f"the true population proportion of {context_noun}",
         sample_description=f"proportion of the {n} {sample_unit} in this study",
         null_value=p0,
@@ -650,7 +665,7 @@ def generate_one_sample_prop_z_test() -> Dict[str, Any]:
         p_value_derivation=_normal_tail_formula(z_stat, alternative),
         alpha=alpha,
         decision=decision,
-        scenario_data={"n": n, "x": x, "p0": p0, "phat": phat},
+        scenario_data=scenario_data,
     )
 
 
@@ -670,7 +685,7 @@ def _t_tail_formula(statistic: float, df: int, alternative: str) -> str:
     return f"$$p\\text{{-value}}=2P(T_{{{df}}}\\geq |{statistic:.4f}|)$$"
 
 
-def generate_one_sample_mean_t_test() -> Dict[str, Any]:
+def generate_one_sample_mean_t_test(reading_difficulty: str = "standard") -> Dict[str, Any]:
     contexts = [
         ("battery runtime", "A battery manufacturer", "hours"),
         ("coffee machine fill volume", "A coffee machine company", "milliliters"),
@@ -680,29 +695,63 @@ def generate_one_sample_mean_t_test() -> Dict[str, Any]:
     ]
     context_noun, claimant, units = random.choice(contexts)
     mu0 = random.choice([50.0, 75.0, 100.0])
-    n = random.choice([16, 20, 25, 30, 36])
-    df = n - 1
-    s = round(random.uniform(4.0, 15.0), 1)
-    se = s / math.sqrt(n)
     alternative = random.choice(ALTERNATIVES)
     alpha = random.choice(ALPHA_LEVELS)
-    target_t = _target_test_statistic(alternative, alpha, df)
-    xbar = round(mu0 + target_t * se, 1)
-    t_stat = (xbar - mu0) / se
+    raw_values = None
+
+    if reading_difficulty == "challenge":
+        n = random.choice([8, 10, 12])
+        df = n - 1
+        target_s = round(random.uniform(4.0, 14.0), 1)
+        target_se = target_s / math.sqrt(n)
+        target_t = _target_test_statistic(alternative, alpha, df)
+        target_xbar = round(mu0 + target_t * target_se, 1)
+        raw_values, exact_xbar, exact_s = generate_raw_sample(
+            target_xbar, target_s, n, decimals=1, min_value=1.0
+        )
+        xbar = round(exact_xbar, 4)
+        s = round(exact_s, 4)
+        se = exact_s / math.sqrt(n)
+        t_stat = (exact_xbar - mu0) / se
+    else:
+        n = random.choice([16, 20, 25, 30, 36])
+        df = n - 1
+        s = round(random.uniform(4.0, 15.0), 1)
+        se = s / math.sqrt(n)
+        target_t = _target_test_statistic(alternative, alpha, df)
+        xbar = round(mu0 + target_t * se, 1)
+        t_stat = (xbar - mu0) / se
+
     p_value = _tail_probability(t_stat, alternative, df)
     decision = _decision(p_value, alpha)
     direction = {"<": "less than", ">": "greater than", "!=": "different from"}[alternative]
     symbol = _alternative_symbol(alternative)
-    return _test_result(
-        test_type="ht_mean_t",
-        sample_sizes=[n],
-        title="1-Sample t-Test for Mean",
-        prompt=(
+    if raw_values is not None:
+        raw_str = ", ".join(f"{v:g}" for v in raw_values)
+        prompt_text = (
+            f"{claimant} claims the average {context_noun} is \\(\\mu={mu0:g}\\) {units}. "
+            f"A random sample of {n} observations gave the following measurements (in {units}):"
+            f'<div class="raw-data-box">{raw_str}</div>'
+            f"Test whether the true mean {context_noun} is "
+            f"{direction} {mu0:g} {units} at \\(\\alpha={alpha:g}\\)."
+        )
+    else:
+        prompt_text = (
             f"{claimant} claims the average {context_noun} is \\(\\mu={mu0:g}\\). "
             f"A random sample of \\(n={n}\\) has \\(\\bar{{x}}={xbar}\\) {units} "
             f"and \\(s={s}\\) {units}. Test whether the true mean {context_noun} is "
             f"{direction} {mu0:g} {units} at \\(\\alpha={alpha:g}\\)."
-        ),
+        )
+    xbar_disp = f"{xbar:.4g}" if raw_values else f"{xbar}"
+    s_disp = f"{s:.4g}" if raw_values else f"{s}"
+    scenario_data: Dict[str, Any] = {"n": n, "mu0": mu0, "xbar": xbar, "s": s, "df": df}
+    if raw_values is not None:
+        scenario_data["raw_data"] = raw_values
+    return _test_result(
+        test_type="ht_mean_t",
+        sample_sizes=[n],
+        title="1-Sample t-Test for Mean",
+        prompt=prompt_text,
         parameter_description=f"the true population mean {context_noun}",
         sample_description=f"mean of the {n} observations in this study",
         null_value=mu0,
@@ -717,16 +766,16 @@ def generate_one_sample_mean_t_test() -> Dict[str, Any]:
         degrees_freedom=df,
         statistic_formula=r"t=\frac{\bar{x}-\mu_0}{SE}",
         statistic_derivation=(
-            f"$$SE=\\frac{{s}}{{\\sqrt{{n}}}}=\\frac{{{s}}}{{\\sqrt{{{n}}}}}={se:.4f}$$"
+            f"$$SE=\\frac{{s}}{{\\sqrt{{n}}}}=\\frac{{{s_disp}}}{{\\sqrt{{{n}}}}}={se:.4f}$$"
             f"$$t=\\frac{{\\bar{{x}}-\\mu_0}}{{SE}}"
-            f"=\\frac{{{xbar}-{mu0:g}}}{{{se:.4f}}}=\\mathbf{{{t_stat:.4f}}},"
+            f"=\\frac{{{xbar_disp}-{mu0:g}}}{{{se:.4f}}}=\\mathbf{{{t_stat:.4f}}},"
             f"\\quad df=n-1={df}$$"
         ),
         p_value=p_value,
         p_value_derivation=_t_tail_formula(t_stat, df, alternative),
         alpha=alpha,
         decision=decision,
-        scenario_data={"n": n, "mu0": mu0, "xbar": xbar, "s": s, "df": df},
+        scenario_data=scenario_data,
     )
 
 
@@ -939,8 +988,8 @@ def generate_matched_pairs_t_test() -> Dict[str, Any]:
 
 def generate_ht_problem(topic: str, reading_difficulty: str = "standard") -> Dict[str, Any]:
     generators = {
-        "ht_prop_z": generate_one_sample_prop_z_test,
-        "ht_mean_t": generate_one_sample_mean_t_test,
+        "ht_prop_z": lambda: generate_one_sample_prop_z_test(reading_difficulty),
+        "ht_mean_t": lambda: generate_one_sample_mean_t_test(reading_difficulty),
         "ht_mean_t_2samp": generate_two_sample_mean_t_test,
         "ht_prop_z_2samp": generate_two_sample_prop_z_test,
         "ht_matched_pairs_t": generate_matched_pairs_t_test
@@ -948,6 +997,6 @@ def generate_ht_problem(topic: str, reading_difficulty: str = "standard") -> Dic
     generator = (
         random.choice(list(generators.values()))
         if topic == "random_ht"
-        else generators.get(topic, generate_one_sample_prop_z_test)
+        else generators.get(topic, generators["ht_prop_z"])
     )
     return apply_reading_difficulty(generator(), reading_difficulty)

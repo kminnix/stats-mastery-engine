@@ -57,7 +57,7 @@ class ConclusionEvaluationRequest(BaseModel):
 @router.get("/api/problem/normal")
 async def get_normal_problem(
     topic: str = "random", problem_type: str = "random",
-    reading_difficulty: Literal["standard", "advanced"] = "standard",
+    reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
 ):
     selected = topic if topic != "random" else problem_type
     problem = generate_normal_problem(selected, reading_difficulty)
@@ -66,7 +66,7 @@ async def get_normal_problem(
 @router.get("/api/problem/targeted-step")
 async def get_targeted_step(
     topic: str, notation: str = "ab",
-    reading_difficulty: Literal["standard", "advanced"] = "standard",
+    reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
 ):
     if not topic.startswith("step__") or topic not in SINGLE_STEP_TOPICS:
         raise HTTPException(status_code=404, detail="Unknown targeted step topic")
@@ -75,7 +75,7 @@ async def get_targeted_step(
 @router.get("/api/problem/ci")
 async def get_ci_problem(
     topic: str = "mean_t", problem_type: str = "mean_t",
-    reading_difficulty: Literal["standard", "advanced"] = "standard",
+    reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
 ):
     selected = topic if topic != "mean_t" else problem_type
     if selected in SINGLE_STEP_TOPICS:
@@ -85,7 +85,7 @@ async def get_ci_problem(
 @router.get("/api/problem/ht")
 async def get_ht_problem(
     topic: str = "ht_prop_z",
-    reading_difficulty: Literal["standard", "advanced"] = "standard",
+    reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
 ):
     try:
         if topic in SINGLE_STEP_TOPICS:
@@ -101,7 +101,7 @@ async def get_ht_problem(
 @router.get("/api/problem/chi")
 async def get_chi_problem(
     topic: str = "random",
-    reading_difficulty: Literal["standard", "advanced"] = "standard",
+    reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
 ):
     if topic in SINGLE_STEP_TOPICS:
         return generate_single_step(topic, reading_difficulty=reading_difficulty)
@@ -110,7 +110,7 @@ async def get_chi_problem(
 @router.get("/api/problem/regression")
 async def get_regression_problem(
     topic: str = "reg_lsrl", notation: str = "ab",
-    reading_difficulty: Literal["standard", "advanced"] = "standard",
+    reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
 ):
     if topic in SINGLE_STEP_TOPICS:
         return generate_single_step(topic, notation, reading_difficulty)
@@ -118,7 +118,7 @@ async def get_regression_problem(
 
 @router.get("/api/problem/prob_sampling")
 async def get_prob_sampling_problem(
-    topic: str, reading_difficulty: Literal["standard", "advanced"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
 ):
     if topic in SINGLE_STEP_TOPICS:
         return generate_single_step(topic, reading_difficulty=reading_difficulty)
@@ -128,7 +128,7 @@ async def get_prob_sampling_problem(
 
 @router.get("/api/problem/foundations")
 async def get_foundations_problem(
-    topic: str, reading_difficulty: Literal["standard", "advanced"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
 ):
     try:
         if topic in SINGLE_STEP_TOPICS:
@@ -147,7 +147,7 @@ async def get_foundations_problem(
 
 @router.get("/api/problem/study_design")
 async def get_study_design_problem(
-    topic: str, reading_difficulty: Literal["standard", "advanced"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
 ):
     try:
         if topic in SINGLE_STEP_TOPICS:
@@ -166,7 +166,7 @@ async def get_study_design_problem(
 
 @router.get("/api/problem/drill")
 async def get_inference_drill(
-    topic: str, reading_difficulty: Literal["standard", "advanced"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
 ):
     if topic in {"drill_graph_shape", "drill_graph_stats", "drill_graph_compare"}:
         return tag_problem_input_types(apply_reading_difficulty(
@@ -199,7 +199,7 @@ async def get_inference_drill(
 
 @router.get("/api/problem/frq")
 async def get_frq_problem(
-    topic: str, reading_difficulty: Literal["standard", "advanced"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
 ):
     try:
         problem = generate_frq_problem(topic, reading_difficulty)

@@ -313,18 +313,101 @@ class ReadingDifficultyTests(unittest.TestCase):
             ("frq", "frq_chi_gof"),
         ]
         for endpoint, topic in cases:
-            with self.subTest(endpoint=endpoint):
-                response = client.get(
-                    f"/api/problem/{endpoint}",
-                    params={"topic": topic, "reading_difficulty": "advanced"},
-                )
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertIn("prompt", response.json())
+            for diff in ("advanced", "challenge"):
+                with self.subTest(endpoint=endpoint, difficulty=diff):
+                    response = client.get(
+                        f"/api/problem/{endpoint}",
+                        params={"topic": topic, "reading_difficulty": diff},
+                    )
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertIn("prompt", response.json())
         response = client.get(
             "/api/problem/ci",
             params={"topic": "mean_t", "reading_difficulty": "unknown"},
         )
         self.assertEqual(response.status_code, 422)
+
+    def test_challenge_mean_uses_exact_raw_mini_dataset(self):
+        random.seed(101)
+        for generator, topic in (
+            (generate_ci_problem, "mean_t"),
+            (generate_ht_problem, "ht_mean_t"),
+        ):
+            with self.subTest(topic=topic):
+                problem = generator(topic, reading_difficulty="challenge")
+                raw = problem["metadata"].get("raw_data")
+                self.assertIsInstance(raw, list)
+                self.assertIn(len(raw), (8, 10, 12))
+                self.assertIn("raw-data-box", problem["prompt"])
+                mean_calc = sum(raw) / len(raw)
+                sd_calc = sqrt(sum((v - mean_calc) ** 2 for v in raw) / (len(raw) - 1))
+                self.assertAlmostEqual(problem["metadata"]["xbar"], mean_calc, places=3)
+                self.assertAlmostEqual(problem["metadata"]["s"], sd_calc, places=3)
+
+    def test_challenge_proportion_uses_complement_phrasing(self):
+        random.seed(102)
+        for generator, topic in (
+            (generate_ci_problem, "prop_z"),
+            (generate_ht_problem, "ht_prop_z"),
+        ):
+            with self.subTest(topic=topic):
+                problem = generator(topic, reading_difficulty="challenge")
+                self.assertTrue(problem["metadata"].get("complement_phrasing"))
+                self.assertIn("did NOT", problem["prompt"])
+                n = problem["metadata"]["sample_sizes"][0]
+                x = problem["metadata"]["x"]
+                self.assertIn(str(n - x), problem["prompt"])
+
+    def test_challenge_ci_condenses_steps_and_strips_df_giveaways(self):
+        random.seed(103)
+        for topic in ("prop_z", "mean_t", "mean_t_2samp", "matched_pairs_t"):
+            with self.subTest(topic=topic):
+                problem = generate_ci_problem(topic, reading_difficulty="challenge")
+                labels = [step["label"] for step in problem["steps"]]
+                self.assertEqual(
+                    [step["step_num"] for step in problem["steps"]],
+                    list(range(1, len(problem["steps"]) + 1)),
+                )
+                self.assertFalse(any(label.startswith("Point Estimate") for label in labels))
+                self.assertFalse(any("(df =" in label for label in labels))
+                self.assertIn("Confidence Interval (L, U):", labels)
+                ci_step = next(s for s in problem["steps"] if s["label"] == "Confidence Interval (L, U):")
+                self.assertEqual(ci_step["input_type"], "compound")
+                self.assertEqual([inp["id"] for inp in ci_step["inputs"]], ["ci-lower", "ci-upper"])
+
+    def test_chi_square_and_liner_conditions_vary_and_hide_giveaways(self):
+        random.seed(202)
+        for topic in ("chi_gof", "chi_independence", "chi_homogeneity"):
+            problems = [generate_chi_problem(topic) for _ in range(150)]
+            share = sum(1 for p in problems if p["metadata"].get("conditions_violation")) / 150
+            with self.subTest(topic=topic):
+                self.assertGreater(share, 0.30)
+                self.assertLess(share, 0.70)
+                first_cond = problems[0]["steps"][1]
+                comp_ids = {c["id"] for c in first_cond["components"]}
+                self.assertTrue(
+                    {"chi-cond-random", "chi-cond-ten-percent", "chi-cond-counts", "chi-min-expected", "chi-conditions"}
+                    <= comp_ids
+                )
+                # Ensure overall verdict choices are shuffled (not always Met at index 0)
+                first_options = {
+                    p["steps"][1]["components"][-1]["options"][0]["value"]
+                    for p in problems[:30]
+                }
+                self.assertGreater(len(first_options), 1)
+
+        liner_problems = [generate_regression_problem("reg_slope_test") for _ in range(150)]
+        liner_share = sum(1 for p in liner_problems if p["metadata"].get("conditions_violation")) / 150
+        self.assertGreater(liner_share, 0.30)
+        self.assertLess(liner_share, 0.70)
+        liner_step = liner_problems[0]["steps"][2]
+        self.assertFalse(any("0.10N=" in row["label"] for row in liner_step["rows"]))
+
+        # FRQs must still suppress condition violations cleanly
+        for frq_topic in ("frq_chi_gof", "frq_chi_independence", "frq_ht_slope"):
+            for _ in range(15):
+                frq = generate_frq_problem(frq_topic)
+                self.assertFalse(frq["data"].get("conditions_violation"))
 
 
 if __name__ == "__main__":

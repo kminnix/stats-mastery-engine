@@ -650,28 +650,89 @@ header {
 .catalog-frq-modes .catalog-level-actions {
     width: 100%;
     justify-content: flex-start;
-    flex-wrap: nowrap;
-    gap: 4px;
-    overflow-x: auto;
+    flex-wrap: wrap;
+    gap: 5px;
 }
-.catalog-frq-modes .catalog-level-actions button { padding: 5px 6px !important; font-size: 0.75rem !important; }
+.catalog-frq-modes .catalog-level-actions button { padding: 5px 8px !important; font-size: 0.75rem !important; }
+.difficulty-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin: 0 0 12px;
+    padding: 8px 11px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #f8fafc;
+    font-size: 0.78rem;
+    color: #475569;
+    line-height: 1.4;
+}
+.difficulty-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
 .level-pill {
     display: inline-flex;
     align-items: center;
-    padding: 4px 9px;
+    padding: 3px 9px;
     border: 1px solid #cbd5e1;
     border-radius: 9999px;
     background: #f8fafc;
     color: #475569;
-    font-size: 0.75rem;
+    font-size: 0.74rem;
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1.25;
     white-space: nowrap;
 }
+.level-pill.level-1 {
+    border-color: #bbf7d0;
+    background: #f0fdf4;
+    color: #166534;
+}
 .level-pill.level-2 {
-    border-color: #bfdbfe;
-    background: #eff6ff;
-    color: #1d4ed8;
+    border-color: #fde68a;
+    background: #fffbeb;
+    color: #b45309;
+}
+.level-pill.level-3 {
+    border-color: #fecaca;
+    background: #fef2f2;
+    color: #b91c1c;
+}
+.btn-challenge {
+    background: #fef2f2;
+    border: 1px solid #fca5a5;
+    color: #b91c1c;
+    border-radius: 6px;
+    padding: 6px 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.btn-challenge:hover:not(:disabled) {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+}
+.raw-data-box {
+    margin: 10px 0 12px;
+    padding: 10px 14px;
+    border: 1px solid #cbd5e1;
+    border-left: 4px solid #dc2626;
+    border-radius: 8px;
+    background: #f8fafc;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: #0f172a;
+    letter-spacing: 0.01em;
+    user-select: all;
+    word-spacing: 0.15em;
+}
+.stage-cloze p {
+    line-height: 2.15;
 }
 .btn-danger-subtle {
     background: transparent;

@@ -1,7 +1,9 @@
+import math
 import random
 from typing import Any, Dict, Sequence
 
 from scipy.stats import chi2
+from .inference_conditions import violations_enabled
 from .reading_difficulty import apply_reading_difficulty
 
 
@@ -125,28 +127,87 @@ def _hypotheses_step(null: str, alternative: str, distractor: str) -> Dict[str, 
     }
 
 
-def _conditions_step(minimum: float, formula: str) -> Dict[str, Any]:
-    met = "Met — random sample/assignment and all expected counts E ≥ 5"
-    options = [
-        met,
-        "Not met — at least one expected count is less than 5 (E < 5)",
-        "Not met — observed counts must all be at least 5 (O ≥ 5)",
-        "Not met — all expected counts must be at least 10 (E ≥ 10)",
-    ]
+def _choose_chi_violations() -> list[str]:
+    if not violations_enabled():
+        return []
+    if random.random() >= 0.48:
+        return []
+    kinds = ["random", "ten_percent", "expected_counts"]
+    first = random.choice(kinds)
+    violations = [first]
+    if random.random() < 0.15:
+        violations.append(random.choice([k for k in kinds if k != first]))
+    return violations
+
+
+def _chi_met_component(component_id: str, is_met: bool) -> Dict[str, Any]:
+    return {
+        "id": component_id,
+        "type": "select",
+        "options": [
+            {"value": "Met", "label": "Met"},
+            {"value": "Not met", "label": "Not met"},
+        ],
+        "expected": ["Met" if is_met else "Not met"],
+    }
+
+
+def _conditions_step(
+    minimum: float, formula: str, violations: Sequence[str] = ()
+) -> Dict[str, Any]:
+    failed_random = "random" in violations
+    failed_ten_percent = "ten_percent" in violations
+    failed_counts = "expected_counts" in violations or minimum < 5
+
+    active: list[str] = []
+    if failed_random:
+        active.append("random")
+    if failed_ten_percent:
+        active.append("ten_percent")
+    if failed_counts:
+        active.append("expected_counts")
+
+    met = "Met — all three conditions (Random, 10%, all expected counts E ≥ 5) are satisfied"
+    not_met_random = "Not met — Random condition fails (not a random sample or random assignment)"
+    not_met_ten_pct = "Not met — 10% Independence condition fails (n > 0.10N)"
+    not_met_counts = "Not met — Large Counts fails (at least one expected count E < 5)"
+    not_met_multi = "Not met — multiple conditions fail"
+
+    options = [met, not_met_random, not_met_ten_pct, not_met_counts, not_met_multi]
+    if len(active) >= 2:
+        expected_verdict = not_met_multi
+    elif failed_random:
+        expected_verdict = not_met_random
+    elif failed_ten_percent:
+        expected_verdict = not_met_ten_pct
+    elif failed_counts:
+        expected_verdict = not_met_counts
+    else:
+        expected_verdict = met
+
+    random.shuffle(options)
     return {
         "step_num": 2,
         "label": "Check Conditions:",
         "input_type": "cloze",
         "components": [
+            _chi_met_component("chi-cond-random", not failed_random),
+            _chi_met_component("chi-cond-ten-percent", not failed_ten_percent),
+            _chi_met_component("chi-cond-counts", not failed_counts),
+            {"id": "chi-min-expected", "type": "number", "input_type": "number", "placeholder": "Smallest E",
+             "expected": [minimum], "tolerance": 0.05},
             {"id": "chi-conditions", "type": "select",
              "options": [{"value": value, "label": value} for value in options],
-             "expected": [met]},
-            {"id": "chi-min-expected", "type": "number", "input_type": "number", "placeholder": "Minimum expected count",
-             "expected": [minimum], "tolerance": 0.05},
+             "expected": [expected_verdict]},
         ],
-        "parts": ["Randomness and large counts: ", {"component": "chi-conditions"},
-                  r". Smallest expected count \(E_{\min}\): ", {"component": "chi-min-expected"}, "."],
-        "hint": rf"Check the stated sampling design, calculate every expected count using {formula}, and compare the smallest with \(5\).",
+        "parts": [
+            "Random: ", {"component": "chi-cond-random"},
+            " · 10% Rule: ", {"component": "chi-cond-ten-percent"},
+            r" · Large Counts (\(E \ge 5\)): ", {"component": "chi-cond-counts"}, "<br>",
+            r"Smallest expected count \(E_{\min}\): ", {"component": "chi-min-expected"}, "<br>",
+            "Overall Verdict: ", {"component": "chi-conditions"},
+        ],
+        "hint": rf"Check randomization, \(n \le 0.10N\), and calculate every expected count using {formula} to verify whether \(E_{{\min}} \ge 5\).",
     }
 
 
@@ -200,8 +261,18 @@ def generate_chi_square_gof() -> Dict[str, Any]:
         ),
     ]
     scenario, categories, proportions, sample_description = random.choice(scenarios)
-    n = random.randint(100, 300)
-    population_size = n * 20
+    violations = _choose_chi_violations()
+    if "expected_counts" in violations:
+        min_p = min(proportions)
+        low_n = max(12, int(math.ceil(2.2 / min_p)))
+        high_n = max(low_n + 2, int(math.floor(4.6 / min_p)))
+        n = random.randint(low_n, high_n)
+    else:
+        n = random.randint(100, 300)
+    if "ten_percent" in violations:
+        population_size = max(n + 5, int(n * random.uniform(2.5, 7.5)))
+    else:
+        population_size = n * 20
     sampling_weights = list(proportions)
     if random.random() < 0.55:
         donor_candidates = [i for i, p in enumerate(sampling_weights) if p >= 0.16]
@@ -239,9 +310,17 @@ def generate_chi_square_gof() -> Dict[str, Any]:
         )
         + r" \end{array}\]"
     )
+    sample_phrase = (
+        random.choice((
+            f"In a convenience sample of \\(n={n}\\)",
+            f"In a voluntary-response sample of \\(n={n}\\)",
+        ))
+        if "random" in violations
+        else f"In a random sample of \\(n={n}\\)"
+    )
     prompt = (
         f"A researcher studies the {scenario}. Under the null hypothesis, the population "
-        f"proportions are {null_distribution}. In a random sample of \\(n={n}\\) "
+        f"proportions are {null_distribution}. {sample_phrase} "
         f"from a population of \\(N={population_size}\\) "
         f"{sample_description}, the observed counts are shown below. At "
         f"\\(\\alpha={alpha:g}\\), test whether the observed category distribution differs "
@@ -250,15 +329,23 @@ def generate_chi_square_gof() -> Dict[str, Any]:
     null = f"the category proportions for {sample_description} match the claimed distribution"
     alternative = f"at least one category proportion for {sample_description} differs from the claimed distribution"
     distractor = f"the observed counts for {sample_description} exactly equal their expected counts"
+    min_exp = min(expected)
+    cond_cmp = r"\geq 5" if min_exp >= 5 else r"< 5"
+    cond_summary = (
+        "All conditions are met."
+        if not violations
+        else f"Condition check fails ({', '.join(violations)}); calculations are shown for reference."
+    )
     solution = (
         "<p><strong>Goodness-of-fit test</strong></p>"
         f"<p>\\(H_0\\): {null}. \\(H_a\\): {alternative}.</p>"
-        f"<p>The sample is random. Using \\(E_i=np_i\\), "
-        f"\\(E_{{\\min}}={n}({min(proportions):g})={min(expected):.2f}\\geq 5\\), "
-        "so the large-counts condition is met.</p>"
+        f"<p>{'The sample is random.' if 'random' not in violations else 'The sample is not a random sample.'} "
+        f"Using \\(E_i=np_i\\), "
+        f"\\(E_{{\\min}}={n}({min(proportions):g})={min_exp:.2f}{cond_cmp}\\). "
+        f"{cond_summary}</p>"
         f"<p>Degrees of freedom: \\(df=k-1={len(categories)}-1={df}\\).</p>"
-        f"<p>Expected counts are \\(({', '.join(f'{value:.2f}' for value in expected)})\\); "
-        f"all are at least 5. The test statistic is "
+        f"<p>Expected counts are \\(({', '.join(f'{value:.2f}' for value in expected)})\\). "
+        f"The test statistic is "
         f"\\(\\chi^2=\\sum (O_i-E_i)^2/E_i={chi2_stat:.4f}\\), and "
         f"\\(P(\\chi^2_{{{df}}}\\geq {chi2_stat:.4f})={p_value:.4g}\\).</p>"
         f"<br><br>{_count_table(categories, observed, expected)}<br><br>"
@@ -272,7 +359,7 @@ def generate_chi_square_gof() -> Dict[str, Any]:
     decision["step_num"] = 5
     steps = [
         _hypotheses_step(null, alternative, distractor),
-        _conditions_step(min(expected), r"\(E_i=np_i\)"),
+        _conditions_step(min_exp, r"\(E_i=np_i\)", violations),
         *_calculation_steps(df, chi2_stat, p_value, r"\(df=k-1\)"),
         decision,
     ]
@@ -347,8 +434,10 @@ def generate_chi_square_gof() -> Dict[str, Any]:
             "sample_sizes": [n], "n": n, "population_size": population_size,
             "df": df, "statistic": chi2_stat, "p_value": p_value, "alpha": alpha,
             "expected_counts": expected,
-            "minimum_expected_count": min(expected),
+            "minimum_expected_count": min_exp,
             "row_count": len(categories), "column_count": 1,
+            "conditions_violation": violations[0] if violations else None,
+            "conditions_violations": list(violations),
         },
         "solution": solution,
     }
@@ -417,38 +506,89 @@ def _generate_chi_square_two_way(kind: str) -> Dict[str, Any]:
             ]
             for r in range(row_count)
         ]
-    while True:
-        if kind == "chi_independence":
-            n = random.randint(150, 260)
-            cells = [(r, c) for r in range(row_count) for c in range(col_count)]
-            weights = [effective_probs[r][c] / row_count for r, c in cells]
-            draws = random.choices(cells, weights=weights, k=n)
-            observed = [[draws.count((r, c)) for c in range(col_count)]
-                        for r in range(row_count)]
-        else:
-            row_totals = [random.randint(55, 130) for _ in row_labels]
-            observed = []
-            for probabilities, row_total in zip(effective_probs, row_totals):
-                draws = random.choices(range(col_count), weights=probabilities, k=row_total)
-                observed.append([draws.count(column) for column in range(col_count)])
-        row_totals = [sum(row) for row in observed]
-        column_totals = [sum(row[c] for row in observed) for c in range(col_count)]
-        grand_total = sum(row_totals)
-        if all(row * col / grand_total >= 5 for row in row_totals for col in column_totals):
-            break
+    violations = _choose_chi_violations()
+    want_small_expected = "expected_counts" in violations
+    if want_small_expected:
+        found_small = False
+        for _ in range(120):
+            if kind == "chi_independence":
+                n = random.randint(28, 56)
+                cells = [(r, c) for r in range(row_count) for c in range(col_count)]
+                weights = [effective_probs[r][c] / row_count for r, c in cells]
+                draws = random.choices(cells, weights=weights, k=n)
+                observed = [[draws.count((r, c)) for c in range(col_count)]
+                            for r in range(row_count)]
+            else:
+                row_totals = [random.randint(10, 24) for _ in row_labels]
+                observed = []
+                for probabilities, row_total in zip(effective_probs, row_totals):
+                    draws = random.choices(range(col_count), weights=probabilities, k=row_total)
+                    observed.append([draws.count(column) for column in range(col_count)])
+            row_totals = [sum(row) for row in observed]
+            column_totals = [sum(row[c] for row in observed) for c in range(col_count)]
+            grand_total = sum(row_totals)
+            if grand_total <= 0 or any(rt == 0 for rt in row_totals) or any(ct == 0 for ct in column_totals):
+                continue
+            exp_vals = [row * col / grand_total for row in row_totals for col in column_totals]
+            min_e = min(exp_vals)
+            if 1.2 <= min_e <= 4.75:
+                found_small = True
+                break
+        if not found_small:
+            violations = [v for v in violations if v != "expected_counts"]
+            want_small_expected = False
+
+    if not want_small_expected:
+        while True:
+            if kind == "chi_independence":
+                n = random.randint(150, 260)
+                cells = [(r, c) for r in range(row_count) for c in range(col_count)]
+                weights = [effective_probs[r][c] / row_count for r, c in cells]
+                draws = random.choices(cells, weights=weights, k=n)
+                observed = [[draws.count((r, c)) for c in range(col_count)]
+                            for r in range(row_count)]
+            else:
+                row_totals = [random.randint(55, 130) for _ in row_labels]
+                observed = []
+                for probabilities, row_total in zip(effective_probs, row_totals):
+                    draws = random.choices(range(col_count), weights=probabilities, k=row_total)
+                    observed.append([draws.count(column) for column in range(col_count)])
+            row_totals = [sum(row) for row in observed]
+            column_totals = [sum(row[c] for row in observed) for c in range(col_count)]
+            grand_total = sum(row_totals)
+            if all(row * col / grand_total >= 5 for row in row_totals for col in column_totals):
+                break
     independence = kind == "chi_independence"
-    population_sizes = (
-        [grand_total * 20] if independence else [total * 20 for total in row_totals]
-    )
+    if "ten_percent" in violations:
+        if independence:
+            population_sizes = [max(grand_total + 4, int(grand_total * random.uniform(2.5, 7.5)))]
+        else:
+            population_sizes = [max(total + 4, int(total * random.uniform(2.5, 7.5))) for total in row_totals]
+    else:
+        population_sizes = (
+            [grand_total * 20] if independence else [total * 20 for total in row_totals]
+        )
     if independence:
         title = "Chi-Square Test for Independence"
-        sampling = f"A single random sample of {population} is cross-classified by {row_variable} and {response}."
+        if "random" in violations:
+            sampling = random.choice((
+                f"A convenience sample of {population} who volunteered online is cross-classified by {row_variable} and {response}.",
+                f"Voluntary responses from {population} who opted into a posted survey are cross-classified by {row_variable} and {response}.",
+            ))
+        else:
+            sampling = f"A single random sample of {population} is cross-classified by {row_variable} and {response}."
         null = f"{row_variable} and {response} are independent in the population of {population}"
         alternative = f"{row_variable} and {response} are associated (not independent) in the population of {population}"
         distractor = f"every category of {row_variable} and {response} has the same population proportion"
     else:
         title = "Chi-Square Test for Homogeneity"
-        sampling = f"Independent random samples of {population} are taken from each {row_variable} group."
+        if "random" in violations:
+            sampling = random.choice((
+                f"Self-selected volunteers of {population} from each {row_variable} group opted into the study.",
+                f"Convenience groups of {population} who happened to attend each {row_variable} session were recorded.",
+            ))
+        else:
+            sampling = f"Independent random samples of {population} are taken from each {row_variable} group."
         null = f"the distribution of {response} is the same across the {row_variable} populations"
         alternative = f"the distribution of {response} differs across the {row_variable} populations"
         distractor = f"every {response} category is equally likely within each {row_variable} group"
@@ -469,6 +609,7 @@ def _generate_chi_square_two_way(kind: str) -> Dict[str, Any]:
         ((row, column) for row in range(row_count) for column in range(len(column_labels))),
         key=lambda cell: expected[cell[0]][cell[1]],
     )
+    min_expected_val = expected[min_row][min_column]
     components = [
         [
             (observed[row][column] - expected[row][column]) ** 2 / expected[row][column]
@@ -515,6 +656,12 @@ def _generate_chi_square_two_way(kind: str) -> Dict[str, Any]:
     observed_with_totals = [
         f"{label} = {total}" for label, total in zip(row_labels, row_totals)
     ]
+    cond_cmp = r"\geq 5" if min_expected_val >= 5 else r"< 5"
+    cond_summary = (
+        "All conditions are met."
+        if not violations
+        else f"Condition check fails ({', '.join(violations)}); calculations are shown for reference."
+    )
     solution = (
         f"<p><strong>{title}</strong></p>"
         f"<p>H₀: {null}. Hₐ: {alternative}.</p>"
@@ -522,11 +669,12 @@ def _generate_chi_square_two_way(kind: str) -> Dict[str, Any]:
         f"{', '.join(f'{label} = {total}' for label, total in zip(column_labels, column_totals))}; "
         f"the grand total is \\({grand_total}\\). Degrees of freedom: "
         f"\\(df=(r-1)(c-1)=({row_count}-1)({len(column_labels)}-1)={df}\\).</p>"
-        f"<p>The sampling design is random. Using \\(E_{{ij}}=R_iC_j/N\\), "
+        f"<p>{'The sampling design is random.' if 'random' not in violations else 'The sampling design is not random.'} "
+        f"Using \\(E_{{ij}}=R_iC_j/N\\), "
         f"the smallest expected count is for ({row_labels[min_row]}, {column_labels[min_column]}): "
         f"\\(E_{{\\min}}=\\frac{{{row_totals[min_row]}\\cdot {column_totals[min_column]}}}"
-        f"{{{grand_total}}}={expected[min_row][min_column]:.2f}\\geq5\\), "
-        "so the large-counts condition is met.</p>"
+        f"{{{grand_total}}}={min_expected_val:.2f}{cond_cmp}\\). "
+        f"{cond_summary}</p>"
         f"<br><br>{expected_table}<br><br>{component_table}<br><br>"
         f"<p>The test statistic is \\(\\chi^2=\\sum (O-E)^2/E={chi2_stat:.4f}\\); "
         f"\\(P(\\chi^2_{{{df}}}\\geq {chi2_stat:.4f})={p_value:.4g}\\).</p>"
@@ -545,7 +693,7 @@ def _generate_chi_square_two_way(kind: str) -> Dict[str, Any]:
         "prompt": prompt,
         "steps": [
             _hypotheses_step(null, alternative, distractor),
-            _conditions_step(min(min(row) for row in expected), r"\(E_{ij}=R_iC_j/N\)"),
+            _conditions_step(min_expected_val, r"\(E_{ij}=R_iC_j/N\)", violations),
             *_calculation_steps(df, chi2_stat, p_value, r"\(df=(r-1)(c-1)\)"),
             decision,
         ],
@@ -561,8 +709,10 @@ def _generate_chi_square_two_way(kind: str) -> Dict[str, Any]:
             "population_size": population_sizes[0] if independence else None,
             "df": df, "statistic": chi2_stat, "p_value": p_value, "alpha": alpha,
             "expected_counts": [value for row in expected for value in row],
-            "minimum_expected_count": min(min(row) for row in expected),
+            "minimum_expected_count": min_expected_val,
             "row_count": row_count, "column_count": len(column_labels),
+            "conditions_violation": violations[0] if violations else None,
+            "conditions_violations": list(violations),
         },
         "solution": f"{observed_table}{solution}",
     }

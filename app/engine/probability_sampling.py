@@ -493,10 +493,11 @@ def generate_sampling_dist_problem(reading_difficulty: str = "standard"):
 def generate_prob_sampling_problem(
     topic: str, reading_difficulty: str = "standard"
 ):
+    base_difficulty = "advanced" if reading_difficulty == "challenge" else reading_difficulty
     generators = {
-        "prob_discrete_rv": lambda: generate_discrete_rv_problem(reading_difficulty),
-        "prob_binom_geom": lambda: generate_binomial_geom_problem(reading_difficulty),
-        "sampling_dist": lambda: generate_sampling_dist_problem(reading_difficulty),
+        "prob_discrete_rv": lambda: generate_discrete_rv_problem(base_difficulty),
+        "prob_binom_geom": lambda: generate_binomial_geom_problem(base_difficulty),
+        "sampling_dist": lambda: generate_sampling_dist_problem(base_difficulty),
     }
     if topic not in generators:
         raise ValueError(f"Unknown probability and sampling topic: {topic}")
