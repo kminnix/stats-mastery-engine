@@ -380,3 +380,138 @@ console.log('JS progression helpers OK');
 """
     res = subprocess.run([node, "-e", script], input=app_js, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr or res.stdout
+
+
+def test_komorebi_clue_light_show_setup_and_non_floating_feedback():
+    # 1. Backend ToolPolicy defaults & per-student overrides
+    default_tp = main.ToolPolicy()
+    assert default_tp.default_setup_help_mode == "off"
+    assert default_tp.student_setup_overrides is None
+
+    custom_tp = main.ToolPolicy(
+        default_setup_help_mode="after_miss",
+        student_setup_overrides={"stu-1": "always", "stu-2": "off"},
+    )
+    assert custom_tp.default_setup_help_mode == "after_miss"
+    assert custom_tp.student_setup_overrides == {"stu-1": "always", "stu-2": "off"}
+
+    resolved_default = resolve_assignment_defaults(tool_policy={}, assignment_defaults={})
+    assert resolved_default["setup_help_mode"] == "off"
+    resolved_override = resolve_assignment_defaults(
+        tool_policy={"default_setup_help_mode": "after_miss"},
+        assignment_defaults={"setup_help_mode": "always"},
+    )
+    assert resolved_override["setup_help_mode"] == "always"
+
+    # 2. UI wiring: Komorebi branding, teacher/roster/builder Show Setup controls, non-floating feedback
+    index_html = Path("app/templates/index.html").read_text(encoding="utf-8")
+    teacher_html = Path("app/templates/teacher.html").read_text(encoding="utf-8")
+    builder_html = Path("app/templates/create_assessment.html").read_text(encoding="utf-8")
+    style_css = Path("app/static/style.css").read_text(encoding="utf-8")
+    teacher_js = Path("app/static/teacher.js").read_text(encoding="utf-8")
+    builder_js = Path("app/static/create_assessment.js").read_text(encoding="utf-8")
+    komorebi_js = Path("app/static/komorebi.js").read_text(encoding="utf-8")
+
+    assert "/static/komorebi.js" in index_html
+    assert "☀️ Komorebi: ON" in index_html
+    assert 'data-feedback-trigger' in index_html
+    assert "🚩 Report Issue" in index_html
+    assert 'data-feedback-trigger' in teacher_html
+    assert 'data-feedback-trigger' in builder_html
+    assert "#feedback-open-btn {" not in style_css
+    assert "policy-setup-help-mode" in teacher_html
+    assert "Komorebi Show Setup" in teacher_html
+    assert "roster-setup-select" in teacher_js
+    assert "updateStudentSetupOverride" in teacher_js
+    assert "setup-help-" in builder_js
+
+    # 3. Execute komorebi.js in Node and verify clue extraction + Show Setup gating
+    node = shutil.which("node")
+    assert node, "Node.js is required to test komorebi.js"
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const src = fs.readFileSync(0, 'utf8');
+const win = { localStorage: { getItem: () => 'on', setItem: () => {} } };
+new Function('window', src)(win);
+assert(win.Komorebi, 'Komorebi failed to attach to window');
+
+const ciProblem = {
+    type: 'prop_z',
+    prompt: 'In a random sample of n = 200 students, x = 110 agreed. Construct a 95% confidence interval.',
+    metadata: { n: 200, x: 110, phat: 0.55, critical: 1.96, confidence: 95, sample_sizes: [200] }
+};
+
+// Off by default -> setupStatus must be hidden
+const gOff = win.Komorebi.buildGuidance({
+    problem: ciProblem,
+    step: { label: 'Margin of Error (E):' },
+    stepState: { attemptsUsed: 2, earnedCredit: false },
+    modelTopic: 'ci_prop_z',
+    label: 'Margin of Error (E):',
+    stepMetadata: 'Margin of Error',
+    setupHelpMode: 'off'
+});
+assert.equal(gOff.setupStatus, 'hidden');
+assert(gOff.formulaLatex && gOff.formulaLatex.includes('z^*'));
+assert(gOff.clues.some(c => c.symbol === 'x'));
+assert(gOff.clues.some(c => c.symbol === 'n'));
+
+// Always -> button available upfront with plugged-in LaTeX
+const gAlways = win.Komorebi.buildGuidance({
+    problem: ciProblem,
+    step: { label: 'Margin of Error (E):' },
+    stepState: { attemptsUsed: 0, earnedCredit: false },
+    modelTopic: 'ci_prop_z',
+    label: 'Margin of Error (E):',
+    stepMetadata: 'Margin of Error',
+    setupHelpMode: 'always'
+});
+assert.equal(gAlways.setupStatus, 'button');
+assert(gAlways.setupLatex.includes('1.96') && gAlways.setupLatex.includes('200'));
+
+// After 1st miss -> hidden before miss, unlocked after miss
+const gBeforeMiss = win.Komorebi.buildGuidance({
+    problem: ciProblem,
+    step: { label: 'Margin of Error (E):' },
+    stepState: { attemptsUsed: 0, earnedCredit: false },
+    modelTopic: 'ci_prop_z',
+    label: 'Margin of Error (E):',
+    stepMetadata: 'Margin of Error',
+    setupHelpMode: 'after_miss'
+});
+assert.equal(gBeforeMiss.setupStatus, 'hidden');
+
+const gAfterMiss = win.Komorebi.buildGuidance({
+    problem: ciProblem,
+    step: { label: 'Margin of Error (E):' },
+    stepState: { attemptsUsed: 1, earnedCredit: false },
+    modelTopic: 'ci_prop_z',
+    label: 'Margin of Error (E):',
+    stepMetadata: 'Margin of Error',
+    setupHelpMode: 'after_miss'
+});
+assert.equal(gAfterMiss.setupStatus, 'unlocked');
+
+// Hypotheses step extracts direction & null clues
+const htProblem = {
+    type: 'ht_prop_z',
+    prompt: 'Test whether more than 40% of students prefer online notes at alpha = 0.05.',
+    metadata: { null_value: 0.4, alpha: 0.05, alternative: '>' }
+};
+const gHyp = win.Komorebi.buildGuidance({
+    problem: htProblem,
+    step: { label: 'Hypotheses:' },
+    stepState: { attemptsUsed: 0, earnedCredit: false },
+    modelTopic: 'ht_prop_z',
+    label: 'Hypotheses:',
+    stepMetadata: 'Hypotheses',
+    setupHelpMode: 'off'
+});
+assert(gHyp.clues.some(c => c.symbol.includes('Direction')));
+assert(gHyp.clues.some(c => c.symbol.includes('p₀')));
+console.log('Komorebi JS tests OK');
+"""
+    res = subprocess.run([node, "-e", script], input=komorebi_js, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr or res.stdout
+

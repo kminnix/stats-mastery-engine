@@ -103,13 +103,27 @@
     }
 
     function buildUi() {
-        const button = document.createElement('button');
-        button.id = 'feedback-open-btn';
-        button.type = 'button';
-        button.textContent = '💬 Feedback / Report Issue';
-        button.setAttribute('aria-haspopup', 'dialog');
-        button.addEventListener('click', openFeedback);
-        document.body.appendChild(button);
+        const triggers = Array.from(document.querySelectorAll('[data-feedback-trigger]'));
+        if (triggers.length > 0) {
+            triggers.forEach(trigger => {
+                trigger.setAttribute('aria-haspopup', 'dialog');
+                trigger.addEventListener('click', openFeedback);
+            });
+        } else {
+            const footer = document.createElement('footer');
+            footer.className = 'app-slim-footer';
+            footer.style.cssText = 'display:flex;justify-content:flex-end;align-items:center;padding:12px 20px;margin-top:24px;border-top:1px solid #e2e8f0;font:0.82rem system-ui,sans-serif;color:#64748b;';
+            const btn = document.createElement('button');
+            btn.id = 'feedback-open-btn';
+            btn.type = 'button';
+            btn.className = 'footer-feedback-link';
+            btn.textContent = '💬 Send Feedback / Report Issue';
+            btn.setAttribute('aria-haspopup', 'dialog');
+            btn.style.cssText = 'background:none;border:none;color:#475569;font:600 0.82rem system-ui,sans-serif;cursor:pointer;padding:4px 8px;border-radius:6px;';
+            btn.addEventListener('click', openFeedback);
+            footer.appendChild(btn);
+            document.body.appendChild(footer);
+        }
 
         const overlay = document.createElement('div');
         overlay.id = 'feedback-overlay';

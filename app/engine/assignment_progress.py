@@ -28,6 +28,7 @@ GUIDED_PRACTICE_PRESET: Dict[str, Any] = {
     "safety_net_solo_attempts": 2,
     "max_attempts": None,
     "guidance_mode": "walkthrough",
+    "setup_help_mode": "off",
 }
 
 MASTERY_PRESET: Dict[str, Any] = {
@@ -39,6 +40,7 @@ MASTERY_PRESET: Dict[str, Any] = {
     "safety_net_solo_attempts": None,
     "max_attempts": None,
     "guidance_mode": "walkthrough",
+    "setup_help_mode": "off",
 }
 
 
@@ -51,6 +53,7 @@ PRACTICE_PRESET: Dict[str, Any] = {
     "safety_net_solo_attempts": None,
     "max_attempts": None,
     "guidance_mode": "walkthrough",
+    "setup_help_mode": "off",
 }
 
 PRACTICE_NO_HINTS_PRESET: Dict[str, Any] = {
@@ -62,6 +65,7 @@ PRACTICE_NO_HINTS_PRESET: Dict[str, Any] = {
     "safety_net_solo_attempts": None,
     "max_attempts": None,
     "guidance_mode": "independent",
+    "setup_help_mode": "off",
 }
 
 DEFAULT_ASSIGNMENT_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -162,7 +166,14 @@ def resolve_assignment_defaults(
         policy.get("default_assignment_guidance_mode", base["guidance_mode"]),
     )
     if guidance_mode not in ("walkthrough", "fading", "independent", "error_blueprint"):
-        guidance_mode = "fading"
+        guidance_mode = "walkthrough"
+
+    setup_help_mode = overrides.get(
+        "setup_help_mode",
+        policy.get("default_setup_help_mode", base.get("setup_help_mode", "off")),
+    )
+    if setup_help_mode not in ("off", "after_miss", "always"):
+        setup_help_mode = "off"
 
     return {
         "mode": mode,
@@ -173,6 +184,7 @@ def resolve_assignment_defaults(
         "safety_net_solo_attempts": safety_net,
         "max_attempts": max_attempts,
         "guidance_mode": guidance_mode,
+        "setup_help_mode": setup_help_mode,
     }
 
 

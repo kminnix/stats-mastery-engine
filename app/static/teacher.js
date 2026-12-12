@@ -1088,6 +1088,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         description: 'Students pass 1 guided warm-up (Hints ON) for partial credit, then prove it solo (Hints OFF) with an effort safety net.',
         mode: 'scaffold',
         guidance_mode: 'walkthrough',
+        setup_help_mode: 'off',
         required_solo_solves: 1,
         guided_credit_mode: 'percent',
         guided_credit_pct: 50,
@@ -1100,6 +1101,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         description: 'Students pass 1 guided warm-up (Hints ON), then earn cumulative solo solves (Hints OFF). On a miss, they choose Hints On or Retry Solo.',
         mode: 'scaffold',
         guidance_mode: 'walkthrough',
+        setup_help_mode: 'off',
         required_solo_solves: 2,
         guided_credit_mode: 'equal_share',
         guided_credit_pct: 33,
@@ -1112,6 +1114,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         description: 'Students work persistently with hints ON until they solve each problem cleanly for 100% credit.',
         mode: 'all_hints',
         guidance_mode: 'walkthrough',
+        setup_help_mode: 'off',
         required_solo_solves: 1,
         guided_credit_mode: 'percent',
         guided_credit_pct: 50,
@@ -1124,6 +1127,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         description: 'Students work persistently with hints OFF until they solve each problem cleanly for 100% credit.',
         mode: 'no_hints',
         guidance_mode: 'independent',
+        setup_help_mode: 'off',
         required_solo_solves: 1,
         guided_credit_mode: 'percent',
         guided_credit_pct: 50,
@@ -1142,6 +1146,9 @@ function getResolvedClassPresets(activeClass) {
     Object.entries(RECOMMENDED_ASSIGNMENT_PRESETS).forEach(([key, rec]) => {
         const merged = { ...rec, ...(saved[key] || {}) };
         merged.guidance_mode = autoGuidanceForPresetMode(merged.mode);
+        merged.setup_help_mode = ['off', 'after_miss', 'always'].includes(merged.setup_help_mode)
+            ? merged.setup_help_mode
+            : (['off', 'after_miss', 'always'].includes(tp.default_setup_help_mode) ? tp.default_setup_help_mode : 'off');
         out[key] = merged;
     });
     // Backwards compatibility if teacher saved top-level defaults before assignment_presets existed
@@ -1173,6 +1180,8 @@ function selectPresetToEdit(presetKey) {
 
 function syncClassAssignmentDefaultsUI(activeClass) {
     const modeEl = document.getElementById('policy-assignment-mode');
+    const setupEl = document.getElementById('policy-setup-help-mode');
+    const setupWrap = document.getElementById('policy-setup-help-wrap');
     const soloEl = document.getElementById('policy-guided-solo-count');
     const creditModeEl = document.getElementById('policy-guided-credit-mode');
     const creditPctEl = document.getElementById('policy-guided-credit-pct');
@@ -1211,6 +1220,13 @@ function syncClassAssignmentDefaultsUI(activeClass) {
     }
 
     if (modeEl) { modeEl.disabled = disabled; modeEl.value = normMode; }
+    if (setupEl) {
+        setupEl.disabled = disabled || normMode === 'no_hints';
+        setupEl.value = normMode === 'no_hints' ? 'off' : (current.setup_help_mode || 'off');
+    }
+    if (setupWrap) {
+        setupWrap.style.opacity = normMode === 'no_hints' ? '0.55' : '1';
+    }
     if (soloEl) { soloEl.disabled = disabled; soloEl.value = String(current.required_solo_solves ?? 1); }
     if (creditModeEl) { creditModeEl.disabled = disabled; creditModeEl.value = creditMode; }
     if (creditPctEl) {
@@ -1244,6 +1260,7 @@ async function saveAssignmentPresetsPolicy(activeClass, presets, defaultPresetKe
         cleanPresets[key] = {
             mode: p.mode,
             guidance_mode: autoGuidanceForPresetMode(p.mode),
+            setup_help_mode: p.mode === 'no_hints' ? 'off' : (p.setup_help_mode || 'off'),
             required_solo_solves: p.required_solo_solves,
             guided_credit_mode: p.guided_credit_mode,
             guided_credit_pct: p.guided_credit_pct,
@@ -1258,6 +1275,7 @@ async function saveAssignmentPresetsPolicy(activeClass, presets, defaultPresetKe
         default_assignment_preset: defaultPresetKey,
         default_assignment_mode: def.mode,
         default_assignment_guidance_mode: autoGuidanceForPresetMode(def.mode),
+        default_setup_help_mode: def.mode === 'no_hints' ? 'off' : (def.setup_help_mode || 'off'),
         default_guided_required_solo: def.required_solo_solves,
         default_guided_credit_mode: def.guided_credit_mode,
         default_guided_credit_pct: def.guided_credit_pct,
@@ -1310,6 +1328,9 @@ async function updateClassAssignmentDefaults() {
     if (!activeClass) return;
     const presets = getResolvedClassPresets(activeClass);
     const mode = document.getElementById('policy-assignment-mode')?.value || 'scaffold';
+    const setupHelpMode = mode === 'no_hints'
+        ? 'off'
+        : (document.getElementById('policy-setup-help-mode')?.value || 'off');
     const creditMode = document.getElementById('policy-guided-credit-mode')?.value || 'percent';
     const rawPct = parseInt(document.getElementById('policy-guided-credit-pct')?.value, 10);
     const creditPct = Number.isInteger(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 50;
@@ -1326,6 +1347,7 @@ async function updateClassAssignmentDefaults() {
         ...presets[editingPresetKey],
         mode,
         guidance_mode: autoGuidanceForPresetMode(mode),
+        setup_help_mode: setupHelpMode,
         required_solo_solves: soloCount,
         guided_credit_mode: creditMode,
         guided_credit_pct: creditPct,
@@ -1645,16 +1667,20 @@ async function refreshRoster(force = true) {
         renderRoster(students, classId);
     } catch (error) {
         if (teacherCache.classId !== classId) return;
-        tbody.innerHTML = `<tr><td colspan="4" style="color: #ef4444; padding: 24px;">${escapeHtml(error.message || 'Failed to fetch roster.')}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="color: #ef4444; padding: 24px;">${escapeHtml(error.message || 'Failed to fetch roster.')}</td></tr>`;
     }
 }
 
 function renderRoster(students, classId) {
     const tbody = document.getElementById('roster-tbody');
     if (students.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="4" style="color: #94a3b8; padding: 24px;">No students enrolled yet. Share the join code with your class!</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="color: #94a3b8; padding: 24px;">No students enrolled yet. Share the join code with your class!</td></tr>`;
         return;
     }
+    const activeClass = teacherClasses.find(cls => String(cls.id) === String(classId)) || getActiveClass();
+    const overrides = (activeClass?.tool_policy?.student_setup_overrides && typeof activeClass.tool_policy.student_setup_overrides === 'object')
+        ? activeClass.tool_policy.student_setup_overrides
+        : {};
     tbody.replaceChildren();
     students.forEach(st => {
         const tr = document.createElement('tr');
@@ -1669,6 +1695,23 @@ function renderRoster(students, classId) {
         joinedCell.textContent = st.joined_at && st.joined_at !== 'Enrolled'
             ? new Date(st.joined_at).toLocaleDateString()
             : 'Enrolled';
+        const setupCell = document.createElement('td');
+        const setupSelect = document.createElement('select');
+        setupSelect.className = 'roster-setup-select';
+        setupSelect.style.cssText = 'padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.82rem; background: #fff;';
+        setupSelect.setAttribute('aria-label', `Komorebi Show Setup for ${st.name || 'Student'}`);
+        [
+            ['', 'Use Assignment Default'],
+            ['after_miss', '☀️ After 1st Miss'],
+            ['always', '☀️ Always Available'],
+            ['off', 'Always Off']
+        ].forEach(([val, lbl]) => setupSelect.add(new Option(lbl, val)));
+        setupSelect.value = overrides[String(st.id)] || '';
+        setupSelect.addEventListener('change', () =>
+            updateStudentSetupOverride(classId, st.id, st.name || 'Student', setupSelect.value, setupSelect)
+        );
+        setupCell.appendChild(setupSelect);
+
         const actionsCell = document.createElement('td');
         const removeButton = document.createElement('button');
         removeButton.type = 'button';
@@ -1678,9 +1721,49 @@ function renderRoster(students, classId) {
             removeStudentFromClass(classId, st.id, st.name || 'Student')
         );
         actionsCell.appendChild(removeButton);
-        tr.append(nameCell, emailCell, joinedCell, actionsCell);
+        tr.append(nameCell, emailCell, joinedCell, setupCell, actionsCell);
         tbody.appendChild(tr);
     });
+}
+
+async function updateStudentSetupOverride(classId, studentId, studentName, value, selectEl) {
+    const activeClass = teacherClasses.find(cls => String(cls.id) === String(classId)) || getActiveClass();
+    if (!activeClass) return;
+    const id = String(activeClass.id);
+    const previous = activeClass.tool_policy || {};
+    const nextOverrides = { ...(previous.student_setup_overrides || {}) };
+    if (['off', 'after_miss', 'always'].includes(value)) {
+        nextOverrides[String(studentId)] = value;
+    } else {
+        delete nextOverrides[String(studentId)];
+    }
+    const policy = {
+        ...previous,
+        student_setup_overrides: nextOverrides
+    };
+    if (selectEl) selectEl.disabled = true;
+    try {
+        const response = await fetch(`/api/teacher/classes/${encodeURIComponent(id)}/settings`, {
+            method: 'PATCH',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ tool_policy: policy })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.detail || 'Could not update student Show Setup setting.');
+        activeClass.tool_policy = result.tool_policy;
+        const labelMap = {
+            '': 'Use Assignment Default',
+            after_miss: 'After 1st Miss',
+            always: 'Always Available',
+            off: 'Always Off'
+        };
+        window.showToast?.(`Saved Komorebi Show Setup for ${studentName}: ${labelMap[value] || 'Default'}`, { type: 'success' });
+    } catch (error) {
+        if (selectEl) selectEl.value = (previous.student_setup_overrides || {})[String(studentId)] || '';
+        window.showToast?.(error.message || 'Could not update student setting.', { type: 'error' });
+    } finally {
+        if (selectEl) selectEl.disabled = false;
+    }
 }
 
 async function removeStudentFromClass(classId, studentId, studentName) {

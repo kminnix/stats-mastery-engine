@@ -250,7 +250,9 @@ class ToolPolicy(BaseModel):
     default_guided_safety_net: Optional[int] = Field(default=2, ge=1, le=50)
     default_guided_max_attempts: Optional[int] = Field(default=None, ge=1, le=100)
     default_assignment_guidance_mode: Literal["walkthrough", "fading", "independent", "error_blueprint"] = "walkthrough"
+    default_setup_help_mode: Literal["off", "after_miss", "always"] = "off"
     assignment_presets: Optional[Dict[str, Dict[str, Any]]] = None
+    student_setup_overrides: Optional[Dict[str, Literal["off", "after_miss", "always"]]] = None
 
 class ClassSettingsPayload(BaseModel):
     default_notation: Optional[Literal["ab", "b0b1"]] = None

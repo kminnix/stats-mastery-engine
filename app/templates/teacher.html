@@ -525,6 +525,7 @@
             <span id="teacher-profile-status" style="font-size: 0.8rem; color: #64748b;"></span>
         </div>
         <div class="teacher-header-controls">
+            <button type="button" class="btn-secondary" data-feedback-trigger aria-haspopup="dialog" title="Send feedback or report an issue">💬 Feedback</button>
             <a href="/practice" class="btn-secondary" style="text-decoration: none;">🎓 Student Practice</a>
             <span id="teacher-profile-pill" class="teacher-profile-pill" style="display: none;">Profile</span>
             <button id="auth-btn" class="btn-secondary" onclick="handleAuthClick()">Sign In</button>
@@ -579,11 +580,12 @@
                         <th class="col-student" style="text-align: left;">Student Name</th>
                         <th style="text-align: left;">Email</th>
                         <th>Joined Date</th>
+                        <th style="text-align: left;" title="Optional per-student override for Komorebi Show Setup (plugged-in formula help on Hints-ON steps)">Komorebi Show Setup</th>
                         <th style="text-align: center; width: 120px;">Actions</th>
                     </tr>
                 </thead>
                 <tbody id="roster-tbody">
-                    <tr><td colspan="4" style="color: #94a3b8; padding: 24px;">Select a class to view the roster.</td></tr>
+                    <tr><td colspan="5" style="color: #94a3b8; padding: 24px;">Select a class to view the roster.</td></tr>
                 </tbody>
             </table>
         </div>
@@ -749,16 +751,29 @@
                             </div>
                         </div>
 
-                        <div>
-                            <label for="policy-assignment-mode" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Progression Mode:</label>
-                            <select id="policy-assignment-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%; max-width: 460px;">
-                                <option value="scaffold">🎓 Guided → Independent (Warm-Up w/ Hints + Solo)</option>
-                                <option value="all_hints">✏️ Practice (Hints ON until solved)</option>
-                                <option value="no_hints">📝 Practice (No Hints until solved)</option>
-                            </select>
-                            <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
-                                Hints turn ON automatically whenever a problem is in a Guided or Practice (Hints ON) phase, and OFF automatically during Solo/Independent problems or Practice (No Hints).
-                            </small>
+                        <div class="settings-grid-2">
+                            <div>
+                                <label for="policy-assignment-mode" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">Progression Mode:</label>
+                                <select id="policy-assignment-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                    <option value="scaffold">🎓 Guided → Independent (Warm-Up w/ Hints + Solo)</option>
+                                    <option value="all_hints">✏️ Practice (Hints ON until solved)</option>
+                                    <option value="no_hints">📝 Practice (No Hints until solved)</option>
+                                </select>
+                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                    Komorebi clue light turns ON automatically during Guided or Practice (Hints ON) problems, and OFF during Solo problems or Practice (No Hints).
+                                </small>
+                            </div>
+                            <div id="policy-setup-help-wrap">
+                                <label for="policy-setup-help-mode" style="display: block; margin-bottom: 5px; color: #334155; font-weight: 600;">☀️ Komorebi Show Setup (Plugged-In Formula):</label>
+                                <select id="policy-setup-help-mode" onchange="updateClassAssignmentDefaults()" style="padding: 9px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.92rem; width: 100%;">
+                                    <option value="off">Off (Default — Clue highlights &amp; formula only)</option>
+                                    <option value="after_miss">After 1st Miss (Unlock plugged-in setup on wrong try)</option>
+                                    <option value="always">Always Available (Show Setup button on Hints-ON steps)</option>
+                                </select>
+                                <small style="display: block; margin-top: 4px; color: #64748b; line-height: 1.35;">
+                                    Optional extra scaffolding: plugs this problem's highlighted numbers into the formula without giving away the final answer. Can also be set per question or per student in Roster.
+                                </small>
+                            </div>
                         </div>
 
                         <div id="policy-guided-options" class="settings-grid-2">

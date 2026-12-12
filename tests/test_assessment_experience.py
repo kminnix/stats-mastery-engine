@@ -1350,7 +1350,8 @@ def test_chromebook_tablet_responsive_layout():
     assert "@media (max-width: 960px)" in css
     assert "@media (max-width: 1024px)" in css
     assert "@media (max-width: 768px)" in css
-    assert "bottom: calc(var(--bottom-dock-h, 230px) + 14px);" in css
+    assert ".problem-report-btn" in css
+    assert ".app-slim-footer" in css
     assert 'class="task-nav-actions"' in index_html
 
     # Teacher dashboard, Live & Results, and Assessment Builder responsive guards

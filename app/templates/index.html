@@ -253,7 +253,10 @@
                         Topic: <strong id="current-skill-name">All Normal Types (Mixed)</strong>
                         <span id="active-level-badge" class="level-pill" hidden>Compute</span>
                     </div>
-                    <button id="guidance-toggle" class="btn-secondary" type="button" aria-pressed="true" onclick="toggleGuidedBlueprints()">Guided Blueprints: ON</button>
+                    <div class="problem-header-actions">
+                        <button id="guidance-toggle" class="btn-secondary" type="button" aria-pressed="true" onclick="toggleGuidedBlueprints()" title="Toggle Komorebi clue highlighting &amp; step guidance">☀️ Komorebi: ON</button>
+                        <button type="button" class="btn-secondary problem-report-btn" data-feedback-trigger aria-haspopup="dialog" title="Report an issue with this question or send feedback">🚩 Report Issue</button>
+                    </div>
                     <div id="task-runner-banner" role="status" aria-live="polite">
                         <button type="button" id="btn-exit-task" class="btn-secondary" onclick="exitActiveTask()">← Exit Task</button>
                         <div>
@@ -307,6 +310,10 @@
                 </div>
             </main>
         </div>
+        <footer class="app-slim-footer">
+            <span>QEDeram.org · Procedural Statistics Mastery Engine</span>
+            <button type="button" class="footer-feedback-link" data-feedback-trigger aria-haspopup="dialog">💬 Send Feedback / Report Issue</button>
+        </footer>
     </div>
 </div>
 
@@ -381,6 +388,7 @@
 
 <script defer src="/static/tables.js?v={{ v }}"></script>
 <script defer src="/static/calculator.js?v={{ v }}"></script>
+<script defer src="/static/komorebi.js?v={{ v }}"></script>
 <script defer src="/static/app.js?v={{ v }}"></script>
 <script defer src="/static/feedback.js?v={{ v }}"></script>
 <script>

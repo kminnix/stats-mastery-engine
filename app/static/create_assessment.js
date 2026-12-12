@@ -252,6 +252,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         label: '📘 Guided Practice',
         mode: 'scaffold',
         guidance_mode: 'walkthrough',
+        setup_help_mode: 'off',
         required_solo_solves: 1,
         guided_credit_mode: 'percent',
         guided_credit_pct: 50,
@@ -263,6 +264,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         label: '🎯 Mastery',
         mode: 'scaffold',
         guidance_mode: 'walkthrough',
+        setup_help_mode: 'off',
         required_solo_solves: 2,
         guided_credit_mode: 'equal_share',
         guided_credit_pct: 33,
@@ -274,6 +276,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         label: '✏️ Practice (Hints ON)',
         mode: 'all_hints',
         guidance_mode: 'walkthrough',
+        setup_help_mode: 'off',
         required_solo_solves: 1,
         guided_credit_mode: 'percent',
         guided_credit_pct: 50,
@@ -285,6 +288,7 @@ const RECOMMENDED_ASSIGNMENT_PRESETS = {
         label: '📝 Practice (No Hints)',
         mode: 'no_hints',
         guidance_mode: 'independent',
+        setup_help_mode: 'off',
         required_solo_solves: 1,
         guided_credit_mode: 'percent',
         guided_credit_pct: 50,
@@ -379,9 +383,13 @@ function normalizeAssignmentDefaults(raw = {}) {
         if (Number.isInteger(parsedMax) && parsedMax >= 1) max_attempts = Math.min(100, parsedMax);
     }
     const guidance_mode = autoGuidanceForMode(normMode, false);
+    const setup_help_mode = normMode === 'no_hints'
+        ? 'off'
+        : (['off', 'after_miss', 'always'].includes(raw.setup_help_mode) ? raw.setup_help_mode : 'off');
     return {
         mode: normMode,
         guidance_mode,
+        setup_help_mode,
         required_solo_solves,
         guided_credit_mode,
         guided_credit_pct,
@@ -401,6 +409,7 @@ function getResolvedClassPresets() {
     if (!saved.guided_practice && tp.default_assignment_mode === 'scaffold') {
         out.guided_practice = normalizeAssignmentDefaults({
             ...out.guided_practice,
+            setup_help_mode: tp.default_setup_help_mode || out.guided_practice.setup_help_mode,
             required_solo_solves: tp.default_guided_required_solo ?? out.guided_practice.required_solo_solves,
             guided_credit_mode: tp.default_guided_credit_mode || out.guided_practice.guided_credit_mode,
             guided_credit_pct: tp.default_guided_credit_pct ?? out.guided_practice.guided_credit_pct,
@@ -441,7 +450,7 @@ function findMatchingPresetKey(defaults, presets) {
     const keys = Object.keys(RECOMMENDED_ASSIGNMENT_PRESETS);
     for (const key of keys) {
         const candidate = normalizeAssignmentDefaults(presets[key]);
-        if (candidate.mode !== target.mode) continue;
+        if (candidate.mode !== target.mode || candidate.setup_help_mode !== target.setup_help_mode) continue;
         if (target.mode !== 'scaffold') return key;
         if (
             candidate.required_solo_solves === target.required_solo_solves &&
@@ -528,6 +537,7 @@ function resolveEffectiveBlock(block) {
         ? {
             mode: 'no_hints',
             guidance_mode: defaultGuidanceMode(),
+            setup_help_mode: 'off',
             required_solo_solves: 1,
             guided_credit_mode: 'percent',
             guided_credit_pct: 50,
@@ -541,6 +551,7 @@ function resolveEffectiveBlock(block) {
             ...block,
             mode: defaults.mode,
             guidance_mode: defaults.guidance_mode,
+            setup_help_mode: isTest || defaults.mode === 'no_hints' ? 'off' : (defaults.setup_help_mode || 'off'),
             required_solo_solves: defaults.required_solo_solves,
             required_passes: defaults.required_solo_solves,
             required_clean_passes: defaults.required_solo_solves,
@@ -559,10 +570,14 @@ function resolveEffectiveBlock(block) {
     }
     const normMode = block.mode === 'mastery' ? 'scaffold' : (block.mode || defaults.mode);
     const solo = Math.min(50, Math.max(1, parseInt(block.required_solo_solves ?? block.required_passes ?? block.required_clean_passes, 10) || defaults.required_solo_solves));
+    const setupHelp = isTest || normMode === 'no_hints'
+        ? 'off'
+        : (['off', 'after_miss', 'always'].includes(block.setup_help_mode) ? block.setup_help_mode : (defaults.setup_help_mode || 'off'));
     return {
         ...block,
         mode: normMode,
         guidance_mode: autoGuidanceForMode(normMode, isTest),
+        setup_help_mode: setupHelp,
         required_solo_solves: solo,
         required_passes: solo,
         required_clean_passes: solo,
@@ -614,9 +629,11 @@ function applyDefaultBlockMode() {
             if (isTest) {
                 block.mode = 'no_hints';
                 block.guidance_mode = guidanceDefault;
+                block.setup_help_mode = 'off';
             } else {
                 block.mode = defaults.mode;
                 block.guidance_mode = defaults.guidance_mode;
+                block.setup_help_mode = defaults.setup_help_mode || 'off';
                 block.required_solo_solves = defaults.required_solo_solves;
                 block.required_passes = defaults.required_solo_solves;
                 block.required_clean_passes = defaults.required_solo_solves;
@@ -643,6 +660,7 @@ function markBlockCustomized(block) {
     Object.assign(block, {
         mode: eff.mode,
         guidance_mode: eff.guidance_mode,
+        setup_help_mode: eff.setup_help_mode || 'off',
         required_solo_solves: eff.required_solo_solves,
         required_passes: eff.required_solo_solves,
         required_clean_passes: eff.required_solo_solves,
@@ -670,6 +688,7 @@ function addSkillBlock(skillId, title, difficulty = 'standard', isFrq = false) {
         modeIsDefault: true,
         guidance_mode: defaultGuidanceMode(),
         guidanceIsDefault: true,
+        setup_help_mode: defaults ? (defaults.setup_help_mode || 'off') : 'off',
         test_submission_mode: defaultTestSubmissionMode(),
         testSubmissionModeIsDefault: true,
         test_reveal_after_exhausted: defaultTestRevealAfterExhausted(),
@@ -828,6 +847,15 @@ function renderBlocksList() {
         summaryPill.textContent = summarizeBlockProgression(eff, isTest);
         summaryRow.appendChild(summaryPill);
 
+        if (!isTest && eff.mode !== 'no_hints' && eff.setup_help_mode && eff.setup_help_mode !== 'off') {
+            const setupPill = document.createElement('span');
+            setupPill.className = 'block-summary-pill';
+            setupPill.textContent = eff.setup_help_mode === 'always'
+                ? '☀️ Show Setup: Always'
+                : '☀️ Show Setup: After 1st Miss';
+            summaryRow.appendChild(setupPill);
+        }
+
         if (block.allow_frq_conclusion) {
             const frqPill = document.createElement('span');
             frqPill.className = 'block-summary-pill';
@@ -888,6 +916,27 @@ function renderBlocksList() {
                 mode.addEventListener('change', () => updateBlockMode(block.id, mode.value));
                 modeLabel.appendChild(mode);
                 controls.appendChild(modeLabel);
+
+                if (eff.mode !== 'no_hints') {
+                    const setupLabel = document.createElement('label');
+                    setupLabel.textContent = '☀️ Show Setup: ';
+                    setupLabel.title = 'Plugged-in formula scaffolding inside Komorebi (never shown on Hints-OFF or Assessments)';
+                    const setupSelect = document.createElement('select');
+                    setupSelect.id = `setup-help-${block.id}`;
+                    [
+                        ['off', 'Off'],
+                        ['after_miss', 'After 1st Miss'],
+                        ['always', 'Always Available']
+                    ].forEach(([val, txt]) => setupSelect.add(new Option(txt, val)));
+                    setupSelect.value = eff.setup_help_mode || 'off';
+                    setupSelect.addEventListener('change', () => {
+                        markBlockCustomized(block);
+                        block.setup_help_mode = setupSelect.value;
+                        renderBlocksList();
+                    });
+                    setupLabel.appendChild(setupSelect);
+                    controls.appendChild(setupLabel);
+                }
             }
 
             const stepAttemptsLabel = document.createElement('label');
@@ -1338,6 +1387,7 @@ async function publishAssessment() {
                 is_custom: Boolean(block.is_custom),
                 reading_difficulty: block.reading_difficulty || 'standard',
                 guidance_mode: eff.guidance_mode || defaultGuidanceMode(),
+                setup_help_mode: type === 'test' || eff.mode === 'no_hints' ? 'off' : (eff.setup_help_mode || 'off'),
                 ...(type === 'test' ? {
                     test_submission_mode: eff.test_submission_mode || defaultTestSubmissionMode(),
                     test_reveal_after_exhausted: Boolean(eff.test_reveal_after_exhausted ?? defaultTestRevealAfterExhausted())
@@ -1367,6 +1417,7 @@ async function publishAssessment() {
             topic: block.topic,
             reading_difficulty: block.reading_difficulty,
             guidance_mode: block.guidance_mode,
+            setup_help_mode: block.setup_help_mode || 'off',
             ...(type === 'test' ? {
                 test_submission_mode: block.test_submission_mode,
                 test_reveal_after_exhausted: block.test_reveal_after_exhausted

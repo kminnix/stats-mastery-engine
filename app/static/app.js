@@ -476,15 +476,41 @@ function shouldRevealExhaustedTestStep() {
     return Boolean(question?.test_reveal_after_exhausted ?? activeTaskState.currentBlock?.test_reveal_after_exhausted ?? false);
 }
 
+function getActiveSetupHelpMode() {
+    if (!activeTaskState.active) return 'off';
+    if (activeTaskState.taskType === 'test') return 'off';
+    if (activeTaskState.assessmentHintsDisabled || activeTaskState.allowHints === false) return 'off';
+    const studentId = (typeof currentUser !== 'undefined' && currentUser?.id)
+        ? String(currentUser.id)
+        : (window.currentUser?.id ? String(window.currentUser.id) : null);
+    const overrides = activeTaskState.classToolPolicy?.student_setup_overrides;
+    if (studentId && overrides && typeof overrides === 'object') {
+        const studentMode = overrides[studentId];
+        if (['off', 'after_miss', 'always'].includes(studentMode)) {
+            return studentMode;
+        }
+    }
+    const question = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
+    const mode = question?.setup_help_mode
+        || activeTaskState.currentBlock?.setup_help_mode
+        || activeTaskState.assignmentDefaults?.setup_help_mode
+        || activeTaskState.classToolPolicy?.default_setup_help_mode
+        || 'off';
+    return ['off', 'after_miss', 'always'].includes(mode) ? mode : 'off';
+}
+
 function updateGuidanceControls() {
     const toggle = document.getElementById('guidance-toggle');
     if (toggle) {
         const enabled = localStorage.getItem(GUIDED_BLUEPRINTS_KEY) !== 'off';
         toggle.hidden = activeTaskState.active;
-        toggle.textContent = enabled ? 'Guided Blueprints: ON' : 'Independent (No Blueprints)';
+        toggle.textContent = enabled ? '☀️ Komorebi: ON' : '☀️ Komorebi: OFF';
         toggle.setAttribute('aria-pressed', String(enabled));
     }
     const mode = getActiveGuidanceMode();
+    if (mode === 'independent') {
+        window.Komorebi?.clearHighlights(document.getElementById('problem-prompt'));
+    }
     document.querySelectorAll('#multi-stage-panel .stage-box').forEach((box, idx) => {
         const hint = box.querySelector('.stage-hint');
         if (hint) hint.hidden = mode === 'independent';
@@ -1815,6 +1841,7 @@ async function startStudentTask(task) {
                     fallback_guided: block.fallback_guided,
                     reading_difficulty: block.reading_difficulty || 'standard',
                     guidance_mode: block.guidance_mode,
+                    setup_help_mode: block.setup_help_mode || 'off',
                     test_submission_mode: block.test_submission_mode,
                     test_reveal_after_exhausted: Boolean(block.test_reveal_after_exhausted),
                     allow_frq_conclusion: Boolean(block.allow_frq_conclusion),
@@ -1839,6 +1866,7 @@ async function startStudentTask(task) {
                 topic: question.topic,
                 reading_difficulty: question.reading_difficulty || 'standard',
                 guidance_mode: question.guidance_mode,
+                setup_help_mode: question.setup_help_mode || 'off',
                 test_submission_mode: question.test_submission_mode,
                 test_reveal_after_exhausted: Boolean(question.test_reveal_after_exhausted),
                 qInBlock: question.qInBlock,
@@ -1961,6 +1989,8 @@ async function startStudentTask(task) {
         currentPhase: 'guided',
         blockProgress: { qInBlock: 0, phase: 'hint_on', failedUnassisted: false },
         previousTopic: state.selectedTopic,
+        classToolPolicy: task.tool_policy || {},
+        assignmentDefaults: task.config?.assignment_defaults || null,
         isSubmitting: false,
         submitted: false,
         isPreview: task.status === 'preview'
@@ -6358,11 +6388,19 @@ function updateStageBlueprint(idx, topic) {
     const stepState = currentStepAttemptStates[idx];
     if (!box || !stepState) return;
     box.querySelector('.step-blueprint')?.remove();
+    const promptEl = document.getElementById('problem-prompt');
+    const firstUnresolvedIdx = currentStepAttemptStates.findIndex(s => s && !s.resolved);
+    const isActiveStep = Boolean(box.classList?.contains('active')) || idx === firstUnresolvedIdx || (firstUnresolvedIdx === -1 && idx === currentStepAttemptStates.length - 1);
     const queued = activeTaskState.questionQueue[activeTaskState.currentIndex - 1];
     const key = queued?.blueprintStepKey || targetedStepTopic(queued?.topic || '', idx) || `${queued?.topic}#${idx + 1}`;
     const guidanceMode = getActiveGuidanceMode();
     if (guidanceMode === 'independent' ||
-        (guidanceMode !== 'walkthrough' && !(stepState.attemptsUsed > 0 && !stepState.earnedCredit))) return;
+        (guidanceMode !== 'walkthrough' && !(stepState.attemptsUsed > 0 && !stepState.earnedCredit))) {
+        if (isActiveStep && window.Komorebi) {
+            window.Komorebi.clearHighlights(promptEl);
+        }
+        return;
+    }
 
     const match = /^step__(.+)__(\d+)$/.exec(key);
     const sourceTopic = match ? match[1] : (queued?.topic || topic || '');
@@ -6397,28 +6435,148 @@ function updateStageBlueprint(idx, topic) {
         : stepBlueprintVariables(modelTopic, label || '', stepMetadata);
     if (!formulaText && !variables.length) return;
 
+    const komorebi = window.Komorebi || null;
+    const guidance = komorebi
+        ? komorebi.buildGuidance({
+            problem: currentProblem,
+            step,
+            stepState,
+            modelTopic,
+            label,
+            stepMetadata,
+            fallbackFormula: formulaText,
+            fallbackVariables: variables,
+            setupHelpMode: typeof getActiveSetupHelpMode === 'function' ? getActiveSetupHelpMode() : 'off'
+        })
+        : null;
+
     const blueprint = document.createElement('section');
     blueprint.className = 'step-blueprint';
+
+    const headerRow = document.createElement('div');
+    headerRow.className = 'komorebi-header';
+    const brandWrap = document.createElement('span');
+    brandWrap.className = 'komorebi-brand';
     const heading = document.createElement('strong');
-    heading.textContent = 'Step Blueprint';
+    heading.textContent = '☀️ Komorebi';
+    const subtitle = document.createElement('span');
+    subtitle.className = 'komorebi-subtitle';
+    subtitle.textContent = 'Clue Light';
+    brandWrap.append(heading, subtitle);
+    headerRow.appendChild(brandWrap);
+
+    const clues = guidance?.clues?.length
+        ? guidance.clues
+        : variables.map(([symbol, description]) => ({ symbol, description, patterns: [], katexPatterns: [] }));
+    const matchedIndices = (komorebi && isActiveStep && promptEl)
+        ? komorebi.applyHighlights(promptEl, clues)
+        : new Set();
+
+    if (komorebi && isActiveStep && promptEl) {
+        const hlToggle = document.createElement('button');
+        hlToggle.type = 'button';
+        hlToggle.className = 'komorebi-hl-toggle';
+        const hlOn = komorebi.isHighlightsEnabled();
+        hlToggle.setAttribute('aria-pressed', String(hlOn));
+        hlToggle.textContent = hlOn ? '✨ Clues Lit' : '✨ Highlight Clues';
+        hlToggle.title = 'Toggle color-coded clue highlights inside the problem prompt';
+        hlToggle.addEventListener('click', () => {
+            const next = !komorebi.isHighlightsEnabled();
+            komorebi.setHighlightsEnabled(next);
+            updateStageBlueprint(idx, topic);
+        });
+        headerRow.appendChild(hlToggle);
+    }
+    blueprint.appendChild(headerRow);
+
+    if (guidance?.formulaLatex) {
+        const mathBox = document.createElement('div');
+        mathBox.className = 'komorebi-math-formula';
+        mathBox.textContent = `\\(${guidance.formulaLatex}\\)`;
+        blueprint.appendChild(mathBox);
+    }
+
     const formula = document.createElement('div');
     formula.className = 'step-blueprint-formula';
-    formula.textContent = formulaText;
+    formula.textContent = guidance?.actionSummary || formulaText;
+    blueprint.appendChild(formula);
+
     const badges = document.createElement('div');
     badges.className = 'step-blueprint-badges';
     const details = document.createElement('div');
     details.className = 'step-blueprint-detail';
     details.setAttribute('aria-live', 'polite');
-    variables.forEach(([symbol, description], index) => {
+
+    clues.forEach((clue, index) => {
         const badge = document.createElement('button');
         badge.type = 'button';
-        badge.className = `step-blueprint-badge badge-${index % 3}`;
-        badge.textContent = symbol;
-        badge.setAttribute('aria-label', `${symbol}: ${description}`);
-        badge.addEventListener('click', () => { details.textContent = `${symbol}: ${description}`; });
+        badge.className = `step-blueprint-badge badge-${index % 4}`;
+        if (matchedIndices.has(index) && typeof document.createTextNode === 'function') {
+            const dot = document.createElement('span');
+            dot.className = 'komorebi-lit-dot';
+            dot.setAttribute('aria-hidden', 'true');
+            badge.appendChild(dot);
+            badge.appendChild(document.createTextNode(clue.symbol));
+        } else {
+            badge.textContent = clue.symbol;
+        }
+        badge.setAttribute('aria-label', `${clue.symbol}: ${clue.description}`);
+        badge.title = matchedIndices.has(index)
+            ? `${clue.symbol}: ${clue.description} (click to spotlight in prompt)`
+            : `${clue.symbol}: ${clue.description}`;
+        badge.addEventListener('click', () => {
+            details.textContent = `${clue.symbol}: ${clue.description}`;
+            if (komorebi && promptEl && matchedIndices.has(index)) {
+                komorebi.pulseClue(promptEl, index);
+            }
+        });
+        if (komorebi && promptEl && matchedIndices.has(index)) {
+            badge.addEventListener('mouseenter', () => komorebi.pulseClue(promptEl, index));
+        }
         badges.appendChild(badge);
     });
-    blueprint.append(heading, formula, badges, details);
+    blueprint.append(badges, details);
+
+    if (guidance?.toolTip) {
+        const tip = document.createElement('div');
+        tip.className = 'komorebi-tooltip-pill';
+        tip.textContent = guidance.toolTip;
+        blueprint.appendChild(tip);
+    }
+
+    // Teacher-controlled Level 2: Show Setup (plugged-in formula without final evaluated answer)
+    if (guidance?.setupLatex && (guidance.setupStatus === 'button' || guidance.setupStatus === 'unlocked')) {
+        const setupWrap = document.createElement('div');
+        setupWrap.className = 'komorebi-setup-wrap';
+
+        const setupBox = document.createElement('div');
+        setupBox.className = 'komorebi-setup-box';
+        const setupLabel = document.createElement('div');
+        setupLabel.className = 'komorebi-setup-box-label';
+        setupLabel.textContent = 'Plugged-In Setup (evaluate to find your answer)';
+        const setupMath = document.createElement('div');
+        setupMath.textContent = `$$${guidance.setupLatex}$$`;
+        setupBox.append(setupLabel, setupMath);
+
+        if (guidance.setupStatus === 'button') {
+            setupBox.hidden = true;
+            const setupBtn = document.createElement('button');
+            setupBtn.type = 'button';
+            setupBtn.className = 'komorebi-setup-btn';
+            setupBtn.textContent = '🔍 Show Setup';
+            setupBtn.setAttribute('aria-expanded', 'false');
+            setupBtn.addEventListener('click', () => {
+                setupBox.hidden = !setupBox.hidden;
+                setupBtn.setAttribute('aria-expanded', String(!setupBox.hidden));
+                setupBtn.textContent = setupBox.hidden ? '🔍 Show Setup' : 'Hide Setup';
+                if (!setupBox.hidden) komorebi?.renderKaTeXSafe(setupBox);
+            });
+            setupWrap.append(setupBtn, setupBox);
+        } else {
+            setupWrap.appendChild(setupBox);
+        }
+        blueprint.appendChild(setupWrap);
+    }
 
     const isTest = isChi || /(?:^|[\s_])ht_|test_stat|conclusion|slope_test/.test(modelTopic);
     const isInterval = /(?:^|[\s_])ci_|interval|slope_ci/.test(modelTopic);
@@ -6450,6 +6608,7 @@ function updateStageBlueprint(idx, topic) {
         });
     }
     box.insertBefore(blueprint, box.querySelector('.stage-input-row'));
+    komorebi?.renderKaTeXSafe(blueprint);
 }
 
 function isGeometricContext(topicText, stepMetadata = '') {
@@ -6979,6 +7138,7 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
             fallback_guided: Boolean(drill?.fallback),
             reading_difficulty: completedQuestion.reading_difficulty || 'standard',
             guidance_mode: completedQuestion.guidance_mode,
+            setup_help_mode: completedQuestion.setup_help_mode || 'off',
             allow_frq_conclusion: completedQuestion.allow_frq_conclusion,
             frq_retry_mode: completedQuestion.frq_retry_mode
         });
