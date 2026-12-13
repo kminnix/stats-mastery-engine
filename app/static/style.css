@@ -2610,7 +2610,7 @@ body.stats-standalone #stats-resize-grip,
 .stats-import-button { margin: 0 0 6px; }
 .stats-top-split {
     display: grid;
-    grid-template-columns: minmax(110px, 1fr) minmax(170px, 1.3fr);
+    grid-template-columns: minmax(180px, 1.2fr) minmax(170px, 1fr);
     gap: 10px;
     align-items: start;
     margin-bottom: 8px;
@@ -2621,6 +2621,8 @@ body.stats-standalone #stats-resize-grip,
 .stats-data-table { width: 100%; border-collapse: collapse; }
 .stats-data-table th { color: #1e4d3b; }
 .stats-data-table td { padding: 2px 4px; }
+#stats-freq-heading { width: 24%; font-size: 0.85rem; cursor: help; }
+#stats-data-rows td:nth-child(3) input { padding: 2px 6px; }
 .stats-data-table input {
     box-sizing: border-box;
     width: 100%;

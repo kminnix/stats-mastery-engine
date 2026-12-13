@@ -2,7 +2,9 @@
     const state = {
         mode: 'one',
         plot: { one: 'histogram', two: 'scatterplot', categorical: 'mosaic' },
-        rows: { one: [['']], two: [['', '']] },
+        // One combined quantitative table: [X, Y (optional), Freq (optional)].
+        // state.mode is 'one' when Y is blank and 'two' (regression) when any Y is entered.
+        rows: { data: [['', '', '']] },
         stems: 'single',
         categories: {
             orientation: 'response-rows',
@@ -38,6 +40,13 @@
     const varName = (mode, variable) => element(`stats-var-${variable}-${mode === 'one' ? '1var' : '2var'}`).value.trim() || variable.toUpperCase();
     const storageKey = 'qederam_stats_state';
     const nameIds = ['stats-var-x-1var', 'stats-var-x-2var', 'stats-var-y-2var'];
+    const blankDataRow = () => ['', '', ''];
+    const blankDataRows = () => Array.from({ length: 6 }, blankDataRow);
+    const isQuantMode = mode => mode === 'one' || mode === 'two';
+    const maxFrequencyTotal = 100000;
+    function quantMode() {
+        return state.rows.data.some(row => String(row[1] || '').trim()) ? 'two' : 'one';
+    }
     let savedNotation = 'ab';
     let maximizedFrom = null;
     let hitTargets = [];
@@ -97,12 +106,29 @@
                 && categories.one.counts.length === categories.one.categories.length
                 && categories.one.counts.every(value => typeof value === 'string')
             ));
-        if (!payload || !validRows(payload.rows?.one, 1) || !validRows(payload.rows?.two, 2)
+        const hasCombinedRows = validRows(payload?.rows?.data, 3);
+        const hasLegacyRows = validRows(payload?.rows?.one, 1) && validRows(payload?.rows?.two, 2);
+        if (!payload || !(hasCombinedRows || hasLegacyRows)
             || !validCategories || !payload.names || !nameIds.every(id => typeof payload.names[id] === 'string')) {
             storageError('Saved Stats & Graphing data has an invalid format and was not loaded.', new Error('Invalid saved state'));
             return;
         }
-        state.rows = payload.rows;
+        const names = { ...payload.names };
+        if (hasCombinedRows) {
+            state.rows = { data: payload.rows.data };
+        } else {
+            // Legacy format had separate 1-variable and 2-variable lists; keep the one the student was using.
+            const filled = rows => rows.some(row => row.some(value => value.trim()));
+            const useTwo = filled(payload.rows.two) && (payload.mode === 'two' || !filled(payload.rows.one));
+            state.rows = {
+                data: useTwo
+                    ? payload.rows.two.map(([x, y]) => [x, y, ''])
+                    : payload.rows.one.map(([x]) => [x, '', ''])
+            };
+            if (useTwo) names['stats-var-x-1var'] = names['stats-var-x-2var'];
+        }
+        names['stats-var-x-2var'] = names['stats-var-x-1var'];
+        payload.names = names;
         state.categories = {
             ...categories,
             orientation: 'response-rows',
@@ -123,6 +149,7 @@
             );
         }
         if (Object.hasOwn(plots, payload.mode) || payload.mode === 'inference' || payload.mode === 'distributions') state.mode = payload.mode;
+        if (isQuantMode(state.mode)) state.mode = quantMode();
         for (const mode of ['one', 'two', 'categorical']) {
             if (plots[mode].some(([id]) => id === payload.plot?.[mode])) state.plot[mode] = payload.plot[mode];
         }
@@ -223,6 +250,51 @@
             q1, q3, iqr: q1 === null ? null : q3 - q1, sorted };
     }
 
+    // Parses [X, Y, Freq] rows. Any Y → 2-variable pairs; otherwise X values,
+    // repeated Freq times when a frequency column is used.
+    function parseQuantRows(rows) {
+        const cells = rows.map(row => [0, 1, 2].map(index => String(row[index] ?? '').trim()))
+            .filter(row => row.some(Boolean));
+        const two = cells.some(row => row[1]);
+        const weighted = cells.some(row => row[2]);
+        const kind = two ? 'two' : 'one';
+        if (!cells.length) return { kind, empty: true };
+        if (two) {
+            if (weighted) {
+                return { kind, error: 'Freq is for 1-variable frequency tables. Clear the Freq column to run regression, or clear Y to use frequencies.' };
+            }
+            const pairs = [];
+            for (const [x, y] of cells) {
+                const a = numericCellValue(x), b = numericCellValue(y);
+                if (a === null || b === null) return { kind, error: 'Enter a finite X and Y in every populated row.' };
+                pairs.push([a, b]);
+            }
+            return { kind, pairs };
+        }
+        const values = [];
+        let total = 0;
+        for (const [x, , f] of cells) {
+            const a = numericCellValue(x);
+            if (a === null) {
+                return { kind, error: weighted ? 'Enter a finite X value in every row that has a Freq.' : 'Enter a finite number in every populated X cell.' };
+            }
+            let count = 1;
+            if (weighted) {
+                count = numericCellValue(f);
+                if (count === null || !Number.isSafeInteger(count) || count < 0) {
+                    return { kind, error: 'Freq must be a whole number (0, 1, 2, …) in every populated row.' };
+                }
+            }
+            total += count;
+            if (total > maxFrequencyTotal) {
+                return { kind, error: 'Frequencies add up to more than 100,000 observations. Use smaller counts.' };
+            }
+            for (let index = 0; index < count; index += 1) values.push(a);
+        }
+        if (!values.length) return { kind, error: 'Frequencies add up to 0. At least one Freq must be positive.' };
+        return { kind, values, weighted };
+    }
+
     function cleanPastedMathText(text) {
         return typeof window.stripMathClipboardDelimiters === 'function'
             ? window.stripMathClipboardDelimiters(text)
@@ -256,12 +328,9 @@
         return firstNumber > 0 ? values.slice(firstNumber) : values;
     }
 
-    function stripLeadingHeaderRows(grid, mode) {
-        const firstDataRow = grid.findIndex(row => mode === 'one'
-            ? numericCellValue(row[0]) !== null
-            : row.length === 1
-                ? numericCellValue(row[0]) !== null
-                : numericCellValue(row[0]) !== null && numericCellValue(row[1]) !== null);
+    function stripLeadingHeaderRows(grid) {
+        const firstDataRow = grid.findIndex(row => row.some(value => numericCellValue(value) !== null)
+            && row.every(value => !String(value).trim() || numericCellValue(value) !== null));
         return firstDataRow > 0 ? grid.slice(firstDataRow) : grid;
     }
 
@@ -291,46 +360,90 @@
         };
     }
 
-    function importQuestionNumericData(mode) {
+    const frequencyHeaderPattern = /freq|^\s*(counts?|tally|number of (times|observations))\s*$/i;
+    const nonFrequencyHeaderPattern = /cumulative|relative|percent|%/i;
+    const idHeaderPattern = /^\s*(#|id|no\.?|obs(ervation)?|subject|student|participant)\s*(#|id|no\.?|number)?\s*$/i;
+
+    // Decides which question-table columns go into X, Y, and Freq. Pure so it can be unit tested.
+    function numericImportPlan(table) {
+        let headers = table.headers || [];
+        let rows = table.rows || [];
+        const grid = headers.length ? [headers, ...rows] : rows;
+        // Horizontal frequency tables (a "Value" row and a "Frequency" row) are transposed first.
+        const horizontal = grid.length >= 2 && grid.length <= 3 && grid.every(row => row.length > 2)
+            && grid.some(row => frequencyHeaderPattern.test(row[0] || ''))
+            && grid.every(row => numericCellValue(row[0] || '') === null
+                && row.slice(1).some(value => numericCellValue(value) !== null));
+        if (horizontal) {
+            headers = grid.map(row => row[0]);
+            const length = Math.max(...grid.map(row => row.length));
+            rows = Array.from({ length: length - 1 }, (_, index) => grid.map(row => row[index + 1] || ''));
+        }
+        const width = Math.max(0, ...rows.map(row => row.length));
+        const numericColumns = Array.from({ length: width }, (_, column) => ({
+            column,
+            count: rows.reduce((count, row) =>
+                count + (numericCellValue(row[column] || '') !== null ? 1 : 0), 0)
+        })).filter(item => item.count > 0 && !idHeaderPattern.test(headers[item.column] || ''));
+        numericColumns.sort((a, b) => b.count - a.count || a.column - b.column);
+        if (!numericColumns.length) return { error: 'The question table does not contain a numeric data column.' };
+        const wholeCounts = column => rows.every(row => {
+            const raw = String(row[column] || '').trim();
+            if (!raw) return true;
+            const value = numericCellValue(raw);
+            return value !== null && Number.isSafeInteger(value) && value >= 0;
+        });
+        const frequency = numericColumns.find(item => {
+            const header = headers[item.column] || '';
+            return frequencyHeaderPattern.test(header) && !nonFrequencyHeaderPattern.test(header)
+                && wholeCounts(item.column);
+        });
+        const others = numericColumns.filter(item => item !== frequency);
+        let selected, slots;
+        if (frequency && others.length) {
+            selected = [others[0], frequency];
+            slots = [0, 2];
+        } else if (numericColumns.length >= 2) {
+            selected = numericColumns.slice(0, 2).sort((a, b) => a.column - b.column);
+            slots = [0, 1];
+        } else {
+            selected = [numericColumns[0]];
+            slots = [0];
+        }
+        const imported = rows.flatMap(row => {
+            const values = selected.map(item => numericCellValue(row[item.column] || ''));
+            if (values.some(value => value === null)) return [];
+            const out = blankDataRow();
+            values.forEach((value, index) => { out[slots[index]] = String(value); });
+            return [out];
+        });
+        if (!imported.length) return { error: 'No complete numeric rows were found in the question table.' };
+        return {
+            rows: imported,
+            xName: headers[selected[0].column] || '',
+            yName: slots[1] === 1 ? headers[selected[1].column] || '' : '',
+            weighted: slots[1] === 2
+        };
+    }
+
+    function importQuestionNumericData() {
         const table = questionTableData();
         if (!table) {
             element('stats-error').textContent = 'There is no data table in the active question to import.';
             return;
         }
-        const width = Math.max(0, ...table.rows.map(row => row.length));
-        const numericColumns = Array.from({ length: width }, (_, column) => ({
-            column,
-            count: table.rows.reduce((count, row) =>
-                count + (numericCellValue(row[column] || '') !== null ? 1 : 0), 0)
-        })).filter(item => item.count > 0);
-        numericColumns.sort((a, b) => b.count - a.count || a.column - b.column);
-        const selected = mode === 'one'
-            ? numericColumns.slice(0, 1)
-            : numericColumns.slice(0, 2).sort((a, b) => a.column - b.column);
-        if (!selected.length || (mode === 'two' && selected.length < 2)) {
-            element('stats-error').textContent = mode === 'two'
-                ? 'The question table needs two numeric columns to import 2-variable data.'
-                : 'The question table does not contain a numeric data column.';
+        const plan = numericImportPlan(table);
+        if (plan.error) {
+            element('stats-error').textContent = plan.error;
             return;
         }
-        const imported = table.rows.flatMap(row => {
-            const values = selected.map(item => numericCellValue(row[item.column] || ''));
-            if (values.some(value => value === null)) return [];
-            return [values.map(String)];
-        });
-        if (!imported.length) {
-            element('stats-error').textContent = 'No complete numeric rows were found in the question table.';
-            return;
+        state.rows.data = plan.rows.concat([blankDataRow()]);
+        if (plan.xName) {
+            element('stats-var-x-1var').value = plan.xName;
+            element('stats-var-x-2var').value = plan.xName;
         }
-        state.rows[mode] = imported.concat([mode === 'one' ? [''] : ['', '']]);
-        const nameInputIds = mode === 'one'
-            ? ['stats-var-x-1var']
-            : ['stats-var-x-2var', 'stats-var-y-2var'];
-        selected.forEach((item, index) => {
-            const name = table.headers[item.column];
-            if (name) element(nameInputIds[index]).value = name;
-        });
-        setMode(mode);
+        if (plan.yName) element('stats-var-y-2var').value = plan.yName;
+        setMode(quantMode());
         saveStatsState();
     }
 
@@ -473,32 +586,33 @@
         });
     }
 
-    function pasteStatsRows(event, mode, startRow, startColumn, tbody) {
+    function pasteStatsRows(event, startRow, startColumn, tbody) {
         const list = parseSingleLineValues(event.clipboardData?.getData('text/plain') || '');
         if (list) {
             event.preventDefault();
-            writeSingleLineValues(mode, startRow, startColumn, list, tbody, true);
+            writeSingleLineValues(startRow, startColumn, list, tbody, true);
             return;
         }
         const grid = parsePastedGrid(event);
         if (!grid) return;
         event.preventDefault();
-        const cleanGrid = stripLeadingHeaderRows(grid, mode);
-        const rows = state.rows[mode];
-        const columnCount = mode === 'one' ? 1 : 2;
+        const cleanGrid = stripLeadingHeaderRows(grid);
+        const rows = state.rows.data;
+        const columnCount = 3;
         let lastRow = startRow, lastColumn = startColumn;
         cleanGrid.forEach((cells, rowOffset) => cells.forEach((value, columnOffset) => {
             const row = startRow + rowOffset;
             const column = startColumn + columnOffset;
             if (column >= columnCount) return;
-            while (row >= rows.length) rows.push(mode === 'one' ? [''] : ['', '']);
+            while (row >= rows.length) rows.push(blankDataRow());
             rows[row][column] = value;
             lastRow = row;
             lastColumn = column;
         }));
         if (rows[rows.length - 1].some(value => value.trim())) {
-            rows.push(mode === 'one' ? [''] : ['', '']);
+            rows.push(blankDataRow());
         }
+        refreshQuantMode();
         renderRows();
         update();
         saveStatsState();
@@ -507,21 +621,22 @@
         )?.focus();
     }
 
-    function writeSingleLineValues(mode, startRow, column, values, tbody, focusNext) {
+    function writeSingleLineValues(startRow, column, values, tbody, focusNext) {
         values = stripLeadingHeaderValues(values);
-        const rows = state.rows[mode];
+        const rows = state.rows.data;
         values.forEach((value, offset) => {
             const row = startRow + offset;
-            while (row >= rows.length) rows.push(mode === 'one' ? [''] : ['', '']);
+            while (row >= rows.length) rows.push(blankDataRow());
             rows[row][column] = value;
         });
         if (rows[rows.length - 1].some(value => value.trim())) {
-            rows.push(mode === 'one' ? [''] : ['', '']);
+            rows.push(blankDataRow());
         }
         const nextRow = startRow + values.length;
         while (focusNext && nextRow >= rows.length) {
-            rows.push(mode === 'one' ? [''] : ['', '']);
+            rows.push(blankDataRow());
         }
+        refreshQuantMode();
         renderRows();
         update();
         saveStatsState();
@@ -535,25 +650,26 @@
     function renderRows() {
         const tbody = element('stats-data-rows');
         tbody.replaceChildren();
-        element('stats-y-heading').hidden = state.mode === 'one';
-        state.rows[state.mode].forEach((values, rowIndex) => {
+        const columnNames = ['X', 'Y', 'Freq'];
+        state.rows.data.forEach((values, rowIndex) => {
             const row = document.createElement('tr');
             values.forEach((value, column) => {
                 const cell = document.createElement('td');
                 const input = document.createElement('input');
                 input.type = 'text';
-                input.inputMode = 'decimal';
+                input.inputMode = column === 2 ? 'numeric' : 'decimal';
                 input.value = value;
                 input.dataset.pasteRow = String(rowIndex);
                 input.dataset.pasteColumn = String(column);
-                input.setAttribute('aria-label', `${column ? 'Y' : 'X'} row ${rowIndex + 1}`);
+                input.setAttribute('aria-label', `${columnNames[column]} row ${rowIndex + 1}`);
                 input.addEventListener('paste', event => pasteStatsRows(
-                    event, state.mode, rowIndex, column, tbody
+                    event, rowIndex, column, tbody
                 ));
                 input.addEventListener('input', () => {
-                    state.rows[state.mode][rowIndex][column] = input.value;
-                    if (input.value.trim() && rowIndex === state.rows[state.mode].length - 1) {
-                        state.rows[state.mode].push(state.mode === 'one' ? [''] : ['', '']);
+                    state.rows.data[rowIndex][column] = input.value;
+                    refreshQuantMode();
+                    if (input.value.trim() && rowIndex === state.rows.data.length - 1) {
+                        state.rows.data.push(blankDataRow());
                         const start = input.selectionStart, end = input.selectionEnd;
                         renderRows();
                         const replacement = tbody.rows[rowIndex].querySelectorAll('input')[column];
@@ -564,14 +680,14 @@
                 });
                 input.addEventListener('change', () => {
                     const values = parseSingleLineValues(input.value);
-                    if (values) writeSingleLineValues(state.mode, rowIndex, column, values, tbody, false);
+                    if (values) writeSingleLineValues(rowIndex, column, values, tbody, false);
                 });
                 input.addEventListener('keydown', event => {
                     if (event.key === 'Enter') {
                         const values = parseSingleLineValues(input.value);
                         if (values) {
                             event.preventDefault();
-                            writeSingleLineValues(state.mode, rowIndex, column, values, tbody, true);
+                            writeSingleLineValues(rowIndex, column, values, tbody, true);
                             return;
                         }
                     }
@@ -579,8 +695,8 @@
                     event.preventDefault();
                     const target = rowIndex + (event.key === 'ArrowUp' ? -1 : 1);
                     if (target < 0) return;
-                    if (target === state.rows[state.mode].length) {
-                        state.rows[state.mode].push(state.mode === 'one' ? [''] : ['', '']);
+                    if (target === state.rows.data.length) {
+                        state.rows.data.push(blankDataRow());
                         renderRows();
                     }
                     tbody.rows[target].querySelectorAll('input')[column].focus();
@@ -592,22 +708,17 @@
         });
     }
 
-    function setMode(mode) {
-        state.mode = mode;
-        const categorical = mode === 'categorical';
-        const inference = mode === 'inference';
-        const distributions = mode === 'distributions';
-        element('stats-panel-inference').hidden = !inference;
-        element('stats-panel-distributions').hidden = !distributions;
-        if (inference) element('inf-results-container').replaceChildren();
-        element('stats-categorical').hidden = !categorical;
-        document.querySelector('.stats-top-split').hidden = categorical || inference || distributions;
-        element('stats-var-x-1var').hidden = mode !== 'one';
-        element('stats-var-x-2var').hidden = mode !== 'two';
-        element('stats-mode-tabs').querySelectorAll('button').forEach(button => {
-            button.classList.toggle('active', button.dataset.mode === mode);
-            button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
-        });
+    // Switches between 1-variable and regression plot tabs as Y is filled or cleared.
+    function refreshQuantMode() {
+        if (!isQuantMode(state.mode)) return;
+        const next = quantMode();
+        if (next === state.mode) return;
+        state.mode = next;
+        renderPlotTabs();
+    }
+
+    function renderPlotTabs() {
+        const mode = state.mode;
         const tabs = element('stats-plot-tabs');
         tabs.replaceChildren();
         (plots[mode] || []).forEach(([id, label]) => {
@@ -625,6 +736,25 @@
             });
             tabs.appendChild(button);
         });
+    }
+
+    function setMode(mode) {
+        if (mode === 'data' || isQuantMode(mode)) mode = quantMode();
+        state.mode = mode;
+        const categorical = mode === 'categorical';
+        const inference = mode === 'inference';
+        const distributions = mode === 'distributions';
+        element('stats-panel-inference').hidden = !inference;
+        element('stats-panel-distributions').hidden = !distributions;
+        if (inference) element('inf-results-container').replaceChildren();
+        element('stats-categorical').hidden = !categorical;
+        document.querySelector('.stats-top-split').hidden = categorical || inference || distributions;
+        const tabMode = isQuantMode(mode) ? 'data' : mode;
+        element('stats-mode-tabs').querySelectorAll('button').forEach(button => {
+            button.classList.toggle('active', button.dataset.mode === tabMode);
+            button.setAttribute('aria-pressed', String(button.dataset.mode === tabMode));
+        });
+        renderPlotTabs();
         if (categorical) renderCategories();
         else if (!inference && !distributions) renderRows();
         update();
@@ -1076,27 +1206,29 @@
     }
 
     function inferenceData(mode, paired) {
-        const values = state.rows[mode];
+        const rows = state.rows.data.map(row => row.map(value => String(value ?? '').trim()));
+        const number = (value, message) => {
+            const parsed = numericCellValue(value);
+            if (parsed === null) throw new Error(message);
+            return parsed;
+        };
         if (paired) {
             const pairs = [];
-            for (const row of values) {
-                const cells = row.map(v => v.trim());
-                if (cells.every(v => !v)) continue;
-                if (cells.some(v => !numberPattern.test(v) || !Number.isFinite(Number(v)))) throw new Error('Enter a finite X and Y in every populated regression row.');
-                pairs.push(cells.map(Number));
+            for (const [x, y] of rows) {
+                if (!x && !y) continue;
+                const message = 'Enter a finite X and Y in every populated regression row.';
+                pairs.push([number(x, message), number(y, message)]);
             }
             return pairs;
         }
-        return Array.from({ length: mode === 'one' ? 1 : 2 }, (_, column) => {
-            const result = [];
-            for (const row of values) {
-                const value = row[column].trim();
-                if (!value) continue;
-                if (!numberPattern.test(value) || !Number.isFinite(Number(value))) throw new Error('Data columns must contain finite numbers.');
-                result.push(Number(value));
-            }
-            return result;
-        });
+        if (mode === 'one') {
+            const parsed = parseQuantRows(rows.map(([x, , f]) => [x, '', f]));
+            if (parsed.error) throw new Error(parsed.error);
+            return [parsed.values || []];
+        }
+        if (rows.some(row => row[2])) throw new Error('Clear the Freq column to use X and Y as two independent samples.');
+        return [0, 1].map(column => rows.flatMap(row => row[column]
+            ? [number(row[column], 'Data columns must contain finite numbers.')] : []));
     }
 
     function refreshInferenceData() {
@@ -1116,7 +1248,7 @@
                 const s = summary(values);
                 return `${label}: n = ${s.n}, x̄ = ${infNumber(s.mean)}, s = ${s.sd === null ? '—' : infNumber(s.sd)}`;
             });
-            target.textContent = `${regression ? 'Paired 2-variable data' : mode === 'two' ? 'Independent samples from 2-variable data' : '1-variable data'} — ${text.join('; ')}`;
+            target.textContent = `${regression ? 'Paired X/Y data' : mode === 'two' ? 'Independent samples from the X and Y columns' : 'X column data'} — ${text.join('; ')}`;
         } catch (error) {
             target.textContent = error.message;
         }
@@ -1435,7 +1567,7 @@
     }
 
     function drawStemplot(values, name) {
-        const raw = state.rows.one.map(row => row[0].trim()).filter(Boolean);
+        const raw = state.rows.data.map(row => String(row[0] ?? '').trim()).filter(Boolean);
         const decimals = Math.max(0, ...raw.map(value => {
             const [mantissa, exponent = '0'] = value.toLowerCase().split('e');
             return Math.max(0, (mantissa.split('.')[1] || '').length - Number(exponent));
@@ -2139,17 +2271,14 @@
             updateCategorical();
             return;
         }
-        const data = [];
-        for (const row of state.rows[state.mode]) {
-            const values = row.map(value => value.trim());
-            if (values.every(value => !value)) continue;
-            if (values.some(value => !numberPattern.test(value) || !Number.isFinite(Number(value)))) {
-                error.textContent = 'Enter a finite number in every cell of each populated row.';
-                return;
-            }
-            data.push(values.map(Number));
+        refreshQuantMode();
+        const parsed = parseQuantRows(state.rows.data);
+        if (parsed.error) {
+            error.textContent = parsed.error;
+            return;
         }
-        if (!data.length) return;
+        if (parsed.empty) return;
+        const data = parsed.kind === 'two' ? parsed.pairs : parsed.values.map(value => [value]);
         const x = summary(data.map(row => row[0]));
         if (!Number.isFinite(x.mean) || !Number.isFinite(x.ss)) {
             error.textContent = 'Statistics overflowed. Use smaller values.';
@@ -2159,8 +2288,9 @@
         let equation = null;
         if (state.mode === 'one') {
             const name = varName('one', 'x');
-            entries = [['n', x.n], [`x̄ (${name})`, x.mean], [`sx (${name})`, x.sd], [`Min (${name})`, x.min], [`Q1 (${name})`, x.q1],
+            entries = [[parsed.weighted ? 'n = Σf' : 'n', x.n], [`x̄ (${name})`, x.mean], [`sx (${name})`, x.sd], [`Min (${name})`, x.min], [`Q1 (${name})`, x.q1],
                 [`Med (${name})`, x.median], [`Q3 (${name})`, x.q3], [`Max (${name})`, x.max], [`IQR (${name})`, x.iqr]];
+            if (parsed.weighted) equation = `Frequency table: each ${name} value counted Freq times (n = Σf = ${x.n}).`;
             drawOne(x);
         } else {
             const y = summary(data.map(row => row[1]));
@@ -2285,27 +2415,30 @@
         document.addEventListener('scroll', hidePlotTooltip, true);
         window.addEventListener('blur', hidePlotTooltip);
         window.addEventListener('resize', hidePlotTooltip);
-        for (const mode of ['one', 'two']) {
-            state.rows[mode] = Array.from({ length: 6 }, () => mode === 'one' ? [''] : ['', '']);
-        }
+        state.rows.data = blankDataRows();
         hydrateStatsState();
         element('stats-import-data').addEventListener('click', () => {
-            if (state.mode === 'one' || state.mode === 'two') importQuestionNumericData(state.mode);
+            if (isQuantMode(state.mode)) importQuestionNumericData();
         });
         element('stats-cat-import-one').addEventListener('click', importQuestionCategoricalOne);
         element('stats-cat-import-two').addEventListener('click', importQuestionCategoricalTwo);
         element('stats-mode-tabs').querySelectorAll('button[data-mode]').forEach(button => {
             button.addEventListener('click', event => {
                 const mode = event.currentTarget.dataset.mode;
-                if (plots[mode] || mode === 'inference' || mode === 'distributions') setMode(mode);
+                if (mode === 'data' || plots[mode] || mode === 'inference' || mode === 'distributions') setMode(mode);
             });
         });
         initInference();
         element('stats-clear').addEventListener('click', () => {
-            state.rows[state.mode] = Array.from({ length: 6 }, () => state.mode === 'one' ? [''] : ['', '']);
-            setMode(state.mode);
+            state.rows.data = blankDataRows();
+            setMode('data');
+            saveStatsState();
         });
-        ['stats-var-x-1var', 'stats-var-x-2var', 'stats-var-y-2var'].forEach(id => {
+        element('stats-var-x-1var').addEventListener('input', () => {
+            element('stats-var-x-2var').value = element('stats-var-x-1var').value;
+            update();
+        });
+        ['stats-var-x-2var', 'stats-var-y-2var'].forEach(id => {
             element(id).addEventListener('input', update);
         });
         element('stats-stem-controls').addEventListener('click', event => {

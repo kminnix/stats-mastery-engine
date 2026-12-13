@@ -14,8 +14,7 @@
     <div class="stats-content">
         <div id="stats-storage-error" role="alert" hidden></div>
         <div class="stats-tabs" id="stats-mode-tabs" role="group" aria-label="Stats and Graphing modes">
-            <button type="button" class="stats-mode-tab active" data-mode="one" aria-label="1-Variable Data" aria-pressed="true"><span class="tab-label-full">1-Variable Data</span><span class="tab-label-short" aria-hidden="true">1-Var</span></button>
-            <button type="button" class="stats-mode-tab" data-mode="two" aria-label="2-Variable &amp; Regression" aria-pressed="false"><span class="tab-label-full">2-Variable &amp; Regression</span><span class="tab-label-short" aria-hidden="true">2-Var</span></button>
+            <button type="button" class="stats-mode-tab active" data-mode="data" aria-label="Quantitative Data and Regression" aria-pressed="true"><span class="tab-label-full">Quantitative Data</span><span class="tab-label-short" aria-hidden="true">Data</span></button>
             <button type="button" class="stats-mode-tab" data-mode="categorical" aria-label="Categorical" aria-pressed="false"><span class="tab-label-full">Categorical</span><span class="tab-label-short" aria-hidden="true">Cat</span></button>
             <button type="button" class="stats-mode-tab" data-mode="inference" aria-label="Inference" aria-pressed="false"><span class="tab-label-full">Inference</span><span class="tab-label-short" aria-hidden="true">Inf</span></button>
             <button type="button" class="stats-mode-tab" data-mode="distributions" aria-label="Distributions" aria-pressed="false"><span class="tab-label-full">Distributions</span><span class="tab-label-short" aria-hidden="true">Dist</span></button>
@@ -68,15 +67,16 @@
                     <table class="stats-data-table">
                         <thead><tr>
                             <th scope="col">
-                                <input id="stats-var-x-1var" class="stats-var-name" type="text" value="X" aria-label="One-variable X name">
-                                <input id="stats-var-x-2var" class="stats-var-name" type="text" value="X" aria-label="Two-variable X name" hidden>
+                                <input id="stats-var-x-1var" class="stats-var-name" type="text" value="X" aria-label="X variable name">
+                                <input id="stats-var-x-2var" class="stats-var-name" type="text" value="X" aria-label="X variable name (regression)" hidden>
                             </th>
-                            <th id="stats-y-heading" scope="col"><input id="stats-var-y-2var" class="stats-var-name" type="text" value="Y" aria-label="Two-variable Y name"></th>
+                            <th id="stats-y-heading" scope="col"><input id="stats-var-y-2var" class="stats-var-name" type="text" value="Y" aria-label="Y variable name (optional, for regression)" title="Optional: fill Y for 2-variable regression"></th>
+                            <th id="stats-freq-heading" scope="col" title="Optional: how many times each X value occurs (frequency table)">Freq</th>
                         </tr></thead>
                         <tbody id="stats-data-rows"></tbody>
                     </table>
                 </div>
-                <p class="stats-list-entry-help">Enter or paste comma- or space-separated values in a cell to fill down that column. Use tabs or newlines for table-shaped data.</p>
+                <p class="stats-list-entry-help">X only → 1-variable stats. Add Y → regression. Add Freq for a frequency table (each X counted Freq times). Paste comma/space lists to fill down a column, or tab/newline data for tables.</p>
                 <button type="button" class="btn-secondary stats-import-button" id="stats-import-data">Import Data from Question</button>
                 <button type="button" class="btn-secondary" id="stats-clear">Clear</button>
             </div>
