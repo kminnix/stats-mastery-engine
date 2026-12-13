@@ -6,6 +6,7 @@ from unittest.mock import patch
 from scipy.stats import chi2
 
 from app.engine.chi_square import (
+    _conditions_step,
     generate_chi_problem,
     generate_chi_square_homogeneity,
     generate_chi_square_independence,
@@ -16,22 +17,44 @@ from app.engine.chi_square import (
 class ChiSquareTwoWayTests(unittest.TestCase):
     def assert_conditions_and_df(self, problem):
         conditions, df = problem["steps"][1:3]
+        components = {component["id"]: component for component in conditions["components"]}
+        violations = problem["metadata"]["conditions_violations"]
+        for component_id, violation in (
+            ("chi-cond-random", "random"),
+            ("chi-cond-ten-percent", "ten_percent"),
+            ("chi-cond-counts", "expected_counts"),
+        ):
+            self.assertEqual(components[component_id]["expected"], ["Not met" if violation in violations else "Met"])
+            self.assertEqual(
+                [option["label"] for option in components[component_id]["options"]],
+                ["Met", "Not met"],
+            )
         self.assertEqual(
-            [option["label"] for option in conditions["components"][0]["options"]],
-            [
-                "Met — random sample/assignment and all expected counts E ≥ 5",
-                "Not met — at least one expected count is less than 5 (E < 5)",
-                "Not met — observed counts must all be at least 5 (O ≥ 5)",
-                "Not met — all expected counts must be at least 10 (E ≥ 10)",
-            ],
+            components["chi-min-expected"]["tolerance"], 0.05
         )
-        self.assertEqual(conditions["components"][1]["tolerance"], 0.05)
-        self.assertEqual(conditions["components"][1]["input_type"], "number")
+        self.assertEqual(components["chi-min-expected"]["input_type"], "number")
+        verdict = components["chi-conditions"]
+        self.assertEqual(len(verdict["options"]), 5)
+        self.assertIn(verdict["expected"][0], [option["value"] for option in verdict["options"]])
         self.assertEqual(df["input_type"], "number")
         self.assertEqual(df["label"], "Degrees of Freedom (df):")
         self.assertNotIn("inputs", df)
         self.assertNotIn("requested cell", problem["prompt"])
         self.assertNotIn("requested cell", problem["solution"])
+
+    def test_conditions_verdicts_and_count_boundary(self):
+        cases = (
+            (5, (), "Met — all three conditions"),
+            (4.99, (), "Not met — Large Counts fails"),
+            (5, ("random",), "Not met — Random condition fails"),
+            (5, ("ten_percent",), "Not met — 10% Independence condition fails"),
+            (4.99, ("random",), "Not met — multiple conditions fail"),
+        )
+        for minimum, violations, verdict in cases:
+            with self.subTest(minimum=minimum, violations=violations):
+                components = {c["id"]: c for c in _conditions_step(minimum, "", violations)["components"]}
+                self.assertEqual(components["chi-cond-counts"]["expected"], ["Met" if minimum >= 5 else "Not met"])
+                self.assertTrue(components["chi-conditions"]["expected"][0].startswith(verdict))
 
     def test_distinct_hypotheses_and_numerical_results(self):
         state = random.getstate()
@@ -47,11 +70,11 @@ class ChiSquareTwoWayTests(unittest.TestCase):
                         self.assert_conditions_and_df(problem)
                         self.assertEqual(problem["type"], topic)
                         self.assertEqual(problem["topic"], topic)
-                        self.assertIn(sampling, problem["prompt"])
+                        if "random" not in problem["metadata"]["conditions_violations"]:
+                            self.assertIn(sampling, problem["prompt"])
                         hypotheses, conditions, calculations, statistic, decision = problem["steps"]
                         self.assertEqual([step["step_num"] for step in problem["steps"]], [1, 2, 3, 4, 5])
-                        minimum = conditions["components"][1]
-                        self.assertGreaterEqual(minimum["expected"][0], 5)
+                        minimum = next(c for c in conditions["components"] if c["id"] == "chi-min-expected")
                         self.assertEqual(minimum["tolerance"], 0.05)
                         rows = re.findall(r"\\text\{([^{}]+)\} & ((?:\d+(?: & )?)+)", problem["prompt"])
                         observed = [[int(value) for value in counts.split(" & ")] for _, counts in rows]
@@ -110,12 +133,12 @@ class ChiSquareTwoWayTests(unittest.TestCase):
                 self.assert_conditions_and_df(problem)
                 steps = problem["steps"]
                 conditions, calculations, statistic, decision = steps[1:5]
-                self.assertGreaterEqual(conditions["components"][1]["expected"][0], 5)
+                minimum = next(c for c in conditions["components"] if c["id"] == "chi-min-expected")
                 proportions = [float(value) for value in re.findall(
-                    r": (0\.\d+)", problem["prompt"].split("In a random sample")[0]
+                    r": (0\.\d+)", problem["prompt"].split("In a ")[0]
                 )]
                 n = int(re.search(r"n=(\d+)", problem["prompt"]).group(1))
-                self.assertAlmostEqual(conditions["components"][1]["expected"][0], n * min(proportions))
+                self.assertAlmostEqual(minimum["expected"][0], n * min(proportions))
                 self.assertEqual(steps[0]["label"], "State Hypotheses:")
                 self.assertEqual(
                     statistic["inputs"][1]["expected"][0],
