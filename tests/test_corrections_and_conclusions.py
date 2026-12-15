@@ -1,5 +1,9 @@
 import csv
 import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -17,12 +21,16 @@ class Query:
         self.filters = []
         self.payload = None
         self.update_payload = None
+        self.deleting = False
 
     def select(self, *_args, **_kwargs):
         return self
 
     def eq(self, key, value):
-        self.filters.append(lambda row: row.get(key) == value)
+        if key == "details->>auto_exempt":
+            self.filters.append(lambda row: str((row.get("details") or {}).get("auto_exempt", "")).lower() == value)
+        else:
+            self.filters.append(lambda row: row.get(key) == value)
         return self
 
     def in_(self, key, values):
@@ -40,6 +48,10 @@ class Query:
         self.update_payload = payload
         return self
 
+    def delete(self):
+        self.deleting = True
+        return self
+
     def execute(self):
         rows = self.database.rows[self.table_name]
         if self.payload is not None:
@@ -50,6 +62,9 @@ class Query:
         if self.update_payload is not None:
             for row in selected:
                 row.update(self.update_payload)
+        if self.deleting:
+            for row in selected:
+                rows.remove(row)
         return SimpleNamespace(data=selected)
 
 
@@ -64,6 +79,7 @@ class Database:
                 "config": {"blocks": [{"topic": "ht_prop_z", "count": 2}]},
             }],
             "assessment_submissions": [],
+            "feedback_reports": [],
         }
 
     def table(self, name):
@@ -101,6 +117,7 @@ class CorrectionsTests(unittest.TestCase):
         self.checked = []
         patches = [
             patch.object(main, "get_scoped_supabase", lambda _authorization=None: self.db),
+            patch.object(main, "get_service_supabase", lambda: self.db),
             patch.object(main, "verify_student_session", lambda _authorization=None: (self.db, SimpleNamespace(id="student"))),
             patch.object(main, "verify_teacher_access", lambda _authorization=None: {"user": SimpleNamespace(id="teacher")}),
             patch.object(main, "verify_teacher_class_access", lambda _db, class_id, _teacher: self.checked.append(class_id)),
@@ -141,6 +158,10 @@ class CorrectionsTests(unittest.TestCase):
         self.create_correction()
         task = self.client.get("/api/student/tasks/student").json()[0]
         self.assertTrue(task["parent_submission_missing"])
+        self.assertTrue(task["awaiting_parent_submission"])
+        self.assertFalse(task["perfect_on_parent"])
+        self.assertEqual(task["missed_questions"], [])
+        self.assertEqual(self.db.rows["assessment_submissions"], [])
         self.db.rows["assessment_submissions"].append({
             "assessment_id": "parent", "student_id": "student",
             "status": "submitted",
@@ -155,6 +176,172 @@ class CorrectionsTests(unittest.TestCase):
         task = self.client.get("/api/student/tasks/student").json()[0]
         self.assertIn("correction_error", task)
         self.assertFalse(task["perfect_on_parent"])
+
+    def test_final_outcomes_target_only_unresolved_and_unanswered_questions(self):
+        self.create_correction()
+        self.db.rows["assessment_submissions"].append({
+            "assessment_id": "parent", "student_id": "student", "status": "submitted",
+            "details": {"question_breakdown": [
+                {"q_num": 1, "topic": "ht_prop_z", "points_earned": 0.5, "max_points": 1,
+                 "attempts_used": 2, "final_correct": True, "exhausted_incorrect_steps": [],
+                 "missed_steps": [{"step_index": 1}]},
+                {"q_num": 2, "topic": "ht_prop_z", "points_earned": 0, "max_points": 1,
+                 "attempts_used": 3, "final_correct": False,
+                 "exhausted_incorrect_steps": [{"step_index": 6, "step_label": "P-value"}],
+                 "missed_steps": [{"step_index": 1}]},
+                {"q_num": 3, "topic": "ht_mean_t", "points_earned": 0, "max_points": 1,
+                 "attempts_used": 0, "final_correct": False, "exhausted_incorrect_steps": [],
+                 "missed_steps": []},
+                {"q_num": 4, "topic": "ht_mean_t", "points_earned": 0, "max_points": 1,
+                 "attempts_used": 1, "final_correct": False, "correction_eligible": False,
+                 "exhausted_incorrect_steps": [], "missed_steps": []},
+            ]},
+        })
+        task = self.client.get("/api/student/tasks/student").json()[0]
+        self.assertEqual([(item["source_q"], item["topic"]) for item in task["missed_questions"]],
+                         [(2, "step__ht_prop_z__6"), (3, "ht_mean_t")])
+        self.db.rows["assessments"][-1]["config"]["corrections_scope"] = "full_questions"
+        task = self.client.get("/api/student/tasks/student").json()[0]
+        self.assertEqual([item["source_q"] for item in task["missed_questions"]], [2, 3])
+
+    def test_teacher_override_sync_and_exemption(self):
+        self.create_correction()
+        question = {"q_num": 2, "topic": "ht_prop_z", "points_earned": 0, "max_points": 1,
+                    "final_correct": False, "exhausted_incorrect_steps": [{"step_index": 6}],
+                    "missed_steps": [{"step_index": 6}]}
+        self.db.rows["assessment_submissions"].append({
+            "assessment_id": "parent", "student_id": "student", "status": "submitted",
+            "details": {"question_breakdown": [question]},
+        })
+        for report_id, score in (("partial", 2), ("full", 4), ("partial-again", 2)):
+            self.db.rows["feedback_reports"].append({
+                "id": report_id, "teacher_id": "teacher", "user_id": "student", "class_id": "class",
+                "status": "pending_teacher", "context": {
+                    "assessment_id": "parent", "question_index": 2,
+                    "frq_review": {"topic": "ht_prop_z"},
+                },
+            })
+            response = self.client.post(f"/api/teacher/feedback/{report_id}/reply",
+                                        json={"teacher_response": "Reviewed", "score_override": score})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(question["teacher_override_score"], score / 4)
+            self.assertEqual(question["teacher_override_full_credit"], score == 4)
+            self.assertEqual(question["final_correct"], score == 4)
+            task = self.client.get("/api/student/tasks/student").json()[0]
+            self.assertEqual(task["perfect_on_parent"], score == 4)
+            self.assertEqual(len(task["missed_questions"]), 0 if score == 4 else 1)
+            self.assertEqual(self.db.rows["feedback_reports"][-1]["context"]["frq_review"]["score_override"], score)
+
+    def test_legacy_correct_response_takes_precedence_over_first_try_misses(self):
+        self.create_correction()
+        self.db.rows["assessment_submissions"].append({
+            "assessment_id": "parent", "student_id": "student", "status": "submitted",
+            "details": {"question_breakdown": [{
+                "q_num": 1, "topic": "ht_prop_z", "points_earned": 0.5, "max_points": 1,
+                "missed_steps": [{"step_index": 6}],
+            }]},
+            "responses": [{"questionIndex": 1, "correct": True}],
+        })
+        task = self.client.get("/api/student/tasks/student").json()[0]
+        self.assertTrue(task["perfect_on_parent"])
+        self.assertEqual(task["missed_questions"], [])
+
+    def test_legacy_unanswered_zero_score_remains_eligible(self):
+        self.create_correction()
+        self.db.rows["assessment_submissions"].append({
+            "assessment_id": "parent", "student_id": "student", "status": "submitted",
+            "details": {"question_breakdown": [{
+                "q_num": 1, "topic": "ht_prop_z", "points_earned": 0, "max_points": 1,
+                "attempts_used": 0,
+            }]},
+            "responses": [{"questionIndex": 1, "correct": True}],
+        })
+        task = self.client.get("/api/student/tasks/student").json()[0]
+        self.assertFalse(task["perfect_on_parent"])
+        self.assertEqual([item["source_q"] for item in task["missed_questions"]], [1])
+
+    def test_reviewed_legacy_feedback_is_matched_to_a_unique_parent_prompt(self):
+        self.create_correction()
+        question = {"q_num": 2, "topic": "ht_prop_z", "points_earned": 0, "max_points": 1,
+                    "final_correct": False, "exhausted_incorrect_steps": [], "missed_steps": []}
+        self.db.rows["assessment_submissions"].append({
+            "assessment_id": "parent", "student_id": "student", "status": "submitted",
+            "responses": [{"questionIndex": 2, "prompt": "Unique FRQ prompt"}],
+            "details": {"question_breakdown": [question]},
+        })
+        self.db.rows["feedback_reports"].append({
+            "teacher_id": "teacher", "user_id": "student", "class_id": "class", "status": "reviewed",
+            "context": {"question_index": 2, "frq_review": {
+                "topic": "ht_prop_z", "question": "Unique FRQ prompt",
+                "score_override": 4, "reviewed_at": "2026-12-15T00:00:00+00:00",
+            }},
+        })
+        with patch.object(main, "SUPABASE_URL", "https://example.invalid"), \
+             patch.dict("os.environ", {"SUPABASE_SERVICE_ROLE_KEY": "test-key"}):
+            task = self.client.get("/api/student/tasks/student").json()[0]
+        self.assertTrue(question["teacher_override_full_credit"])
+        self.assertTrue(task["perfect_on_parent"])
+        self.assertEqual(task["missed_questions"], [])
+
+    def test_override_reviewed_before_submission_is_applied_when_tasks_load(self):
+        self.create_correction()
+        self.db.rows["feedback_reports"].append({
+            "id": "early", "teacher_id": "teacher", "user_id": "student", "class_id": "class",
+            "status": "pending_teacher", "context": {
+                "assessment_id": "parent", "question_index": 1, "frq_review": {"topic": "ht_prop_z"},
+            },
+        })
+        response = self.client.post("/api/teacher/feedback/early/reply",
+                                    json={"teacher_response": "Reviewed", "score_override": 4})
+        self.assertEqual(response.status_code, 200, response.text)
+        question = {"q_num": 1, "topic": "ht_prop_z", "points_earned": 0, "max_points": 1,
+                    "final_correct": False, "exhausted_incorrect_steps": [], "missed_steps": []}
+        self.db.rows["assessment_submissions"].append({
+            "assessment_id": "parent", "student_id": "student", "status": "submitted",
+            "details": {"question_breakdown": [question]},
+        })
+        with patch.object(main, "SUPABASE_URL", "https://example.invalid"), \
+             patch.dict("os.environ", {"SUPABASE_SERVICE_ROLE_KEY": "test-key"}):
+            task = self.client.get("/api/student/tasks/student").json()[0]
+        self.assertTrue(question["teacher_override_full_credit"])
+        self.assertTrue(task["perfect_on_parent"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend behavior")
+    def test_frontend_breakdown_tracks_final_step_outcomes(self):
+        source = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(encoding="utf-8")
+        script = r"""
+const source = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const build = source.split('function buildQuestionBreakdown(', 2)[1]
+    .split('\nasync function completeStudentTask()', 1)[0];
+const activeTaskState = {
+    questionQueue: [{topic: 'ht_prop_z', blockIndex: 0}],
+    blocks: [{}], currentIndex: 1,
+    questionsState: [{problem: {steps: [{label: 'A'}, {label: 'B'}, {label: 'C'}]}}]
+};
+const currentProblem = null;
+const getTopicEntry = () => null;
+const LEGACY_TOPIC_TITLES = {};
+eval('function buildQuestionBreakdown(' + build);
+const solved = {attemptsUsed: 2, maxAttempts: 3, firstAttemptCorrect: false, earnedCredit: true};
+const failed = {attemptsUsed: 3, maxAttempts: 3, firstAttemptCorrect: false, earnedCredit: false};
+const pending = {attemptsUsed: 1, maxAttempts: 3, firstAttemptCorrect: false, earnedCredit: false};
+const result = buildQuestionBreakdown(1, 0.5, [solved, failed], 3);
+const allSolved = buildQuestionBreakdown(1, 1, [solved, solved, solved], 3);
+const inProgress = buildQuestionBreakdown(1, 0, [pending, pending, pending], 3);
+process.stdout.write(JSON.stringify({result, allSolved, inProgress}));
+"""
+        result = subprocess.run([shutil.which("node"), "-e", script], input=json.dumps(source),
+                                text=True, capture_output=True, check=True)
+        output = json.loads(result.stdout)
+        self.assertFalse(output["result"]["final_correct"])
+        self.assertEqual([step["step_topic"] for step in output["result"]["exhausted_incorrect_steps"]],
+                         ["step__ht_prop_z__2", "step__ht_prop_z__3"])
+        self.assertEqual(output["result"]["missed_steps"], output["result"]["exhausted_incorrect_steps"])
+        self.assertTrue(output["allSolved"]["final_correct"])
+        self.assertEqual(output["allSolved"]["exhausted_incorrect_steps"], [])
+        self.assertFalse(output["inProgress"]["final_correct"])
+        self.assertFalse(output["inProgress"]["correction_eligible"])
+        self.assertEqual(output["inProgress"]["exhausted_incorrect_steps"], [])
 
     def test_targeted_and_full_question_scopes(self):
         self.create_correction()

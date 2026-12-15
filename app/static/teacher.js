@@ -579,6 +579,7 @@ async function loadStudentReports() {
                     <label style="display: block; margin-top: 8px; color: #334155; font-weight: 600;">FRQ credit override (optional, 0–4 points)
                         <input id="frq-score-override-${escapeHtml(report.id)}" type="number" min="0" max="4" step="0.5" value="${frqReview.score_override == null ? '' : escapeHtml(frqReview.score_override)}" style="display: block; width: 140px; box-sizing: border-box; margin-top: 4px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px;">
                     </label>
+                    <p style="margin: 4px 0; color: #64748b; font-size: 0.82rem;">Only a 4/4 override removes this question from test corrections.</p>
                     <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap;">
                         <button type="button" class="btn-primary" onclick="actOnReport('${escapeHtml(report.id)}', 'reply', this)">Send Feedback &amp; Mark Reviewed</button>
                         <button type="button" class="btn-secondary" onclick="actOnReport('${escapeHtml(report.id)}', 'escalate')">⬆ Escalate to Creator</button>

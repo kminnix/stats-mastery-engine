@@ -36,7 +36,7 @@ FEEDBACK_LIST_COLUMNS = (
     "contact_name, contact_email, topic_id, route, context, static_version, teacher_note, "
     "creator_note, escalated_at, resolved_at, has_screenshot"
 )
-FEEDBACK_DETAIL_COLUMNS = FEEDBACK_LIST_COLUMNS + ", screenshot"
+FEEDBACK_DETAIL_COLUMNS = FEEDBACK_LIST_COLUMNS + ", screenshot, user_id"
 
 class FrqReviewSectionPayload(BaseModel):
     score_code: str = Field(max_length=8)
@@ -71,6 +71,135 @@ class TeacherFeedbackActionPayload(BaseModel):
 class TeacherFrqReviewReplyPayload(BaseModel):
     teacher_response: str = Field(min_length=1, max_length=2000)
     score_override: Optional[float] = Field(default=None, ge=0, le=4)
+
+
+def resolve_frq_review_context(db: Client, row: Dict[str, Any], context: Any) -> Any:
+    if not isinstance(context, dict) or context.get("assessment_id"):
+        return context
+    review = context.get("frq_review")
+    index = context.get("question_index")
+    prompt = review.get("question") if isinstance(review, dict) else None
+    if not isinstance(index, int) or isinstance(index, bool) or index < 1 or not prompt:
+        return context
+    assessments = (
+        db.table("assessments").select("id").eq("class_id", row["class_id"])
+        .eq("type", "test").execute().data or []
+    )
+    ids = [assessment["id"] for assessment in assessments]
+    if not ids:
+        return context
+    submissions = (
+        db.table("assessment_submissions").select("assessment_id, responses")
+        .eq("student_id", row["user_id"]).in_("assessment_id", ids)
+        .in_("status", ["submitted", "completed"]).execute().data or []
+    )
+    matches = [
+        submission["assessment_id"]
+        for submission in submissions
+        if any(isinstance(response, dict) and response.get("questionIndex") == index
+               and response.get("prompt") == prompt for response in (submission.get("responses") or []))
+    ]
+    return {**context, "assessment_id": matches[0]} if len(matches) == 1 else context
+
+
+def apply_frq_review_override(breakdown: list, context: Any, assessment_id: str) -> bool:
+    """Apply a reviewed 0–4 FRQ score to its uniquely identified assessment question."""
+    if not isinstance(context, dict) or str(context.get("assessment_id") or "") != str(assessment_id):
+        return False
+    review = context.get("frq_review")
+    if not isinstance(review, dict):
+        return False
+    score = review.get("score_override")
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 4:
+        return False
+    index = context.get("question_index")
+    entries = [(item, item.get("breakdown") if isinstance(item.get("breakdown"), dict) else item)
+               for item in breakdown if isinstance(item, dict)]
+    if isinstance(index, int) and not isinstance(index, bool):
+        matches = [question for item, question in entries
+                   if question.get("q_num", item.get("questionIndex")) == index]
+        if not matches and all(question.get("q_num", item.get("questionIndex")) is None
+                               for item, question in entries):
+            matches = [question for _, question in entries
+                       if review.get("topic") and question.get("topic") == review["topic"]]
+    else:
+        matches = [question for _, question in entries if question.get("topic") == review.get("topic")]
+    if len(matches) != 1:
+        return False
+    question = matches[0]
+    maximum = question.get("max_points")
+    if isinstance(maximum, bool) or not isinstance(maximum, (int, float)) or maximum <= 0:
+        return False
+    reviewed_at = review.get("reviewed_at") or ""
+    previous_at = question.get("teacher_override_reviewed_at") or ""
+    if previous_at and reviewed_at and reviewed_at <= previous_at:
+        return False
+    full_credit = score >= 4
+    was_full_credit = question.get("teacher_override_full_credit") is True
+    if full_credit and not was_full_credit:
+        question["teacher_override_original_final_correct"] = question.get("final_correct")
+    elif not full_credit and was_full_credit:
+        original = question.pop("teacher_override_original_final_correct", None)
+        if isinstance(original, bool):
+            question["final_correct"] = original
+        else:
+            question.pop("final_correct", None)
+    question["teacher_override_score"] = score * maximum / 4
+    question["teacher_override_full_credit"] = full_credit
+    question["teacher_override_reviewed_at"] = reviewed_at
+    if full_credit:
+        question["final_correct"] = True
+    return True
+
+
+def _sync_frq_review_submission(db: Client, row: Dict[str, Any], context: Dict[str, Any]) -> None:
+    context = resolve_frq_review_context(db, row, context)
+    assessment_id = context.get("assessment_id")
+    student_id = row.get("user_id")
+    if not assessment_id:
+        return
+    assessments = (
+        db.table("assessments").select("id, class_id, type")
+        .eq("id", assessment_id).eq("class_id", row.get("class_id")).eq("type", "test").execute().data or []
+    )
+    if not assessments or not student_id:
+        raise HTTPException(status_code=409, detail="FRQ review does not identify a test in this class")
+    classes = (
+        db.table("classes").select("id").eq("id", row["class_id"])
+        .eq("teacher_id", row["teacher_id"]).execute().data or []
+    )
+    if not classes:
+        raise HTTPException(status_code=403, detail="Teacher does not own this class")
+    submissions = (
+        db.table("assessment_submissions").select("details")
+        .eq("assessment_id", assessment_id).eq("student_id", student_id)
+        .in_("status", ["submitted", "completed"]).execute().data or []
+    )
+    if not submissions:
+        return
+    details = submissions[0].get("details")
+    breakdown = details.get("question_breakdown") if isinstance(details, dict) else None
+    if not isinstance(breakdown, list) or not apply_frq_review_override(breakdown, context, str(assessment_id)):
+        raise HTTPException(status_code=409, detail="Could not match the FRQ review to a parent question")
+    saved = (
+        db.table("assessment_submissions").update({"details": details})
+        .eq("assessment_id", assessment_id).eq("student_id", student_id)
+        .in_("status", ["submitted", "completed"]).execute()
+    )
+    if not saved.data:
+        raise HTTPException(status_code=409, detail="Could not sync the parent submission")
+    if context["frq_review"]["score_override"] < 4:
+        corrections = (
+            db.table("assessments").select("id").eq("parent_assessment_id", assessment_id)
+            .eq("class_id", row["class_id"]).eq("type", "test_correction").execute().data or []
+        )
+        correction_ids = [item["id"] for item in corrections]
+        if correction_ids:
+            (
+                db.table("assessment_submissions").delete()
+                .in_("assessment_id", correction_ids).eq("student_id", student_id)
+                .eq("details->>auto_exempt", "true").execute()
+            )
 
 
 class AdminFeedbackUpdatePayload(BaseModel):
@@ -340,6 +469,8 @@ async def reply_to_frq_review(
     )
     if not result.data:
         raise HTTPException(status_code=409, detail="This report has already been handled")
+    if payload.score_override is not None:
+        _sync_frq_review_submission(db, row, context)
     return {"ok": True, "status": "reviewed", "reviewed_at": reviewed_at}
 
 

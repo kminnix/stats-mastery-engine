@@ -116,7 +116,8 @@ class FakeQuery:
 class FakeSupabase:
     def __init__(self):
         self.rows = {name: [] for name in (
-            "classes", "enrollments", "assessments", "assessment_submissions", "student_progress", "profiles"
+            "classes", "enrollments", "assessments", "assessment_submissions", "student_progress", "profiles",
+            "feedback_reports",
         )}
         self.rows["class_enrollments"] = self.rows["enrollments"]
         self.rows["profiles"] = [
@@ -353,6 +354,8 @@ def classroom(monkeypatch):
     db = FakeSupabase()
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "classroom-test-key")
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.invalid")
     monkeypatch.setattr(main, "generate_join_code", lambda: "CLASS2")
 
     def scoped(authorization=None):
@@ -369,6 +372,7 @@ def classroom(monkeypatch):
         return guarded
 
     monkeypatch.setattr(main, "get_scoped_supabase", scoped)
+    monkeypatch.setattr(main, "get_service_supabase", lambda: db)
     monkeypatch.setattr(socket.socket, "connect", local_only(connect))
     monkeypatch.setattr(socket.socket, "connect_ex", local_only(connect_ex))
     with TestClient(main.app) as client:
@@ -1002,6 +1006,39 @@ def test_frq_runner_records_score_for_corrections(classroom):
         ("step__ci_prop_z__1", 1), ("frq_ht_prop_1samp", 4),
     ]
     assert [item["guidance_mode"] for item in task["missed_questions"]] == ["walkthrough", "independent"]
+
+
+def test_corrections_load_reviewed_feedback_in_memory(classroom):
+    classroom.complete_parent()
+    correction = classroom.create_correction("separate", "Corrections")
+    classroom.db.table("feedback_reports").insert([
+        {
+            "user_id": "student", "class_id": classroom.class_id, "teacher_id": "teacher",
+            "status": "reviewed", "updated_at": "2026-01-01",
+            "context": {
+                "assessment_id": classroom.parent["id"], "question_index": 1,
+                "frq_review": {"topic": "ci_prop_z", "score_override": 2,
+                               "reviewed_at": "2026-01-01"},
+            },
+        },
+        {
+            "user_id": "student", "class_id": classroom.class_id, "teacher_id": "teacher",
+            "status": "pending_teacher", "updated_at": "2026-01-02",
+            "context": {
+                "assessment_id": classroom.parent["id"], "question_index": 1,
+                "frq_review": {"topic": "ci_prop_z", "score_override": 4,
+                               "reviewed_at": "2026-01-02"},
+            },
+        },
+    ]).execute()
+
+    task = next(item for item in classroom.tasks() if item["assessment_id"] == correction["id"])
+    parent = next(row for row in classroom.db.rows["assessment_submissions"]
+                  if row["assessment_id"] == classroom.parent["id"])
+    question = parent["details"]["question_breakdown"][0]
+    assert question["teacher_override_score"] == 0.5
+    assert question["teacher_override_full_credit"] is False
+    assert [item["source_q"] for item in task["missed_questions"]] == [1]
 
 
 def test_corrections_and_recovery_scores(classroom):

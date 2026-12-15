@@ -1300,6 +1300,8 @@ function captureCurrentQuestionState(existing = {}) {
         completed,
         answer: singleInput?.value || '',
         answerDisabled: Boolean(singleInput?.disabled),
+        frqAttemptsUsed: currentProblem.problem_mode === 'full_frq' ? currentFrqAttemptCount : null,
+        frqMaxAttempts: currentProblem.problem_mode === 'full_frq' ? getFrqMaxAttempts() : null,
         stageInputs: currentQuestionAnswers.slice(),
         stepAttemptStates: currentStepAttemptStates.map(step => ({ ...step })),
         stageStates,
@@ -1957,6 +1959,7 @@ async function startStudentTask(task) {
         problemContextVersion: TASK_PROBLEM_CONTEXT_VERSION,
         defaultNotation: task.default_notation,
         taskId: task.id || task.assessment_id,
+        classId: task.class_id || null,
         taskTitle: task.title || 'Assigned Task',
         taskType,
         frqRetryMode: 'revision',
@@ -2085,6 +2088,7 @@ async function startStudentTask(task) {
                     isVerifying: false,
                     examCompleted: false,
                     defaultNotation: task.default_notation,
+                    classId: task.class_id || null,
                     isPreview: task.status === 'preview',
                     teacher_revision: Number(chosen.teacher_revision || 0),
                     teacher_question_overrides: chosen.teacher_question_overrides || {},
@@ -2816,27 +2820,42 @@ function buildQuestionBreakdown(questionIndex, points, steps, totalSteps) {
     const topic = question.topic || '';
     const title = block?.title || getTopicEntry(topic)?.title ||
         LEGACY_TOPIC_TITLES[topic] || topic || 'Question';
+    const problemSteps = problem?.steps || [];
+    const exhaustedIncorrectSteps = problemSteps
+        .map((step, index) => ({ step, state: steps[index], index }))
+        .filter(({ state }) => !state?.earnedCredit && (
+            !state || !state.attemptsUsed || state.resolved ||
+            state.attemptsUsed >= state.maxAttempts
+        ))
+        .map(({ step, index }) => ({
+            step_index: index + 1,
+            step_label: step.label || `Step ${index + 1}`,
+            step_topic: `step__${topic}__${index + 1}`
+        }));
+    const finalCorrect = problemSteps.length
+        ? problemSteps.every((_, index) => steps[index]?.earnedCredit === true)
+        : steps.length > 0 && steps.every(step => step.earnedCredit === true);
+    const correctionEligible = problemSteps.length
+        ? exhaustedIncorrectSteps.length > 0
+        : !finalCorrect && (!steps.length || steps.some(step =>
+            !step.attemptsUsed || step.resolved || step.attemptsUsed >= (step.maxAttempts || 1)));
     return {
         q_num: questionIndex,
         topic,
         block_id: question.blockId || null,
         title,
         mode: question.mode || (question.allow_hints ? 'all_hints' : 'no_hints'),
-        attempts_used: totalSteps === null ? null : totalSteps
+        attempts_used: totalSteps === null ? steps.reduce((sum, step) => sum + (step.attemptsUsed || 0), 0) : totalSteps
             ? steps.reduce((sum, step) => sum + (step.attemptsUsed || 0), 0)
             : (points === 0 && !steps.length ? 0 : 1),
         points_earned: points,
         max_points: 1,
         steps_first_try: totalSteps === null ? null : steps.filter(step => step.firstAttemptCorrect).length,
         total_steps: totalSteps,
-        missed_steps: (problem?.steps || [])
-            .map((step, index) => ({ step, state: steps[index], index }))
-            .filter(({ state }) => !state || state.firstAttemptCorrect !== true)
-            .map(({ step, index }) => ({
-                step_index: index + 1,
-                step_label: step.label || `Step ${index + 1}`,
-                step_topic: `step__${topic}__${index + 1}`
-            }))
+        final_correct: finalCorrect,
+        correction_eligible: correctionEligible,
+        exhausted_incorrect_steps: exhaustedIncorrectSteps,
+        missed_steps: exhaustedIncorrectSteps
     };
 }
 
@@ -2846,18 +2865,23 @@ async function completeStudentTask() {
     stopAssessmentTimer(true);
     closeAssessmentSubmitConfirmModal();
     if (activeTaskState.taskType === 'test') {
+        captureTaskQuestionState();
         const answeredQuestions = new Set(activeTaskState.responses.map(response => response.questionIndex));
         for (let questionIndex = 1; questionIndex <= activeTaskState.totalQuestions; questionIndex += 1) {
             if (!answeredQuestions.has(questionIndex)) {
+                const questionState = activeTaskState.questionsState[questionIndex - 1];
+                const steps = questionState?.problem?.problem_mode === 'full_frq'
+                    ? [{ attemptsUsed: questionState.frqAttemptsUsed || 0,
+                        maxAttempts: questionState.frqMaxAttempts || 2, earnedCredit: false }]
+                    : questionState?.stepAttemptStates || [];
                 activeTaskState.responses.push({
                     questionIndex,
                     correct: false,
                     answer: null,
                     skipped: true,
                     breakdown: {
-                        ...buildQuestionBreakdown(questionIndex, 0, [],
-                            activeTaskState.questionsState[questionIndex - 1]?.problem?.steps?.length ?? null),
-                        attempts_used: 0
+                        ...buildQuestionBreakdown(questionIndex, 0, steps,
+                            questionState?.problem?.steps?.length ?? null)
                     }
                 });
             }
@@ -2890,11 +2914,28 @@ async function completeStudentTask() {
                     assessment_id: activeTaskState.taskId,
                     score,
                     responses: activeTaskState.responses,
-                    details: { question_breakdown: activeTaskState.responses.map(item =>
-                        item.breakdown || buildQuestionBreakdown(
-                            item.questionIndex, item.score ?? (item.correct ? 1 : 0), [], null
-                        )
-                    ) },
+                    details: { question_breakdown: activeTaskState.responses.map(item => {
+                        const breakdown = item.breakdown || buildQuestionBreakdown(
+                            item.questionIndex, item.score ?? (item.correct ? 1 : 0),
+                            [{ attemptsUsed: 1, earnedCredit: item.correct === true }], null
+                        );
+                        if (typeof breakdown.final_correct === 'boolean' &&
+                            Array.isArray(breakdown.exhausted_incorrect_steps)) return breakdown;
+                        const saved = activeTaskState.questionsState[item.questionIndex - 1];
+                        if (saved?.problem?.steps?.length && saved.stepAttemptStates?.length) {
+                            const final = buildQuestionBreakdown(
+                                item.questionIndex, breakdown.points_earned, saved.stepAttemptStates,
+                                saved.problem.steps.length
+                            );
+                            return { ...breakdown, final_correct: final.final_correct,
+                                correction_eligible: final.correction_eligible,
+                                exhausted_incorrect_steps: final.exhausted_incorrect_steps,
+                                missed_steps: final.missed_steps };
+                        }
+                        const missed = item.correct === true ? [] : (breakdown.missed_steps || []);
+                        return { ...breakdown, final_correct: item.correct === true,
+                            exhausted_incorrect_steps: missed, missed_steps: missed };
+                    }) },
                     reset_version: activeTaskState.resetVersion
                 })
             });
@@ -4997,7 +5038,9 @@ function updateFrqGuidance() {
 
 function renderFullFrqUI(container) {
     if (!pendingActiveSessionRestore) {
-        currentFrqAttemptCount = 0;
+        currentFrqAttemptCount = activeTaskState.active
+            ? (activeTaskState.questionsState[activeTaskState.currentIndex - 1]?.frqAttemptsUsed || 0)
+            : 0;
         currentFrqEvaluation = null;
     }
     container.classList.add('full-frq-workspace');
@@ -5181,6 +5224,7 @@ async function submitFrqReviewRequest(button) {
                 context: {
                     topic_id: snapshot.topic,
                     mode: 'full_frq',
+                    assessment_id: activeTaskState.active ? activeTaskState.taskId : null,
                     question_index: activeTaskState.active ? activeTaskState.currentIndex : null,
                     class_id: activeTaskState.classId || activeTaskState.class_id ||
                         activeTaskState.currentBlock?.class_id || '',
@@ -5371,6 +5415,9 @@ async function submitFullFrqResponse() {
                     attempts_used: currentFrqAttemptCount,
                     points_earned: earned,
                     max_points: 1,
+                    final_correct: Boolean(result.passed),
+                    correction_eligible: !result.passed,
+                    exhausted_incorrect_steps: [],
                     missed_steps: [],
                     sections: result.sections
                 },
@@ -7140,7 +7187,9 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
         breakdown: buildQuestionBreakdown(
             activeTaskState.currentIndex,
             questionScore,
-            currentProblem.steps?.length ? currentStepAttemptStates : [{ attemptsUsed: 1, firstAttemptCorrect: Boolean(isSuccess) }],
+            currentProblem.steps?.length ? currentStepAttemptStates : [{
+                attemptsUsed: 1, firstAttemptCorrect: Boolean(isSuccess), earnedCredit: Boolean(isSuccess)
+            }],
             currentProblem.steps?.length || 1
         ),
         blockId: completedQuestion?.blockId || null,

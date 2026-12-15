@@ -83,7 +83,9 @@ from app.routes.coach import (
     router as coach_router,
 )
 from app.routes.feedback import (
+    apply_frq_review_override,
     get_service_supabase,
+    resolve_frq_review_context,
     router as feedback_router,
     verify_creator_access,
 )
@@ -1362,7 +1364,13 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
     if not 0 <= req.score <= 100 or not isinstance(req.details.get("question_breakdown"), list):
         raise HTTPException(status_code=422, detail="Invalid score or question breakdown")
     breakdown = req.details["question_breakdown"]
-    if any(not isinstance(item, dict) or not isinstance(item.get("missed_steps", []), list) for item in breakdown):
+    if any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("missed_steps", []), list)
+        or not isinstance(item.get("exhausted_incorrect_steps", []), list)
+        or any(key.startswith("teacher_override_") for key in item)
+        for item in breakdown
+    ):
         raise HTTPException(status_code=422, detail="Invalid missed-step breakdown")
 
     final_score = req.score
@@ -3352,6 +3360,7 @@ def _get_student_tasks(db: Client, student_id: str):
             if parent_sub is not None and parent_sub.get("status") not in ("submitted", "completed"):
                 parent_sub = None
             task["parent_submission_missing"] = parent_sub is None
+            task["awaiting_parent_submission"] = parent_sub is None
             task["missed_questions"] = []
             task["perfect_on_parent"] = False
             if parent_sub is not None:
@@ -3359,12 +3368,47 @@ def _get_student_tasks(db: Client, student_id: str):
                 breakdown = details.get("question_breakdown") if isinstance(details, dict) else None
                 if not isinstance(breakdown, list):
                     breakdown = parent_sub.get("responses")
+                if isinstance(breakdown, list) and SUPABASE_URL and os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
+                    service_db = get_service_supabase()
+                    reports = (
+                        service_db.table("feedback_reports").select("context, class_id, teacher_id")
+                        .eq("user_id", student_id).eq("class_id", a["class_id"])
+                        .eq("status", "reviewed").order("updated_at").execute().data or []
+                    )
+                    teacher_id = class_map.get(a["class_id"], {}).get("teacher_id")
+                    updated = False
+                    for report in reports:
+                        if report.get("teacher_id") != teacher_id:
+                            continue
+                        context = resolve_frq_review_context(
+                            service_db, {**report, "user_id": student_id}, report.get("context")
+                        )
+                        updated = apply_frq_review_override(
+                            breakdown, context, parent_id
+                        ) or updated
+                    if updated:
+                        if not isinstance(details, dict):
+                            details = {}
+                        if not isinstance(details.get("question_breakdown"), list):
+                            details["question_breakdown"] = breakdown
+                        saved = (
+                            service_db.table("assessment_submissions").update({"details": details})
+                            .eq("assessment_id", parent_id).eq("student_id", student_id)
+                            .in_("status", ["submitted", "completed"]).execute()
+                        )
+                        if not saved.data:
+                            raise HTTPException(status_code=409, detail="Could not sync FRQ review with the parent submission")
                 if (not isinstance(breakdown, list) or not breakdown) and parent_sub.get("score") != 100:
                     task["correction_error"] = "The original submission has no question breakdown. Contact your teacher."
                 else:
                     missed = []
                     config = a.get("config") or {}
                     scope = config.get("corrections_scope", "missed_steps")
+                    responses = parent_sub.get("responses")
+                    responses_by_number = {
+                        item["questionIndex"]: item for item in responses
+                        if isinstance(item, dict) and isinstance(item.get("questionIndex"), int)
+                    } if isinstance(responses, list) else {}
                     if scope not in ("missed_steps", "full_questions"):
                         task["correction_error"] = "This correction has an invalid scope. Contact your teacher."
                     for response in breakdown or []:
@@ -3374,12 +3418,29 @@ def _get_student_tasks(db: Client, student_id: str):
                         question = response.get("breakdown") if isinstance(response.get("breakdown"), dict) else response
                         earned, maximum = question.get("points_earned"), question.get("max_points")
                         correct = False if response.get("correct") is False else question.get("correct", response.get("correct"))
-                        missed_steps = question.get("missed_steps", [])
+                        original_response = responses_by_number.get(question.get("q_num"), {})
+                        if correct is None and isinstance(original_response.get("correct"), bool):
+                            correct = original_response["correct"]
+                        override = question.get("teacher_override_score")
+                        if question.get("teacher_override_full_credit") is True or (
+                            isinstance(override, (int, float)) and not isinstance(override, bool)
+                            and isinstance(maximum, (int, float)) and not isinstance(maximum, bool)
+                            and override >= maximum
+                        ):
+                            continue
+                        if question.get("correction_eligible") is False:
+                            continue
+                        missed_steps = question.get("exhausted_incorrect_steps", question.get("missed_steps", []))
                         if not isinstance(missed_steps, list):
                             task["correction_error"] = "The original submission has an invalid step breakdown. Contact your teacher."
                             break
-                        if isinstance(earned, (int, float)) and isinstance(maximum, (int, float)):
-                            is_missed = earned < maximum or correct is False or bool(missed_steps)
+                        final_correct = question.get("final_correct")
+                        if isinstance(final_correct, bool):
+                            is_missed = not final_correct or (scope == "missed_steps" and bool(missed_steps))
+                        elif isinstance(earned, (int, float)) and isinstance(maximum, (int, float)):
+                            is_missed = earned == 0 or correct is False or (
+                                correct is not True and (earned < maximum or bool(missed_steps))
+                            )
                         elif isinstance(correct, bool):
                             is_missed = correct is False or bool(missed_steps)
                         else:
@@ -3429,9 +3490,7 @@ def _get_student_tasks(db: Client, student_id: str):
                                 })
                     if "correction_error" not in task:
                         task["missed_questions"] = missed
-                        task["perfect_on_parent"] = not missed and (
-                            bool(breakdown) or parent_sub.get("score") == 100
-                        )
+                        task["perfect_on_parent"] = not missed
                         if task["perfect_on_parent"] and sub is None:
                             exempt = db.rpc("auto_exempt_correction", {
                                 "p_assessment_id": a["id"], "p_student_id": student_id,
