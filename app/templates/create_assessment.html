@@ -256,6 +256,20 @@
             <label for="test-access-code">Assessment Access Code (PIN)</label>
             <input id="test-access-code" type="text" maxlength="200" autocomplete="off" placeholder="Leave blank for no PIN, or e.g. FINAL1">
         </div>
+        <fieldset id="test-security-fields" style="display: none; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px;">
+            <legend style="font-weight: 700;">Test Security &amp; Proctoring</legend>
+            <div class="meta-field">
+                <label for="test-tab-leave-action">Tab Leave Behavior</label>
+                <select id="test-tab-leave-action">
+                    <option value="log_only">Log Tab Switches Only (Require password on refresh/exit)</option>
+                    <option value="lock_screen">Lock Screen on Tab Leave (Immediate password re-entry + log)</option>
+                </select>
+            </div>
+            <label style="display: flex; gap: 8px; align-items: center;">
+                <input type="checkbox" id="test-disable-prompt-copy">
+                Disable copy/paste on question prompts (keeps copy/paste enabled in Calculator &amp; Data Tables)
+            </label>
+        </fieldset>
         <div class="meta-field" id="test-time-limit-field" style="display: none;">
             <label for="test-time-limit">Time Limit (Minutes, Optional)</label>
             <input id="test-time-limit" type="number" min="1" max="480" step="1" autocomplete="off" placeholder="Untimed (e.g. 45)">

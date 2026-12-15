@@ -479,7 +479,10 @@
             const status = task.status || 'not_started';
             const statusBadge = document.createElement('span');
             statusBadge.className = `status-badge status-${status}`;
-            if (status === 'submitted' && task.score !== null && task.score !== undefined) {
+            const submittedTest = type === 'test' && (status === 'submitted' || task.already_submitted === true);
+            if (submittedTest) {
+                statusBadge.textContent = '🔒 Test Submitted';
+            } else if (status === 'submitted' && task.score !== null && task.score !== undefined) {
                 statusBadge.textContent = `Submitted · ${task.score}%`;
             } else if (status === 'in_progress') {
                 statusBadge.style.cssText = 'background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;';
@@ -499,6 +502,10 @@
                     : status === 'in_progress'
                         ? 'Resume'
                         : 'Continue';
+            if (submittedTest) {
+                button.textContent = '🔒 Test Submitted';
+                button.disabled = true;
+            }
             if (type === 'test_correction' && (task.perfect_on_parent || task.parent_submission_missing || task.correction_error)) {
                 button.disabled = true;
                 if (task.parent_submission_missing) metadata.textContent += ' • Submit the original assessment first.';

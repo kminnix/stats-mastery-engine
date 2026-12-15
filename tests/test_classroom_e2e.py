@@ -118,6 +118,7 @@ class FakeSupabase:
         self.rows = {name: [] for name in (
             "classes", "enrollments", "assessments", "assessment_submissions", "student_progress", "profiles",
             "feedback_reports",
+            "test_access_unlocks",
         )}
         self.rows["class_enrollments"] = self.rows["enrollments"]
         self.rows["profiles"] = [
@@ -159,9 +160,16 @@ class FakeSupabase:
                     config = assessment.get("config") or {}
                     protected = assessment["type"] == "test" and bool(config.get("access_code"))
                     unlocked = (assessment["id"], self.token) in self.unlocked
+                    already_submitted = any(
+                        row["assessment_id"] == assessment["id"]
+                        and row["student_id"] == self.token
+                        and row.get("status") == "submitted"
+                        for row in self.rows["assessment_submissions"]
+                    )
                     safe_config = {key: value for key, value in config.items() if key != "access_code"}
                     result.append({**deepcopy(assessment), "config": safe_config if not protected or unlocked else {},
-                                   "requires_access_code": protected, "access_unlocked": protected and unlocked})
+                                   "requires_access_code": protected, "access_unlocked": protected and unlocked,
+                                   "already_submitted": already_submitted})
                 return SimpleNamespace(data=result)
             if name == "unlock_test_access":
                 task = next((row for row in self.rows["assessments"]
@@ -170,12 +178,47 @@ class FakeSupabase:
                                      for e in self.rows["enrollments"])), None)
                 if task is None:
                     return SimpleNamespace(data="not_found")
+                if any(row["assessment_id"] == task["id"] and row["student_id"] == self.token
+                       and row.get("status") == "submitted"
+                       for row in self.rows["assessment_submissions"]):
+                    return SimpleNamespace(data={"status": "already_submitted"})
                 code = (task.get("config") or {}).get("access_code")
                 if task["type"] == "test" and code:
                     if code.strip().upper() != params["p_access_code"].strip().upper():
                         return SimpleNamespace(data="incorrect")
                     self.unlocked.add((task["id"], self.token))
+                    token = f"launch-{len(self.rows['test_access_unlocks']) + 1}"
+                    self.rows["test_access_unlocks"] = [
+                        row for row in self.rows["test_access_unlocks"]
+                        if not (row["assessment_id"] == task["id"] and row["student_id"] == self.token)
+                    ]
+                    self.rows["test_access_unlocks"].append({
+                        "assessment_id": task["id"],
+                        "student_id": self.token,
+                        "session_id": "fake-session",
+                        "active_launch_token": token,
+                    })
+                    return SimpleNamespace(data={"status": "unlocked", "launch_token": token})
                 return SimpleNamespace(data="unlocked")
+            if name == "reset_student_assessment_attempt":
+                self.rows["assessment_submissions"] = [
+                    row for row in self.rows["assessment_submissions"]
+                    if not (row["assessment_id"] == params["p_assessment_id"]
+                            and row["student_id"] == params["p_student_id"])
+                ]
+                self.rows["test_access_unlocks"] = [
+                    row for row in self.rows["test_access_unlocks"]
+                    if not (row["assessment_id"] == params["p_assessment_id"]
+                            and row["student_id"] == params["p_student_id"])
+                ]
+                return SimpleNamespace(data={"status": "reset"})
+            if name == "regenerate_student_unanswered_questions":
+                self.rows["test_access_unlocks"] = [
+                    row for row in self.rows["test_access_unlocks"]
+                    if not (row["assessment_id"] == params["p_assessment_id"]
+                            and row["student_id"] == params["p_student_id"])
+                ]
+                return SimpleNamespace(data={"status": "regenerated", "regen_nonce": 1})
             if name == "submit_assessment_with_details":
                 details = deepcopy(params["p_details"])
                 details["question_breakdown"] = [
@@ -487,11 +530,87 @@ def test_test_access_code_hides_config_until_unlock(classroom):
     assert classroom.client.post(url, headers=classroom.student, json={
         "access_code": " final1 ", "student_id": "someone-else",
     }).status_code == 403
-    assert classroom.client.post(url, headers=classroom.student, json={"access_code": " final1 "}).json() == {"unlocked": True}
+    unlocked = classroom.client.post(url, headers=classroom.student, json={"access_code": " final1 "}).json()
+    assert unlocked["unlocked"] is True
+    assert unlocked["launch_token"]
     task = classroom.tasks()[0]
     assert task["access_unlocked"] is True
     assert task["config"]["blocks"] == classroom.blocks
     assert "access_code" not in task["config"]
+
+
+def test_submitted_test_lockout_reset_and_launch_token_invalidation(classroom):
+    classroom.create_parent()
+    assessment_id = classroom.parent["id"]
+    classroom.client.put(
+        f"/api/teacher/assessments/{assessment_id}", headers=classroom.teacher,
+        json={"class_id": classroom.class_id, "title": "Pinned test", "type": "test",
+              "config": {"blocks": classroom.blocks, "access_code": "FINAL"}},
+    )
+    unlock = f"/api/student/tasks/{assessment_id}/unlock"
+    first = classroom.client.post(unlock, headers=classroom.student, json={"access_code": "final"})
+    assert first.status_code == 200
+    first_token = first.json()["launch_token"]
+    second = classroom.client.post(unlock, headers=classroom.student, json={"access_code": "final"})
+    assert second.status_code == 200
+    assert second.json()["launch_token"] != first_token
+    stale_headers = {**classroom.student, "X-Exam-Launch-Token": first_token}
+    stale = classroom.client.get(
+        f"/api/student/assessments/{assessment_id}/draft",
+        headers=stale_headers,
+    )
+    assert stale.status_code == 409
+
+    submitted = classroom.client.post(
+        "/api/student/submissions",
+        headers={**classroom.student, "X-Exam-Launch-Token": second.json()["launch_token"]},
+        json={
+            "assessment_id": assessment_id,
+            "score": 90,
+            "responses": [],
+            "details": {"question_breakdown": [{
+                "q_num": 1, "topic": "eda_mean_sd", "attempts_used": 1,
+                "points_earned": 0.9, "max_points": 1, "missed_steps": [],
+            }]},
+        },
+    )
+    assert submitted.status_code == 200
+    blocked = classroom.client.post(unlock, headers=classroom.student, json={"access_code": "final"})
+    assert blocked.status_code == 403
+    reset = classroom.client.post(
+        f"/api/teacher/assessments/{assessment_id}/students/student/reset",
+        headers=classroom.teacher,
+    )
+    assert reset.status_code == 200
+    allowed = classroom.client.post(unlock, headers=classroom.student, json={"access_code": "final"})
+    assert allowed.status_code == 200
+
+
+def test_test_answer_keys_stripped_and_unanswered_regeneration(classroom):
+    classroom.create_parent()
+    assessment_id = classroom.parent["id"]
+    problem = {
+        "prompt": "Solve",
+        "expected_answers": ["42"],
+        "solution": "42",
+        "exemplar": "answer",
+        "tolerance": 0.1,
+        "steps": [{"prompt": "Step", "expected_answers": ["42"], "solution": "42"}],
+    }
+    safe = main.sanitize_problem_for_student_test(problem)
+    assert "expected_answers" not in safe
+    assert "solution" not in safe
+    assert "exemplar" not in safe
+    assert "tolerance" not in safe
+    assert "expected_answers" not in safe["steps"][0]
+
+    regen = classroom.client.post(
+        f"/api/teacher/assessments/{assessment_id}/students/student/regenerate-unanswered",
+        headers=classroom.teacher,
+    )
+    assert regen.status_code == 200
+    assert regen.json()["status"] in ("regenerated", "reset")
+    assert "regen_nonce" in regen.json()
 
 
 def test_unprotected_test_unlock(classroom):
@@ -990,6 +1109,8 @@ def test_frq_runner_records_score_for_corrections(classroom):
     assert "blockState.completedCount += 1" in handler
 
     classroom.complete_parent()
+    classroom.request("POST", f"/api/teacher/assessments/{classroom.parent['id']}/students/student/reset",
+                      headers=classroom.teacher)
     breakdown = deepcopy(classroom.breakdown)
     breakdown[3]["points_earned"] = 0.75
     classroom.submit(classroom.parent["id"], 90, breakdown)
@@ -1069,6 +1190,8 @@ def test_corrections_and_recovery_scores(classroom):
 
 def test_perfect_parent_is_exempt_from_corrections(classroom):
     classroom.complete_parent()
+    classroom.request("POST", f"/api/teacher/assessments/{classroom.parent['id']}/students/student/reset",
+                      headers=classroom.teacher)
     perfect = deepcopy(classroom.breakdown)
     perfect[0].update({"points_earned": 1, "steps_first_try": perfect[0]["total_steps"], "missed_steps": []})
     classroom.submit(classroom.parent["id"], 100, perfect)

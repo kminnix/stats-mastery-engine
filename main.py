@@ -210,6 +210,61 @@ def verify_teacher_class_access(db: Client, class_id: str, teacher_id: str) -> N
     if not result.data:
         raise HTTPException(status_code=403, detail="Forbidden: Class access denied")
 
+
+def _verify_test_submission_lock(db: Client, user: Any, task: Dict[str, Any], assessment_id: str) -> None:
+    if task.get("type") != "test":
+        return
+    existing = (
+        db.table("assessment_submissions")
+        .select("status")
+        .eq("assessment_id", assessment_id)
+        .eq("student_id", user.id)
+        .execute()
+    )
+    if any(row.get("status") == "submitted" for row in (existing.data or [])):
+        raise HTTPException(status_code=403, detail="This test has already been submitted and is locked.")
+
+
+def _verify_test_launch_token(
+    db: Client,
+    user: Any,
+    task: Dict[str, Any],
+    assessment_id: str,
+    launch_token: Optional[str],
+) -> None:
+    config = task.get("config") or {}
+    if task.get("type") != "test" or not str(config.get("access_code") or "").strip():
+        return
+    if not launch_token:
+        raise HTTPException(
+            status_code=409,
+            detail="This test is active in another tab or window. Re-enter the test password to resume here.",
+        )
+    try:
+        unlock = (
+            db.table("test_access_unlocks")
+            .select("active_launch_token")
+            .eq("assessment_id", assessment_id)
+            .eq("student_id", user.id)
+            .execute()
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=409,
+            detail="This test is active in another tab or window. Re-enter the test password to resume here.",
+        )
+    active_tokens = {
+        str(row.get("active_launch_token"))
+        for row in (unlock.data or [])
+        if row.get("active_launch_token")
+    }
+    if launch_token not in active_tokens:
+        raise HTTPException(
+            status_code=409,
+            detail="This test is active in another tab or window. Re-enter the test password to resume here.",
+        )
+
+
 def verify_student_session(authorization: Optional[str]) -> tuple[Client, Any]:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -1336,7 +1391,11 @@ async def get_assessment_submissions(assessment_id: str, authorization: Optional
     ]
 
 @app.post("/api/student/submissions")
-async def submit_student_assessment(req: StudentSubmissionRequest, authorization: Optional[str] = Header(None)):
+async def submit_student_assessment(
+    req: StudentSubmissionRequest,
+    authorization: Optional[str] = Header(None),
+    launch_token: Optional[str] = Header(None, alias="X-Exam-Launch-Token"),
+):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Authentication required")
     token = authorization[len("Bearer "):].strip()
@@ -1356,6 +1415,8 @@ async def submit_student_assessment(req: StudentSubmissionRequest, authorization
             raise HTTPException(status_code=403, detail="Test access code required to submit.")
         raise HTTPException(status_code=404, detail="Assessment not found or inactive")
     task = assessment.data[0]
+    _verify_test_submission_lock(db, user, task, req.assessment_id)
+    _verify_test_launch_token(db, user, task, req.assessment_id, launch_token)
     enrollment = db.table("enrollments").select("class_id").eq("class_id", task["class_id"]).eq("student_id", user.id).execute()
     if not enrollment.data:
         raise HTTPException(status_code=403, detail="Assessment is not assigned to this student")
@@ -1893,6 +1954,7 @@ def _verify_student_draft_access(db: Client, user: Any, assessment_id: str) -> D
     enrollment = db.table("enrollments").select("class_id").eq("class_id", task["class_id"]).eq("student_id", user.id).execute()
     if not enrollment.data:
         raise HTTPException(status_code=403, detail="Assessment is not assigned to this student")
+    _verify_test_submission_lock(db, user, task, assessment_id)
     return task
 
 
@@ -1909,9 +1971,14 @@ def _get_class_default_notation(db: Client, class_id: Optional[str]) -> str:
 
 
 @app.get("/api/student/assessments/{assessment_id}/draft")
-async def get_student_assessment_draft(assessment_id: str, authorization: Optional[str] = Header(None)):
+async def get_student_assessment_draft(
+    assessment_id: str,
+    authorization: Optional[str] = Header(None),
+    launch_token: Optional[str] = Header(None, alias="X-Exam-Launch-Token"),
+):
     db, user = verify_student_session(authorization)
     task = _verify_student_draft_access(db, user, assessment_id)
+    _verify_test_launch_token(db, user, task, assessment_id, launch_token)
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     try:
         res = (
@@ -1944,10 +2011,12 @@ async def lock_student_assessment_questions(
     assessment_id: str,
     req: AssessmentLockQuestionsRequest,
     authorization: Optional[str] = Header(None),
+    launch_token: Optional[str] = Header(None, alias="X-Exam-Launch-Token"),
 ):
     """Generates and permanently locks all questions for a student's assessment attempt on the server."""
     db, user = verify_student_session(authorization)
     task = _verify_student_draft_access(db, user, assessment_id)
+    _verify_test_launch_token(db, user, task, assessment_id, launch_token)
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     if current_reset_version != req.reset_version:
         raise HTTPException(status_code=409, detail="This assessment was reset. Reload it before continuing.")
@@ -2220,10 +2289,12 @@ async def grade_student_assessment_question(
     assessment_id: str,
     req: AssessmentGradeRequest,
     authorization: Optional[str] = Header(None),
+    launch_token: Optional[str] = Header(None, alias="X-Exam-Launch-Token"),
 ):
     """Grades a student's Assessment submission on the server against the locked problem without exposing answer keys."""
     db, user = verify_student_session(authorization)
     task = _verify_student_draft_access(db, user, assessment_id)
+    _verify_test_launch_token(db, user, task, assessment_id, launch_token)
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     if current_reset_version != req.reset_version:
         raise HTTPException(status_code=409, detail="This assessment was reset. Reload it before continuing.")
@@ -3155,6 +3226,65 @@ async def teacher_reopen_student_assessment(
         "student_id": student_id,
     }
 
+
+@app.post("/api/teacher/assessments/{assessment_id}/students/{student_id}/reset")
+async def teacher_reset_student_assessment_attempt(
+    assessment_id: str,
+    student_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
+    if task.get("type") != "test":
+        raise HTTPException(status_code=400, detail="Student attempt reset is available for tests only.")
+    try:
+        result = db.rpc("reset_student_assessment_attempt", {
+            "p_assessment_id": assessment_id,
+            "p_student_id": student_id,
+        }).execute()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not reset student attempt: {exc}") from exc
+    return result.data if isinstance(result.data, dict) else {
+        "status": "reset",
+        "assessment_id": assessment_id,
+        "student_id": student_id,
+    }
+
+
+@app.post("/api/teacher/assessments/{assessment_id}/students/{student_id}/regenerate-unanswered")
+async def teacher_regenerate_student_unanswered_questions(
+    assessment_id: str,
+    student_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    access = verify_teacher_access(authorization)
+    db = get_scoped_supabase(authorization)
+    task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
+    if task.get("type") != "test":
+        raise HTTPException(status_code=400, detail="Question regeneration is available for tests only.")
+    try:
+        result = db.rpc("regenerate_student_unanswered_questions", {
+            "p_assessment_id": assessment_id,
+            "p_student_id": student_id,
+        }).execute()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not regenerate unanswered questions: {exc}") from exc
+    try:
+        draft_res = db.table("assessment_drafts").select("state").eq("assessment_id", assessment_id).eq("student_id", student_id).execute()
+        if draft_res.data:
+            state = deepcopy(draft_res.data[0].get("state") or {})
+            state["regen_nonce"] = int(state.get("regen_nonce") or 0) + 1
+            db.table("assessment_drafts").update({"state": state}).eq("assessment_id", assessment_id).eq("student_id", student_id).execute()
+    except Exception as exc:
+        if not _is_missing_draft_table_error(exc):
+            logger.warning("Could not mark unanswered question regeneration in draft: %s", exc)
+    return result.data if isinstance(result.data, dict) else {
+        "status": "regenerated",
+        "assessment_id": assessment_id,
+        "student_id": student_id,
+    }
+
 def correction_step_topic(topic: str, step: Any) -> Optional[str]:
     if topic in SINGLE_STEP_TOPICS:
         return topic
@@ -3191,19 +3321,41 @@ async def unlock_student_test(
     db, user = verify_student_session(authorization)
     if req.student_id is not None and req.student_id != user.id:
         raise HTTPException(status_code=403, detail="Student ID mismatch")
+    assessment = (
+        db.table("assessments")
+        .select("id, class_id, config, is_active, type")
+        .eq("id", assessment_id)
+        .execute()
+    )
+    task = assessment.data[0] if assessment.data else None
+    if not task or not task.get("is_active"):
+        raise HTTPException(status_code=404, detail="Assessment not found or inactive")
+    _verify_test_submission_lock(db, user, task, assessment_id)
     result = db.rpc("unlock_test_access", {
         "p_assessment_id": assessment_id,
         "p_access_code": req.access_code.strip().upper(),
     }).execute()
-    if result.data == "incorrect":
+    payload = result.data
+    if isinstance(payload, dict):
+        status = payload.get("status")
+        launch_token = payload.get("launch_token")
+    else:
+        status = payload
+        launch_token = None
+    if status == "already_submitted":
+        raise HTTPException(status_code=403, detail="This test has already been submitted and is locked.")
+    if status == "incorrect":
         raise HTTPException(status_code=403, detail="Incorrect test access code. Check with your teacher.")
-    if result.data == "rate_limited":
+    if status == "rate_limited":
         raise HTTPException(status_code=429, detail="Too many attempts. Try again in five minutes.")
-    if result.data == "not_found":
+    if status == "not_found":
         raise HTTPException(status_code=404, detail="Assessment not found or not assigned to this student.")
-    if result.data != "unlocked":
+    if status != "unlocked":
         raise HTTPException(status_code=500, detail="Could not verify the test access code.")
-    return {"unlocked": True}
+    out = {"unlocked": True}
+    if launch_token:
+        out["launch_token"] = launch_token
+    return out
 
 
 @app.get("/api/student/frq-reviews")
@@ -3347,6 +3499,7 @@ def _get_student_tasks(db: Client, student_id: str):
             "config": student_config,
             "requires_access_code": a["requires_access_code"],
             "access_unlocked": a["access_unlocked"],
+            "already_submitted": bool(a.get("already_submitted")),
             "parent_assessment_id": a.get("parent_assessment_id"),
             "status": status,
             "score": score,

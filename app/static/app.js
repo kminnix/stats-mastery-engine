@@ -139,9 +139,12 @@ let currentSession = null;
 let supabaseClient = null;
 const unlockedTestIds = new Set();
 let pendingTestUnlock = null;
+window._activeExamLaunchTokens = window._activeExamLaunchTokens || {};
 window.currentUserRole = 'student';
 let activeTaskState = {
     active: false,
+    tabSwitches: 0,
+    tabSwitchLog: [],
     taskId: null,
     taskTitle: '',
     taskType: 'assignment',
@@ -1011,7 +1014,8 @@ async function gradeAssessmentOnServer(payload) {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${currentSession.access_token}`
+                Authorization: `Bearer ${currentSession.access_token}`,
+                'X-Exam-Launch-Token': window._activeExamLaunchTokens[String(activeTaskState.taskId)] || ''
             },
             body: JSON.stringify({
                 question_index: activeTaskState.currentIndex,
@@ -1683,6 +1687,9 @@ async function submitTestPin(event) {
         const result = await response.json();
         if (!response.ok) throw new Error(result.detail || `Could not unlock assessment (${response.status}).`);
         if (result.unlocked !== true) throw new Error('The assessment could not be unlocked.');
+        if (result.launch_token) {
+            window._activeExamLaunchTokens[String(pending.task.assessment_id)] = result.launch_token;
+        }
         if (pendingTestUnlock !== pending || currentUser?.id !== pending.userId) return;
         const task = await fetchAssignedTask(pending.task.assessment_id);
         if (pendingTestUnlock !== pending || currentUser?.id !== pending.userId) return;
@@ -1753,6 +1760,20 @@ function computeBlockScoreFraction(blockState) {
     return Math.max(0, Math.min(1, earned / count));
 }
 
+function applyTestPromptCopyPolicy(taskConfig) {
+    const prompt = document.getElementById('problem-prompt');
+    if (!prompt) return;
+    const disabled = Boolean(taskConfig?.disable_prompt_copy);
+    prompt.style.userSelect = disabled ? 'none' : '';
+    if (prompt.dataset.testCopyPolicyBound === 'true') return;
+    prompt.dataset.testCopyPolicyBound = 'true';
+    ['copy', 'cut', 'contextmenu'].forEach(eventName => {
+        prompt.addEventListener(eventName, event => {
+            if (prompt.style.userSelect === 'none') event.preventDefault();
+        });
+    });
+}
+
 function computeAssignmentProgress(taskState) {
     const blocks = taskState?.blockStates;
     if (!Array.isArray(blocks) || !blocks.length) {
@@ -1788,6 +1809,10 @@ async function startStudentTask(task) {
     if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
         throw new Error('Exit or complete the active assessment before starting another task.');
     }
+    if ((task.type === 'test' || task.task_type === 'test') &&
+        (task.status === 'submitted' || task.already_submitted === true)) {
+        throw new Error('This test has already been submitted and is locked.');
+    }
     if (task.status !== 'preview') task = await fetchAssignedTask(task.assessment_id);
     const taskType = task.task_type === 'test' || task.type === 'test'
         ? 'test'
@@ -1799,7 +1824,8 @@ async function startStudentTask(task) {
         const testId = String(task.assessment_id);
         if (task.requires_access_code && task.access_unlocked) unlockedTestIds.add(testId);
         else unlockedTestIds.delete(testId);
-        if (task.requires_access_code && !unlockedTestIds.has(testId)) {
+        if (task.requires_access_code &&
+            (!unlockedTestIds.has(testId) || !window._activeExamLaunchTokens[testId])) {
             openTestPinModal(task);
             return;
         }
@@ -1962,6 +1988,9 @@ async function startStudentTask(task) {
         classId: task.class_id || null,
         taskTitle: task.title || 'Assigned Task',
         taskType,
+        taskConfig: task.config || {},
+        tabSwitches: 0,
+        tabSwitchLog: [],
         frqRetryMode: 'revision',
         correctionsScope: task.config?.corrections_scope || 'missed_steps',
         resetVersion: task.config?._submission_reset_version || null,
@@ -2144,6 +2173,7 @@ async function startStudentTask(task) {
     activeTaskState.allowTutor = effectiveToolPolicy.allow_tutor;
     activeTaskState.toolPolicy = effectiveToolPolicy;
     applyStudentToolPermissions(effectiveToolPolicy);
+    applyTestPromptCopyPolicy(activeTaskState.taskConfig);
     updateTaskRunnerUI();
 
     document.getElementById('task-completion-modal').style.display = 'none';
@@ -2275,7 +2305,10 @@ async function fetchServerTestDraft(assessmentId) {
     }
     try {
         const response = await fetch(`/api/student/assessments/${encodeURIComponent(assessmentId)}/draft`, {
-            headers: { Authorization: `Bearer ${currentSession.access_token}` }
+            headers: {
+                Authorization: `Bearer ${currentSession.access_token}`,
+                'X-Exam-Launch-Token': window._activeExamLaunchTokens[String(assessmentId)] || ''
+            }
         });
         if (!response.ok) return { draft: null, serverAvailable: false };
         const result = await response.json();
@@ -2299,7 +2332,8 @@ async function lockAssessmentQuestionsOnServer(assessmentId, initialState) {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${currentSession.access_token}`
+                Authorization: `Bearer ${currentSession.access_token}`,
+                'X-Exam-Launch-Token': window._activeExamLaunchTokens[String(assessmentId)] || ''
             },
             body: JSON.stringify({
                 reset_version: initialState?.resetVersion ?? null,
@@ -2908,13 +2942,21 @@ async function completeStudentTask() {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${currentSession.access_token}`
+                    Authorization: `Bearer ${currentSession.access_token}`,
+                    ...(activeTaskState.taskType === 'test'
+                        ? { 'X-Exam-Launch-Token': window._activeExamLaunchTokens[String(activeTaskState.taskId)] || '' }
+                        : {})
                 },
                 body: JSON.stringify({
                     assessment_id: activeTaskState.taskId,
                     score,
                     responses: activeTaskState.responses,
-                    details: { question_breakdown: activeTaskState.responses.map(item => {
+                    details: {
+                        tab_switches: activeTaskState.taskType === 'test'
+                            ? Number(activeTaskState.tabSwitches || 0) : 0,
+                        tab_switch_log: activeTaskState.taskType === 'test'
+                            ? (activeTaskState.tabSwitchLog || []) : [],
+                        question_breakdown: activeTaskState.responses.map(item => {
                         const breakdown = item.breakdown || buildQuestionBreakdown(
                             item.questionIndex, item.score ?? (item.correct ? 1 : 0),
                             [{ attemptsUsed: 1, earnedCredit: item.correct === true }], null
@@ -3006,6 +3048,7 @@ async function completeStudentTask() {
         }
         if (activeTaskState.submitted && !activeTaskState.isPreview) {
             deleteServerTestDraft(activeTaskState.taskId);
+            if (typeof fetchStudentTasks === 'function') fetchStudentTasks(true);
         }
     }
 }
@@ -7503,6 +7546,27 @@ async function initApp() {
         if (document.visibilityState === 'visible' && supportsLiveTaskDraft() && !activeTaskState.isPreview) {
             syncServerAssessmentDraft(false);
         }
+        if (document.hidden && activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
+            recordTestTabSwitch();
+        }
+    });
+    let lastTestTabSwitchAt = 0;
+    function recordTestTabSwitch() {
+        const now = Date.now();
+        if (now - lastTestTabSwitchAt < 800) return;
+        lastTestTabSwitchAt = now;
+        activeTaskState.tabSwitches = Number(activeTaskState.tabSwitches || 0) + 1;
+        activeTaskState.tabSwitchLog = Array.isArray(activeTaskState.tabSwitchLog) ? activeTaskState.tabSwitchLog : [];
+        activeTaskState.tabSwitchLog.push(new Date().toISOString());
+        queuePersistActiveSession();
+        if (activeTaskState.taskConfig?.tab_leave_action === 'lock_screen') {
+            openTestPinModal({ assessment_id: activeTaskState.taskId, type: 'test' });
+        }
+    }
+    window.addEventListener('blur', () => {
+        if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
+            recordTestTabSwitch();
+        }
     });
 
     await initAuth();
@@ -7521,7 +7585,9 @@ async function initApp() {
         if (savedSession.activeTaskState?.active && savedSession.activeTaskState.taskType === 'test' &&
             !savedSession.activeTaskState.isPreview) {
             const task = await fetchAssignedTask(savedSession.activeTaskState.taskId);
-            if (task.requires_access_code && !task.access_unlocked) {
+            if (task.requires_access_code &&
+                (!task.access_unlocked ||
+                 !window._activeExamLaunchTokens[String(task.assessment_id)])) {
                 unlockedTestIds.delete(String(task.assessment_id));
                 await fetchStudentTasks();
                 switchPracticeView('tasks', true, false);

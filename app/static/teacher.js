@@ -2730,6 +2730,56 @@ async function toggleStudentQuestionPreview(assessmentId, studentId, qNum, previ
     }
 }
 
+async function resetStudentTestAttempt(assessmentId, studentId, studentName, title, buttonEl) {
+    const confirmed = await window.showConfirm(
+        `Reset the submitted test attempt for ${studentName}?`,
+        { title: 'Reset Student Attempt?', confirmText: 'Reset Attempt', danger: true }
+    );
+    if (!confirmed) return;
+    buttonEl.disabled = true;
+    try {
+        const res = await fetch(
+            `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/reset`,
+            { method: 'POST', headers: getAuthHeaders() }
+        );
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(result.detail || `Could not reset attempt (${res.status}).`);
+        setLiveManageStatus(`${studentName}'s test attempt was reset.`);
+        if (activeResultsModalContext?.assessmentId === assessmentId) {
+            viewAssessmentResults(assessmentId, title, 'test');
+        }
+    } catch (error) {
+        setLiveManageStatus(error.message || 'Could not reset student attempt.', true);
+    } finally {
+        buttonEl.disabled = false;
+    }
+}
+
+async function regenerateStudentUnanswered(assessmentId, studentId, studentName, title, buttonEl) {
+    const confirmed = await window.showConfirm(
+        `Rotate fresh numbers for unanswered questions for ${studentName}? Already-answered items will be preserved.`,
+        { title: 'Regenerate Unanswered Questions?', confirmText: 'New Numbers' }
+    );
+    if (!confirmed) return;
+    buttonEl.disabled = true;
+    try {
+        const res = await fetch(
+            `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/regenerate-unanswered`,
+            { method: 'POST', headers: getAuthHeaders() }
+        );
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(result.detail || `Could not regenerate questions (${res.status}).`);
+        setLiveManageStatus(`${studentName}'s unanswered questions will use fresh numbers.`);
+        if (activeResultsModalContext?.assessmentId === assessmentId) {
+            viewAssessmentResults(assessmentId, title, 'test');
+        }
+    } catch (error) {
+        setLiveManageStatus(error.message || 'Could not regenerate unanswered questions.', true);
+    } finally {
+        buttonEl.disabled = false;
+    }
+}
+
 async function reopenStudentSubmission(assessmentId, studentId, studentName, title, buttonEl) {
     const confirmed = await window.showConfirm(
         `Reopen "${title || 'this assessment'}" for ${studentName}?\n\n` +
@@ -2917,6 +2967,15 @@ async function viewAssessmentResults(assessmentId, title, itemType = 'assignment
             const cell = document.createElement('td');
             cell.colSpan = 4;
             cell.className = 'col-left';
+            if (itemType === 'test') {
+                const tabCount = Number(submission.details?.tab_switches || 0);
+                const tabLog = Array.isArray(submission.details?.tab_switch_log)
+                    ? submission.details.tab_switch_log
+                    : [];
+                const tabInfo = document.createElement('p');
+                tabInfo.textContent = `Tab switches: ${tabCount}${tabLog.length ? ` — ${tabLog.join(', ')}` : ''}`;
+                cell.appendChild(tabInfo);
+            }
             const breakdown = submission.details?.question_breakdown;
             if (!Array.isArray(breakdown) || breakdown.length === 0) {
                 cell.textContent = 'Detailed question breakdown is not available for this submission.';
@@ -2958,6 +3017,29 @@ async function viewAssessmentResults(assessmentId, title, itemType = 'assignment
                     reopenBtn
                 ));
                 row.children[2].append(' ', reopenBtn);
+                if (itemType === 'test') {
+                    const resetBtn = document.createElement('button');
+                    resetBtn.type = 'button';
+                    resetBtn.className = 'btn-danger-subtle btn-sm';
+                    resetBtn.style.marginLeft = '6px';
+                    resetBtn.textContent = '🔄 Reset Student Attempt';
+                    resetBtn.addEventListener('click', () => resetStudentTestAttempt(
+                        assessmentId, submission.student_id,
+                        submission.student_name || 'this student', title, resetBtn
+                    ));
+                    row.children[2].append(' ', resetBtn);
+
+                    const regenBtn = document.createElement('button');
+                    regenBtn.type = 'button';
+                    regenBtn.className = 'btn-secondary btn-sm';
+                    regenBtn.style.marginLeft = '6px';
+                    regenBtn.textContent = '🎲 New Numbers (Unanswered)';
+                    regenBtn.addEventListener('click', () => regenerateStudentUnanswered(
+                        assessmentId, submission.student_id,
+                        submission.student_name || 'this student', title, regenBtn
+                    ));
+                    row.children[2].append(' ', regenBtn);
+                }
             }
             tbody.appendChild(row);
             tbody.appendChild(drawer);

@@ -55,6 +55,7 @@ function updateCorrectionFields() {
     const isTest = document.getElementById('assessment-type').value === 'test';
     const isCorrection = document.getElementById('assessment-type').value === 'test_correction';
     document.getElementById('test-access-code-field').style.display = isTest ? 'block' : 'none';
+    document.getElementById('test-security-fields').style.display = isTest ? 'block' : 'none';
     document.getElementById('test-time-limit-field').style.display = isTest ? 'block' : 'none';
     for (const id of ['parent-test-field', 'corrections-scope-field', 'correction-policy-field']) {
         document.getElementById(id).style.display = isCorrection ? 'block' : 'none';
@@ -1368,6 +1369,10 @@ async function publishAssessment() {
     const config = {
         ...(editingAssessment?.config || {}),
         access_code: type === 'test' ? document.getElementById('test-access-code').value.trim() || null : null,
+        ...(type === 'test' ? {
+            tab_leave_action: document.getElementById('test-tab-leave-action').value || 'log_only',
+            disable_prompt_copy: document.getElementById('test-disable-prompt-copy').checked
+        } : {}),
         time_limit_minutes: type === 'test' ? timeLimitMinutes : null,
         ...(assignmentDefaults ? { assignment_defaults: assignmentDefaults } : {}),
         ...(type === 'test_correction' ? {
@@ -1552,6 +1557,8 @@ async function initializeBuilder() {
         document.getElementById('assessment-type').value = assessment.type;
         document.getElementById('test-access-code').value = assessment.config?.access_code || '';
         document.getElementById('test-time-limit').value = assessment.config?.time_limit_minutes ?? '';
+        document.getElementById('test-tab-leave-action').value = assessment.config?.tab_leave_action || 'log_only';
+        document.getElementById('test-disable-prompt-copy').checked = assessment.config?.disable_prompt_copy === true;
         document.getElementById('correction-policy-select').value = assessment.config?.correction_policy || 'separate';
         document.getElementById('recovery-pct').value = assessment.config?.recovery_pct ?? 50;
         updateCorrectionFields();

@@ -17,6 +17,7 @@ _STRIPPED_PROBLEM_KEYS = (
     "solution",
     "exemplar",
     "model_conclusion",
+    "tolerance",
 )
 
 _SAFE_METADATA_KEYS = (
