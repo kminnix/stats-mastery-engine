@@ -757,3 +757,31 @@ def test_teacher_pages_include_confirm_and_side_by_side_hooks():
         assert "?source=" in text
         assert "Teacher Answer Key" in text
         assert "Student Work" in text
+
+
+def test_supabase_migrations_handle_unlock_return_type_and_teacher_rls():
+    mig_15 = (ROOT / "supabase" / "migrations" / "20261215010000_test_submission_hardening.sql").read_text(encoding="utf-8")
+    mig_18 = (ROOT / "supabase" / "migrations" / "20261218000000_teacher_submission_grading.sql").read_text(encoding="utf-8")
+
+    for sql_text in (mig_15, mig_18):
+        drop_stmt = "DROP FUNCTION IF EXISTS public.unlock_test_access(uuid, text);"
+        create_stmt = "CREATE OR REPLACE FUNCTION public.unlock_test_access(p_assessment_id uuid, p_access_code text)"
+        assert drop_stmt in sql_text
+        assert sql_text.index(drop_stmt) < sql_text.index(create_stmt)
+        assert "RETURNS jsonb" in sql_text
+        assert "REVOKE ALL ON FUNCTION public.unlock_test_access(uuid, text) FROM PUBLIC;" in sql_text
+        assert "GRANT EXECUTE ON FUNCTION public.unlock_test_access(uuid, text) TO authenticated;" in sql_text
+
+        fn_start = sql_text.index("CREATE OR REPLACE FUNCTION public.test_access_granted")
+        fn_end = sql_text.index("$$;", fn_start)
+        granted_fn = sql_text[fn_start:fn_end]
+        assert granted_fn.index("FROM public.classes") < granted_fn.index("FROM public.assessment_submissions")
+
+    assert "assessment_submissions_teacher_update" in mig_18
+    assert "ADD COLUMN IF NOT EXISTS active_launch_token text" in mig_18
+    assert "ADD COLUMN IF NOT EXISTS unlocked_at timestamptz" in mig_18
+    assert "ADD COLUMN IF NOT EXISTS consumed_at timestamptz" in mig_18
+    assert "GRANT SELECT ON public.test_access_unlocks TO authenticated;" in mig_18
+    assert "test_access_unlocks_student_select_own" in mig_18
+    assert "s.status IN ('submitted', 'completed')" in mig_18
+

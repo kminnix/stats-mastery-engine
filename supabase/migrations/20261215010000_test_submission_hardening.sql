@@ -20,27 +20,29 @@ LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
     SELECT auth.uid() IS NOT NULL
-      AND NOT EXISTS (
-          SELECT 1 FROM public.assessment_submissions s
-          WHERE s.assessment_id = p_assessment_id
-            AND s.student_id = auth.uid()
-            AND s.status = 'submitted'
-      )
       AND (
         EXISTS (
             SELECT 1 FROM public.classes
             WHERE id = p_class_id AND teacher_id = auth.uid()
         )
-        OR EXISTS (
-            SELECT 1 FROM public.test_access_unlocks u
-            WHERE u.assessment_id = p_assessment_id
-              AND u.student_id = auth.uid()
-              AND u.session_id = auth.jwt()->>'session_id'
-              AND u.active_launch_token IS NOT NULL
-              AND EXISTS (
-                  SELECT 1 FROM public.enrollments
-                  WHERE class_id = p_class_id AND student_id = auth.uid()
-              )
+        OR (
+            NOT EXISTS (
+                SELECT 1 FROM public.assessment_submissions s
+                WHERE s.assessment_id = p_assessment_id
+                  AND s.student_id = auth.uid()
+                  AND s.status = 'submitted'
+            )
+            AND EXISTS (
+                SELECT 1 FROM public.test_access_unlocks u
+                WHERE u.assessment_id = p_assessment_id
+                  AND u.student_id = auth.uid()
+                  AND u.session_id = auth.jwt()->>'session_id'
+                  AND u.active_launch_token IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1 FROM public.enrollments
+                      WHERE class_id = p_class_id AND student_id = auth.uid()
+                  )
+            )
         )
       );
 $$;
@@ -91,6 +93,7 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.unlock_test_access(uuid, text);
 CREATE OR REPLACE FUNCTION public.unlock_test_access(p_assessment_id uuid, p_access_code text)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -159,6 +162,9 @@ BEGIN
     RETURN jsonb_build_object('status', 'unlocked', 'launch_token', v_launch_token);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.unlock_test_access(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.unlock_test_access(uuid, text) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.submit_assessment_with_details(
     p_assessment_id uuid, p_score double precision, p_responses jsonb,
