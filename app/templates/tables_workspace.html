@@ -189,6 +189,18 @@
                     <p>$$x = \mu + z \cdot \sigma$$</p>
                 </div>
                 <div class="formula-item">
+                    <h4>General Test Statistic</h4>
+                    <p>$$\text{Test Statistic} = \frac{\text{statistic} - \text{parameter}}{\text{standard error}}$$</p>
+                </div>
+                <div class="formula-item">
+                    <h4>One-Sample z-Test for a Proportion ($p$)</h4>
+                    <p>$$z = \frac{\hat{p} - p_0}{\sqrt{\frac{p_0(1 - p_0)}{n}}}, \qquad SE_0 = \sqrt{\frac{p_0(1 - p_0)}{n}}$$</p>
+                </div>
+                <div class="formula-item">
+                    <h4>One-Sample t-Test for a Mean ($\mu$)</h4>
+                    <p>$$t = \frac{\bar{x} - \mu_0}{s / \sqrt{n}}, \qquad df = n - 1$$</p>
+                </div>
+                <div class="formula-item">
                     <h4>Confidence Interval for a Mean (t-Distribution)</h4>
                     <p>$$\bar{x} \pm t^* \cdot \frac{s}{\sqrt{n}}, \quad df = n - 1$$</p>
                 </div>
@@ -199,15 +211,15 @@
                 <div class="formula-item">
                     <h4>Two-Sample Proportions ($p_1 - p_2$)</h4>
                     <p>Confidence Interval SE: $$SE = \sqrt{\frac{\hat{p}_1(1-\hat{p}_1)}{n_1} + \frac{\hat{p}_2(1-\hat{p}_2)}{n_2}}$$</p>
-                    <p>Hypothesis Test Pooled SE: $$SE_0 = \sqrt{\hat{p}_c(1-\hat{p}_c)\left(\frac{1}{n_1} + \frac{1}{n_2}\right)}, \quad \hat{p}_c = \frac{x_1 + x_2}{n_1 + n_2}$$</p>
+                    <p>Hypothesis Test: $$z = \frac{(\hat{p}_1 - \hat{p}_2) - 0}{SE_0}, \quad SE_0 = \sqrt{\hat{p}_c(1-\hat{p}_c)\left(\frac{1}{n_1} + \frac{1}{n_2}\right)}, \quad \hat{p}_c = \frac{x_1 + x_2}{n_1 + n_2}$$</p>
                 </div>
                 <div class="formula-item">
                     <h4>Two-Sample Means ($\mu_1 - \mu_2$)</h4>
-                    <p>$$SE = \sqrt{\frac{s_1^2}{n_1} + \frac{s_2^2}{n_2}}$$</p>
+                    <p>$$t = \frac{(\bar{x}_1 - \bar{x}_2) - 0}{SE}, \quad SE = \sqrt{\frac{s_1^2}{n_1} + \frac{s_2^2}{n_2}}, \quad df_{\text{conservative}} = \min(n_1 - 1, n_2 - 1)$$</p>
                 </div>
                 <div class="formula-item">
                     <h4>Matched Pairs ($\mu_{\text{diff}}$)</h4>
-                    <p>$$SE = \frac{s_{\text{diff}}}{\sqrt{n}}$$</p>
+                    <p>$$t = \frac{\bar{x}_{\text{diff}} - 0}{s_{\text{diff}} / \sqrt{n}}, \quad SE = \frac{s_{\text{diff}}}{\sqrt{n}}, \quad df = n - 1$$</p>
                 </div>
                 <div class="formula-item">
                     <h4>Chi-Square ($\chi^2$) &amp; Linear Regression</h4>

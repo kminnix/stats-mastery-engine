@@ -1,0 +1,759 @@
+"""Focused regression tests for classroom feedback fixes:
+1. Formula sheet one-sample & two-sample inference formulas
+2. Calculator conservative vs. non-conservative (Welch) degrees of freedom + persistence
+3. Unsubmitted student work preservation & per-question navigation across question switches
+4. Completed/submitted assessment lockout (backend + frontend)
+5. Non-blocking routes, student auth cache, & /grade stage-state persistence
+6. Teacher live & post-submission grading overrides, side-by-side answer key, snapshots, and auto-exempt cleanup
+"""
+
+import inspect
+import json
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+import main
+from tests.test_assessment_experience import FakeDB, FakeDraftTable
+from tests.test_server_assessment_grading import _sample_multistep_problem
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class MultiAssessmentFakeDB(FakeDB):
+    """FakeDB extension supporting child correction rows and submission RPCs."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.extra_assessments = []
+        self.rpc_calls = []
+
+    def table(self, name):
+        if name == "assessments":
+            cfg = dict(self.config)
+            if self.reset_version:
+                cfg["_submission_reset_version"] = self.reset_version
+            rows = [] if self.locked else [{
+                "id": "assess-1",
+                "class_id": "cls-1",
+                "title": "Midterm Exam" if self.assessment_type == "test" else "Unit 4 Practice Assignment",
+                "type": self.assessment_type,
+                "is_active": True,
+                "config": cfg,
+            }]
+            rows.extend(dict(a) for a in self.extra_assessments)
+            return FakeDraftTable(rows)
+        if name == "assessment_submissions":
+            outer = self
+
+            class SubTable(FakeDraftTable):
+                def _matches(self, row):
+                    eq_ok = True
+                    for k, v in self._filters:
+                        if k == "details->>auto_exempt":
+                            val = str(((row.get("details") or {}).get("auto_exempt"))).lower()
+                            if val != str(v).lower():
+                                eq_ok = False
+                        elif str(row.get(k)) != str(v):
+                            eq_ok = False
+                    in_ok = all(str(row.get(k)) in vals for k, vals in self._in_filters)
+                    return eq_ok and in_ok
+
+            return SubTable(outer.submissions)
+        return super().table(name)
+
+    def rpc(self, name, params):
+        self.rpc_calls.append((name, dict(params)))
+        if name == "student_assessment_list":
+            cfg = dict(self.config)
+            if self.reset_version:
+                cfg["_submission_reset_version"] = self.reset_version
+            already_sub = any(
+                s.get("assessment_id") == "assess-1"
+                and s.get("student_id") == "student-1"
+                and s.get("status") in ("submitted", "completed")
+                for s in self.submissions
+            )
+            data = [] if self.locked else [{
+                "id": "assess-1",
+                "class_id": "cls-1",
+                "title": "Midterm Exam",
+                "type": self.assessment_type,
+                "config": {} if (self.assessment_type == "test" and already_sub) else cfg,
+                "requires_access_code": False,
+                "access_unlocked": True,
+                "already_submitted": already_sub,
+            }]
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data=data))
+        if name == "submit_assessment_with_details":
+            aid = params["p_assessment_id"]
+            existing_sub = next(
+                (
+                    s for s in self.submissions
+                    if s.get("assessment_id") == aid
+                    and s.get("student_id") == "student-1"
+                    and s.get("status") in ("submitted", "completed")
+                ),
+                None,
+            )
+            if self.assessment_type == "test" and existing_sub:
+                raise RuntimeError("TEST_ALREADY_SUBMITTED")
+            new_row = {
+                "id": f"sub-{len(self.submissions) + 1}",
+                "assessment_id": aid,
+                "student_id": "student-1",
+                "status": "submitted",
+                "score": params["p_score"],
+                "responses": params["p_responses"],
+                "details": params["p_details"],
+                "submitted_at": "2026-12-18T12:00:00+00:00",
+            }
+            self.submissions[:] = [
+                s for s in self.submissions
+                if not (s.get("assessment_id") == aid and s.get("student_id") == "student-1")
+            ]
+            self.submissions.append(new_row)
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data=None))
+        if name == "unlock_test_access":
+            already_sub = any(
+                s.get("assessment_id") == params["p_assessment_id"]
+                and s.get("student_id") == "student-1"
+                and s.get("status") in ("submitted", "completed")
+                for s in self.submissions
+            )
+            status = "already_submitted" if already_sub else "unlocked"
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"status": status, "launch_token": "tok-new"}))
+        return super().rpc(name, params)
+
+
+def test_formula_sheet_includes_one_sample_and_two_sample_tests():
+    html = (ROOT / "app" / "templates" / "tables_workspace.html").read_text(encoding="utf-8")
+    assert "General Test Statistic" in html
+    assert "One-Sample z-Test for a Proportion" in html
+    assert "One-Sample t-Test for a Mean" in html
+    assert r"z = \frac{\hat{p} - p_0}{\sqrt{\frac{p_0(1 - p_0)}{n}}}" in html
+    assert r"t = \frac{\bar{x} - \mu_0}{s / \sqrt{n}}" in html
+    assert r"Hypothesis Test: $$z = \frac{(\hat{p}_1 - \hat{p}_2) - 0}{SE_0}" in html
+    assert r"df_{\text{conservative}} = \min(n_1 - 1, n_2 - 1)" in html
+
+
+def test_calculator_df_defaults_conservative_switches_welch_and_persists():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to test stats_grapher.js")
+
+    grapher_path = ROOT / "app" / "static" / "stats_grapher.js"
+    script = r"""
+const fs = require('fs');
+const assert = require('assert');
+const fields = {};
+const makeField = (id) => ({
+    id,
+    value: '',
+    disabled: false,
+    hidden: false,
+    textContent: '',
+    innerHTML: '',
+    dataset: {},
+    listeners: {},
+    classList: { toggle() {}, add() {}, remove() {} },
+    replaceChildren() { this.innerHTML = ''; },
+    appendChild() {},
+    querySelectorAll() { return []; },
+    querySelector() { return null; },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; },
+    dispatchEvent(ev) { if (this.listeners[ev.type]) this.listeners[ev.type](ev); }
+});
+const field = id => fields[id] || (fields[id] = makeField(id));
+field('stats-var-x-1var').value = 'X';
+field('stats-var-x-2var').value = 'X';
+field('stats-var-y-2var').value = 'Y';
+
+const store = {};
+global.localStorage = { getItem: key => store[key] ?? null, setItem: (key, value) => { store[key] = String(value); } };
+global.window = { dockManager: { register() {} }, innerWidth: 800, innerHeight: 600 };
+global.document = {
+    getElementById: id => fields[id] || field(id),
+    querySelectorAll: () => [],
+    addEventListener() {},
+    createElement: () => makeField('tmp'),
+    createElementNS: () => ({})
+};
+console.error = () => {};
+
+const anchor = "    document.addEventListener('DOMContentLoaded', () => {";
+const source = fs.readFileSync(process.argv[process.argv.length - 1], 'utf8');
+assert(source.includes(anchor));
+eval(source.replace(anchor, `
+    window.t = { state, inference, renderInference, calculateInference, saveStatsState, hydrateStatsState, fields, store };
+${anchor}`));
+
+const t = window.t;
+// 1. Defaults to conservative
+assert.equal(t.inference.dfMethod, 'conservative');
+field('inf-procedure').value = '2samp_t_test';
+t.renderInference();
+assert(field('inf-inputs-container').innerHTML.includes("Non-conservative (Welch's Approximation)"));
+assert.equal(field('inf-df-method').value, 'conservative');
+
+// Fill summary inputs for 2-sample t test
+field('inf-alternative').value = 'ne';
+field('inf-pooled').value = 'no';
+field('inf-mean1').value = '50';
+field('inf-sd1').value = '4';
+field('inf-n1').value = '10';
+field('inf-mean2').value = '46';
+field('inf-sd2').value = '5';
+field('inf-n2').value = '20';
+
+t.calculateInference();
+assert(field('inf-results-container').innerHTML.includes('Conservative: min(n₁ − 1, n₂ − 1)'));
+assert(field('inf-results-container').innerHTML.includes('<span class="stats-card-label">df</span><strong>9</strong>'));
+
+// 2. Switch to Non-conservative (Welch) and verify change + localStorage persistence
+field('inf-df-method').value = 'welch';
+field('inf-df-method').listeners.change({ target: field('inf-df-method') });
+assert.equal(t.inference.dfMethod, 'welch');
+t.calculateInference();
+assert(field('inf-results-container').innerHTML.includes('Non-conservative (Welch&#39;s Approximation)'));
+assert(!field('inf-results-container').innerHTML.includes('<span class="stats-card-label">df</span><strong>9</strong>'));
+
+// 3. Re-hydrate from localStorage and verify Welch selection persisted
+t.inference.dfMethod = 'conservative';
+t.hydrateStatsState();
+assert.equal(t.inference.dfMethod, 'welch');
+t.renderInference();
+assert.equal(field('inf-df-method').value, 'welch');
+
+// 4. Setting Pooled = Yes disables df selector and reveals pooled note
+field('inf-pooled').value = 'yes';
+field('inf-pooled').listeners.change();
+assert.equal(field('inf-df-method').disabled, true);
+assert.equal(field('inf-df-pooled-note').hidden, false);
+"""
+    res = subprocess.run([node, "-e", script, "--", str(grapher_path)], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+
+
+def test_student_question_switching_preserves_unsubmitted_work_and_per_question_test_nav():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to test app.js navigation and capture/restore")
+
+    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    # Also confirm mountProbabilityTreeBuilder runs before restoreTaskQuestionState in loadProblem
+    lp_start = app_js.index("async function loadProblem(")
+    lp_end = app_js.index("function showMissingAnswerWarning(", lp_start) if "function showMissingAnswerWarning(" in app_js[lp_start:] else lp_start + 5000
+    load_problem_slice = app_js[lp_start:lp_end]
+    assert load_problem_slice.index("mountProbabilityTreeBuilder(step, index)") < load_problem_slice.index("restoreTaskQuestionState(cachedQuestion)")
+
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const src = fs.readFileSync(0, 'utf8');
+
+function sliceFn(startMarker, endMarker) {
+    const start = src.indexOf(startMarker);
+    assert(start >= 0, 'Missing ' + startMarker);
+    const end = src.indexOf(endMarker, start);
+    assert(end > start, 'Missing ' + endMarker);
+    return src.slice(start, end);
+}
+
+const navCode = sliceFn('function usesPerQuestionTaskNavigation(', 'function showTaskAdvanceButton()');
+const jumpCode = sliceFn('async function jumpToTaskQuestion(targetIndex)', 'async function advanceToNextOrSummary()');
+const submittedHelper = sliceFn('function isSubmittedTestTask(task)', 'async function startStudentTask(task)');
+const draftFetchCode = sliceFn('async function fetchServerTestDraft(assessmentId)', 'async function applyTeacherAssessmentUpdate(');
+
+class FakeEl {
+    constructor(id = '', value = '', tag = 'INPUT') {
+        this.id = id;
+        this.value = value;
+        this.tagName = tag;
+        this.disabled = false;
+        this.readOnly = false;
+        this.hidden = false;
+        this.textContent = '';
+        this.innerHTML = '';
+        this.className = '';
+        this.style = {};
+        this.dataset = {};
+        this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+        this.children = [];
+        this.listeners = {};
+    }
+    matches(sel) {
+        if (sel === 'math-field') return this.tagName === 'MATH-FIELD';
+        return false;
+    }
+    setAttribute() {}
+    getAttribute() { return null; }
+    focus() {}
+    querySelectorAll() { return []; }
+    querySelector() { return null; }
+    getValue() { return this.value; }
+    setValue(v) { this.value = v; }
+    appendChild(c) { this.children.push(c); return c; }
+    replaceChildren(...items) { this.children = items; }
+    addEventListener(ev, fn) { this.listeners[ev] = fn; }
+}
+
+const dom = new Map();
+const touched = new Set();
+const makeEl = (id, value = '', tag = 'INPUT') => { const el = new FakeEl(id, value, tag); dom.set(id, el); return el; };
+
+makeEl('task-nav-bar');
+makeEl('task-question-chips');
+makeEl('btn-task-prev');
+makeEl('btn-task-next');
+makeEl('answer-input');
+makeEl('submit-btn');
+makeEl('frq-response-input', '', 'TEXTAREA');
+makeEl('frq-full-feedback');
+makeEl('frq-exemplar');
+makeEl('frq-submit-full');
+makeEl('frq-next-question');
+makeEl('feedback-banner');
+makeEl('solution-card');
+makeEl('solution-content');
+makeEl('s0-n0', '0');
+makeEl('s1-mf0', '\\frac{1}{2}', 'MATH-FIELD');
+for (const i of [0, 1]) {
+    makeEl(`stage-box-${i}`);
+    makeEl(`stage-status-${i}`);
+    makeEl(`stage-reveal-${i}`);
+    makeEl(`stage-btn-${i}`);
+    makeEl(`stage-input-warning-${i}`);
+    makeEl(`stage-attempts-${i}`);
+}
+
+const problem1 = {
+    prompt: 'P1',
+    steps: [
+        { step_num: 1, inputs: [{ id: 'n0', type: 'number', expected: [0] }] },
+        { step_num: 2, inputs: [{ id: 'mf0', type: 'math', expected: [0.5] }] }
+    ]
+};
+const activeTaskState = {
+    active: true,
+    taskType: 'test',
+    isVerifying: false,
+    currentIndex: 1,
+    currentBlockIndex: 0,
+    totalQuestions: 4,
+    blocks: [{ title: 'Block A', count: 2 }, { title: 'Block B', count: 2 }],
+    blockStates: [{}, {}],
+    questionQueue: [
+        { topic: 'eda_mean_sd', blockIndex: 0 },
+        { topic: 'eda_mean_sd', blockIndex: 0 },
+        { topic: 'ht_prop_one', blockIndex: 1 },
+        { topic: 'ht_prop_one', blockIndex: 1 },
+    ],
+    questionsState: [null, null, null, null],
+};
+const loadedCalls = [];
+
+const sandbox = new Function(
+    'activeTaskState', 'currentProblem', 'currentProblemContext', 'document', 'currentSession',
+    'getAssessmentChipStatus', 'getStageControlElements', 'markAnswerControlTouched',
+    'updateAttemptsBadge', 'bindOptionalStepButtons', 'showTaskAdvanceButton', 'hideTaskAdvanceButton',
+    'updateLongSelectText', 'getTaskProblemContext', 'isTaskProblemContextValid', 'sameTaskProblemContext',
+    'supportsLiveTaskDraft', 'queueSaveTestDraft', 'loadTaskQuestion', 'readControlValue', 'writeControlValue',
+    'currentQuestionAnswers', 'currentStepAttemptStates', 'currentFrqAttemptCount', 'currentFrqEvaluation',
+    'fetch', 'window',
+    `
+    ${navCode}
+    ${jumpCode}
+    ${submittedHelper}
+    ${draftFetchCode}
+    return {
+        usesPerQuestionTaskNavigation, renderTaskNavigationChips, captureCurrentQuestionState,
+        captureTaskQuestionState, restoreTaskQuestionState, jumpToTaskQuestion, stepTaskQuestion,
+        isSubmittedTestTask, fetchServerTestDraft, lockAssessmentQuestionsOnServer
+    };`
+)(
+    activeTaskState,
+    problem1,
+    { taskId: 'assess-1', questionIndex: 1 },
+    {
+        getElementById: id => dom.get(id) || null,
+        createElement: tag => new FakeEl('', '', tag.toUpperCase())
+    },
+    { access_token: 'tok' },
+    () => ({ status: 'unattempted', mark: '' }),
+    (idx) => idx === 0 ? [dom.get('s0-n0')] : [dom.get('s1-mf0')],
+    el => touched.add(el.id),
+    () => {}, () => {}, () => {}, () => {}, () => {},
+    () => ({ taskId: 'assess-1', questionIndex: 1 }),
+    () => true,
+    () => true,
+    () => true,
+    () => {},
+    async (idx) => { loadedCalls.push(idx); },
+    el => el.matches('math-field') ? el.getValue() : el.value,
+    (el, v) => el.matches('math-field') ? el.setValue(v) : (el.value = v),
+    [],
+    [
+        { attemptsUsed: 0, maxAttempts: 2, resolved: false, earnedCredit: false },
+        { attemptsUsed: 0, maxAttempts: 2, resolved: false, earnedCredit: false }
+    ],
+    0,
+    null,
+    async () => ({ ok: false, status: 403, json: async () => ({ detail: 'This test has already been submitted and is locked.' }) }),
+    { _activeExamLaunchTokens: {} }
+);
+
+(async () => {
+    // 1. Multi-question block test uses per-question Q1..Q4 navigation
+    assert.equal(sandbox.usesPerQuestionTaskNavigation(), true);
+    sandbox.renderTaskNavigationChips();
+    assert.equal(dom.get('task-question-chips').children.length, 4);
+    assert.equal(dom.get('task-question-chips').children[2].textContent, 'Q3');
+
+    // 2. Switching Q1 -> Q3 preserves unsubmitted '0' and math-field, keeps disabled=false, and re-marks touched
+    await sandbox.jumpToTaskQuestion(3);
+    assert.deepEqual(loadedCalls, [3]);
+    const savedQ1 = activeTaskState.questionsState[0];
+    assert.equal(savedQ1.stageStates[0].values[0], '0');
+    assert.equal(savedQ1.stageStates[0].disabled, false);
+    assert.equal(savedQ1.stageStates[1].values[0], '\\frac{1}{2}');
+
+    // Wipe DOM then restore Q1
+    dom.get('s0-n0').value = '';
+    dom.get('s0-n0').disabled = true;
+    dom.get('s1-mf0').value = '';
+    dom.get('s1-mf0').readOnly = true;
+    touched.clear();
+    sandbox.restoreTaskQuestionState(savedQ1);
+    assert.equal(dom.get('s0-n0').value, '0');
+    assert.equal(dom.get('s0-n0').disabled, false);
+    assert.equal(touched.has('s0-n0'), true); // "0" stays marked as touched!
+    assert.equal(dom.get('s1-mf0').value, '\\frac{1}{2}');
+    assert.equal(dom.get('s1-mf0').readOnly, false);
+
+    // 3. stepTaskQuestion moves by 1 question on tests
+    await sandbox.stepTaskQuestion(1);
+    assert.deepEqual(loadedCalls, [3, 2]);
+
+    // 4. isSubmittedTestTask checks submitted, completed, and already_submitted
+    assert.equal(sandbox.isSubmittedTestTask({ type: 'test', status: 'submitted' }), true);
+    assert.equal(sandbox.isSubmittedTestTask({ type: 'test', status: 'completed' }), true);
+    assert.equal(sandbox.isSubmittedTestTask({ type: 'test', status: 'not_started', already_submitted: true }), true);
+    assert.equal(sandbox.isSubmittedTestTask({ type: 'assignment', status: 'submitted' }), false);
+
+    // 5. 403 error on draft/lock fetches throws instead of swallowing
+    await assert.rejects(() => sandbox.fetchServerTestDraft('assess-1'), /already been submitted/);
+    await assert.rejects(() => sandbox.lockAssessmentQuestionsOnServer('assess-1', {}), /already been submitted/);
+})().catch(err => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    res = subprocess.run([node, "-e", script], input=app_js, capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("terminal_status", ["submitted", "completed"])
+def test_completed_assessment_lockout_for_submitted_and_completed(monkeypatch, terminal_status):
+    cfg = {"blocks": [{"id": "b1", "topic": "ht_prop_one", "count": 1, "mode": "no_hints"}]}
+    db = MultiAssessmentFakeDB(config=cfg, assessment_type="test")
+    db.submissions.append({
+        "id": "sub-1",
+        "assessment_id": "assess-1",
+        "student_id": "student-1",
+        "status": terminal_status,
+        "score": 85,
+        "responses": [],
+        "details": {"question_breakdown": []},
+        "submitted_at": "2026-12-18T10:00:00+00:00",
+    })
+    monkeypatch.setattr(main, "verify_student_session", lambda _auth: (db, SimpleNamespace(id="student-1")))
+    monkeypatch.setattr(main, "get_scoped_supabase", lambda _auth: db)
+
+    client = TestClient(main.app)
+    headers = {"Authorization": "Bearer student-tok"}
+
+    assert client.get("/api/student/assessments/assess-1/draft", headers=headers).status_code == 403
+    assert client.post(
+        "/api/student/assessments/assess-1/lock-questions",
+        headers=headers,
+        json={"reset_version": None},
+    ).status_code == 403
+    assert client.post(
+        "/api/student/submissions",
+        headers=headers,
+        json={"assessment_id": "assess-1", "score": 100, "responses": [], "details": {"question_breakdown": []}},
+    ).status_code == 403
+    assert client.post(
+        "/api/student/tasks/assess-1/unlock",
+        headers=headers,
+        json={"access_code": "ANY"},
+    ).status_code == 403
+
+    tasks_res = client.get("/api/student/tasks/student-1", headers=headers)
+    assert tasks_res.status_code == 200
+    tasks = tasks_res.json()
+    assert len(tasks) == 1
+    assert tasks[0]["already_submitted"] is True
+    assert tasks[0]["access_unlocked"] is False
+    assert tasks[0]["config"] == {}
+
+
+def test_sync_route_offloading_and_student_auth_cache(monkeypatch):
+    # Verify blocking Supabase routes are sync def so FastAPI runs them in its worker pool
+    for route_fn in (
+        main.get_assessment_submissions,
+        main.submit_student_assessment,
+        main.get_student_assessment_draft,
+        main.lock_student_assessment_questions,
+        main.save_student_assessment_draft,
+        main.delete_student_assessment_draft,
+        main.get_teacher_assessment_in_progress,
+        main.teacher_reset_student_question,
+        main.teacher_grant_extra_attempt,
+        main.teacher_grant_extra_time,
+        main.get_teacher_student_question_preview,
+        main.teacher_override_live_step,
+        main.teacher_override_submission,
+        main.teacher_reopen_student_assessment,
+        main.teacher_reset_student_assessment_attempt,
+        main.teacher_regenerate_student_unanswered_questions,
+        main.unlock_student_test,
+        main.get_student_tasks,
+    ):
+        assert not inspect.iscoroutinefunction(route_fn), f"{route_fn.__name__} must be sync def"
+    assert inspect.iscoroutinefunction(main.grade_student_assessment_question)
+
+    # Verify auth token caching when default get_scoped_supabase + SUPABASE_URL is active
+    calls = []
+
+    class FakeAuthDB:
+        class _Auth:
+            @staticmethod
+            def get_user(token):
+                calls.append(token)
+                return SimpleNamespace(user=SimpleNamespace(id="student-cached"))
+        auth = _Auth()
+        postgrest = SimpleNamespace(auth=lambda _tok: None)
+
+    fake_db = FakeAuthDB()
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_KEY", "test-anon-key")
+    monkeypatch.setattr(main, "supabase_client", fake_db)
+    monkeypatch.setattr(main, "create_client", lambda _url, _key: fake_db)
+    monkeypatch.setattr(main, "get_scoped_supabase", main._DEFAULT_GET_SCOPED_SUPABASE)
+    with main._STUDENT_AUTH_CACHE_LOCK:
+        main._STUDENT_AUTH_CACHE.clear()
+
+    _, u1 = main.verify_student_session("Bearer header.eyJleHAiOjk5OTk5OTk5OTl9.sig")
+    _, u2 = main.verify_student_session("Bearer header.eyJleHAiOjk5OTk5OTk5OTl9.sig")
+    assert u1.id == "student-cached" and u2.id == "student-cached"
+    assert len(calls) == 1  # second call hits in-memory cache
+
+    # Different token misses cache cleanly
+    _, u3 = main.verify_student_session("Bearer other-token")
+    assert len(calls) == 2
+
+    with main._STUDENT_AUTH_CACHE_LOCK:
+        main._STUDENT_AUTH_CACHE.clear()
+
+
+def test_teacher_expected_display_extracts_components_pval_fields_and_frq_meta():
+    prob = _sample_multistep_problem()
+    prob["steps"].append({
+        "step_num": 4,
+        "label": "Compound Fields",
+        "input_type": "compound",
+        "fields": [{"id": "df", "label": "df", "expected": [24]}],
+    })
+    prob["steps"].append({
+        "step_num": 5,
+        "label": "FRQ Conclusion",
+        "input_type": "frq",
+    })
+
+    # Stage 2 uses component id="stage-pval" reading metadata["expected_pval"]
+    assert main._extract_step_expected_display(prob["steps"][1], prob) == ["p-value: 0.0082"]
+    # Stage 3 uses component select
+    assert main._extract_step_expected_display(prob["steps"][2], prob) == ["Reject H0"]
+    # Stage 4 uses fields
+    assert main._extract_step_expected_display(prob["steps"][3], prob) == ["df: 24"]
+    # Stage 5 falls back to FRQ conclusion metadata
+    s5_expected = main._extract_step_expected_display(prob["steps"][4], prob)
+    assert len(s5_expected) == 1 and "reject" in s5_expected[0].lower() and "0.0082" in s5_expected[0]
+
+
+def test_teacher_live_override_submission_snapshots_post_submission_override_and_auto_exempt_cleanup(monkeypatch):
+    cfg = {"blocks": [{"id": "b1", "topic": "ht_prop_one", "count": 2, "mode": "no_hints"}]}
+    db = MultiAssessmentFakeDB(config=cfg, assessment_type="test")
+    # Child test_correction assessment with an existing auto_exempt row for student-1
+    db.extra_assessments.append({
+        "id": "corr-1",
+        "class_id": "cls-1",
+        "title": "Midterm Corrections",
+        "type": "test_correction",
+        "parent_assessment_id": "assess-1",
+        "is_active": True,
+        "config": {},
+    })
+    db.submissions.append({
+        "id": "sub-exempt-1",
+        "assessment_id": "corr-1",
+        "student_id": "student-1",
+        "status": "completed",
+        "score": 100,
+        "responses": [],
+        "details": {"auto_exempt": True},
+    })
+
+    monkeypatch.setattr(main, "verify_student_session", lambda _auth: (db, SimpleNamespace(id="student-1")))
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": SimpleNamespace(id="teacher-1")})
+    monkeypatch.setattr(main, "get_scoped_supabase", lambda _auth: db)
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_args: db.class_row)
+    monkeypatch.setattr(main, "_generate_problem_for_topic", lambda *_args, **_kwargs: _sample_multistep_problem())
+
+    client = TestClient(main.app)
+    s_headers = {"Authorization": "Bearer student-tok"}
+    t_headers = {"Authorization": "Bearer teacher-tok"}
+
+    # 1. Lock 2 test questions
+    lock_res = client.post(
+        "/api/student/assessments/assess-1/lock-questions",
+        headers=s_headers,
+        json={"reset_version": None, "initial_state": {"totalQuestions": 2}},
+    )
+    assert lock_res.status_code == 200
+
+    # 2. Student submits Q1 with Step 0 right, Step 1 (stage-pval) wrong, Step 2 right, plus stage_state snapshot
+    grade_res = client.post(
+        "/api/student/assessments/assess-1/grade",
+        headers=s_headers,
+        json={
+            "question_index": 1,
+            "mode": "whole_question",
+            "step_answers": {"0": ["2.4"], "1": ["0.99"], "2": ["Reject H0"]},
+            "question_stage_states": [{"values": ["2.4"]}, {"values": ["0.99"]}, {"values": ["Reject H0"]}],
+        },
+    )
+    assert grade_res.status_code == 200
+    assert grade_res.json()["all_resolved"] is False  # Step 1 has 1 retry left
+
+    # Retry Step 1 wrongly to exhaust Q1 (Step 0 already resolved -> 2/3 credit)
+    grade_res2 = client.post(
+        "/api/student/assessments/assess-1/grade",
+        headers=s_headers,
+        json={
+            "question_index": 1,
+            "mode": "whole_question",
+            "step_answers": {"1": ["0.88"]},
+        },
+    )
+    assert grade_res2.status_code == 200
+    assert grade_res2.json()["all_resolved"] is True
+    assert grade_res2.json()["question_score"] == pytest.approx(2 / 3)
+
+    # 3. Preview Q1 live -> side-by-side values & stage-pval expected present
+    preview = client.get(
+        "/api/teacher/assessments/assess-1/students/student-1/questions/1",
+        headers=t_headers,
+    )
+    assert preview.status_code == 200
+    p_data = preview.json()
+    assert p_data["source"] == "draft"
+    assert p_data["steps"][1]["student_values"] == ["0.88"]
+    assert p_data["steps"][1]["expected"] == ["p-value: 0.0082"]
+
+    # 4. Teacher marks Step 2 (1-based step_index=2) ✔ Correct live
+    ov_live = client.post(
+        "/api/teacher/assessments/assess-1/students/student-1/override-step",
+        headers=t_headers,
+        json={"question_index": 1, "step_index": 2, "earned_credit": True},
+    )
+    assert ov_live.status_code == 200
+    assert ov_live.json()["teacher_revision"] == 1
+    assert ov_live.json()["question"]["score"] == pytest.approx(1.0)
+    assert ov_live.json()["question"]["steps"][1]["teacher_override"] is True
+
+    # Student solves Q2 completely right too
+    assert client.post(
+        "/api/student/assessments/assess-1/grade",
+        headers=s_headers,
+        json={
+            "question_index": 2,
+            "mode": "whole_question",
+            "step_answers": {"0": ["2.4"], "1": ["0.0082"], "2": ["Reject H0"]},
+        },
+    ).status_code == 200
+
+    # 5. Student submits test (including attempted client spoof of question_snapshots -> must be stripped!)
+    sub_res = client.post(
+        "/api/student/submissions",
+        headers=s_headers,
+        json={
+            "assessment_id": "assess-1",
+            "score": 10,
+            "responses": [
+                {"questionIndex": 1, "correct": False, "score": 0.67},
+                {"questionIndex": 2, "correct": True, "score": 1.0},
+            ],
+            "details": {
+                "question_snapshots": {"1": {"title": "SPOOFED"}},
+                "question_breakdown": [
+                    {"q_num": 1, "topic": "ht_prop_one", "points_earned": 0.67, "max_points": 1, "missed_steps": [{"step_index": 2}], "exhausted_incorrect_steps": [{"step_index": 2}]},
+                    {"q_num": 2, "topic": "ht_prop_one", "points_earned": 1.0, "max_points": 1, "missed_steps": [], "exhausted_incorrect_steps": []},
+                ],
+            },
+        },
+    )
+    assert sub_res.status_code == 200
+    assert sub_res.json()["score"] == 100
+    assert db.drafts == []  # draft deleted after submit
+
+    # Verify results include questions summary and snapshots preserved after draft deletion
+    res_list = client.get("/api/teacher/assessments/assess-1/results", headers=t_headers).json()
+    assert res_list[0]["questions"][0]["title"] == "One-Sample z-Test"
+    assert res_list[0]["questions"][0]["teacher_override"] is True
+
+    sub_preview = client.get(
+        "/api/teacher/assessments/assess-1/students/student-1/questions/1?source=submission",
+        headers=t_headers,
+    )
+    assert sub_preview.status_code == 200
+    sp_data = sub_preview.json()
+    assert sp_data["source"] == "submission"
+    assert sp_data["has_snapshot"] is True
+    assert sp_data["title"] == "One-Sample z-Test"  # NOT "SPOOFED"!
+    assert sp_data["steps"][1]["expected"] == ["p-value: 0.0082"]
+
+    # 6. Teacher changes Q1 Step 2 post-submission to Incorrect (score drops below 100%) -> auto_exempt cleared!
+    ov_sub = client.post(
+        "/api/teacher/assessments/assess-1/students/student-1/submission-override",
+        headers=t_headers,
+        json={"question_index": 1, "step_index": 2, "earned_credit": False},
+    )
+    assert ov_sub.status_code == 200
+    ov_data = ov_sub.json()
+    assert ov_data["score"] == 83  # (2/3 + 1.0) / 2 = 0.8333 -> 83%
+    bd1 = ov_data["details"]["question_breakdown"][0]
+    assert bd1["teacher_override_full_credit"] is False
+    assert [m["step_index"] for m in bd1["missed_steps"]] == [2]
+    # Child auto_exempt correction submission was cleared so student retakes corrections if needed
+    assert not any(s.get("assessment_id") == "corr-1" for s in db.submissions)
+
+
+def test_teacher_pages_include_confirm_and_side_by_side_hooks():
+    live_html = (ROOT / "app" / "templates" / "teacher_live.html").read_text(encoding="utf-8")
+    teacher_js = (ROOT / "app" / "static" / "teacher.js").read_text(encoding="utf-8")
+    for text in (live_html, teacher_js):
+        assert "window.showConfirm" in text
+        assert "Save Change" in text
+        assert "/override-step" in text
+        assert "/submission-override" in text
+        assert "?source=" in text
+        assert "Teacher Answer Key" in text
+        assert "Student Work" in text

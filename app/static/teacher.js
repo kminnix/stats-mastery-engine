@@ -2361,6 +2361,9 @@ function renderGradebook(gradebook) {
 
 let activeResultsModalContext = null;
 let activeExpandedLiveStudentId = null;
+let activeOpenLivePreviewKeys = new Set();
+let activeExpandedSubmittedStudentIds = new Set();
+let activeOpenSubmittedPreviewKeys = new Set();
 
 function formatLiveQuestionStatus(status) {
     const map = {
@@ -2389,6 +2392,149 @@ function setLiveManageStatus(message, isError = false) {
     banner.textContent = message;
 }
 
+function createGradeConfirmPill({ text, title, variant = 'pending', disabled = false, onClick }) {
+    const palette = {
+        correct: { bg: '#dcfce7', fg: '#166534', border: '#86efac' },
+        incorrect: { bg: '#fee2e2', fg: '#991b1b', border: '#fca5a5' },
+        pending: { bg: '#f1f5f9', fg: '#334155', border: '#cbd5e1' },
+    }[variant] || { bg: '#f1f5f9', fg: '#334155', border: '#cbd5e1' };
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = text;
+    if (title) btn.title = title;
+    btn.disabled = disabled;
+    btn.style.cssText = `display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:0.75rem;font-weight:700;border:1px solid ${palette.border};background:${palette.bg};color:${palette.fg};cursor:pointer;`;
+    if (onClick) btn.addEventListener('click', onClick);
+    return btn;
+}
+
+async function confirmAndOverrideGrade({
+    assessmentId,
+    studentId,
+    studentName,
+    qNum,
+    stepIndex = null,
+    earnedCredit,
+    questionScore = null,
+    isSubmission = false,
+    buttonEl = null,
+    onSuccess = null
+}) {
+    const isFrqScore = questionScore !== null && stepIndex === null;
+    const targetLabel = stepIndex !== null ? `Step ${stepIndex} of Q${qNum}` : `Q${qNum}`;
+    const outcomeLabel = isFrqScore
+        ? `${Math.round(Number(questionScore) * 4)}/4 (${Math.round(Number(questionScore) * 100)}%)`
+        : (earnedCredit ? 'Correct (Full Credit)' : 'Incorrect (No Credit)');
+    const confirmed = await window.showConfirm(
+        `Change ${targetLabel} for ${studentName || 'this student'} to ${outcomeLabel}?\n\n` +
+        `Are you sure you want to save this grade change?`,
+        {
+            title: 'Save Grade Change?',
+            confirmText: 'Save Change',
+            danger: !isFrqScore && !earnedCredit
+        }
+    );
+    if (!confirmed) return false;
+
+    const origText = buttonEl ? buttonEl.textContent : '';
+    if (buttonEl) {
+        buttonEl.disabled = true;
+        buttonEl.textContent = 'Saving…';
+    }
+    setLiveManageStatus('');
+    const endpoint = isSubmission
+        ? `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/submission-override`
+        : `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/override-step`;
+    try {
+        const payload = {
+            question_index: qNum,
+            earned_credit: Boolean(earnedCredit),
+            ...(stepIndex !== null ? { step_index: stepIndex } : {}),
+            ...(questionScore !== null ? { question_score: Number(questionScore) } : {})
+        };
+        const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify(payload)
+        });
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(result.detail || `Could not save grade override (${res.status}).`);
+        if (isSubmission) {
+            activeExpandedSubmittedStudentIds.add(String(studentId));
+            invalidateTeacherCache('gradebook', 'assessments');
+            if (activeView === 'gradebook') loadGradebook(false);
+            await viewAssessmentResults(
+                assessmentId,
+                activeResultsModalContext?.title || '',
+                activeResultsModalContext?.itemType || 'assignment',
+                activeExpandedLiveStudentId
+            );
+            setLiveManageStatus(`Saved post-submission grade change on ${targetLabel} for ${studentName}. New score: ${result.score ?? '—'}%.`);
+        } else {
+            activeExpandedLiveStudentId = studentId;
+            await loadInProgressAssessmentDrafts(assessmentId, studentId, activeResultsModalContext?.itemType);
+            setLiveManageStatus(`Saved grade change on ${targetLabel} for ${studentName}.`);
+        }
+        if (typeof onSuccess === 'function') await onSuccess(result);
+        return true;
+    } catch (error) {
+        setLiveManageStatus(error.message || 'Could not save grade change.', true);
+        if (buttonEl) {
+            buttonEl.disabled = false;
+            buttonEl.textContent = origText;
+        }
+        return false;
+    }
+}
+
+function appendQuestionOverrideControls(container, q, assessmentId, studentId, studentName, isSubmission, onSuccess = null) {
+    if (Array.isArray(q.steps) && q.steps.length > 0) {
+        q.steps.forEach(s => {
+            const variant = s.earned_credit ? 'correct' : s.resolved ? 'incorrect' : 'pending';
+            const symbol = s.earned_credit ? '✔' : s.resolved ? '✘' : '·';
+            const overrideMark = s.teacher_override ? ' ✎' : '';
+            const attText = s.max_attempts ? ` ${s.attempts_used}/${s.max_attempts}` : '';
+            const pill = createGradeConfirmPill({
+                text: `S${s.step_num}:${attText} ${symbol}${overrideMark}`.replace(/\s+/g, ' '),
+                title: `Click to change Step ${s.step_num} to ${s.earned_credit ? 'Incorrect (✘)' : 'Correct (✔)'}`,
+                variant,
+                onClick: () => confirmAndOverrideGrade({
+                    assessmentId,
+                    studentId,
+                    studentName,
+                    qNum: q.q_num,
+                    stepIndex: s.step_num,
+                    earnedCredit: !s.earned_credit,
+                    isSubmission,
+                    buttonEl: pill,
+                    onSuccess
+                })
+            });
+            container.appendChild(pill);
+        });
+        return;
+    }
+    const isCorrect = q.status === 'completed_correct' || q.correct === true || (Number(q.score) >= 1 - 1e-6 && q.completed !== false);
+    const variant = isCorrect ? 'correct' : (q.attempted || isSubmission || q.completed) ? 'incorrect' : 'pending';
+    const overrideMark = q.teacher_override ? ' ✎' : '';
+    const togglePill = createGradeConfirmPill({
+        text: isCorrect ? `✔ Correct${overrideMark}` : `✘ Mark ✔${overrideMark}`,
+        title: isCorrect ? `Click to mark Q${q.q_num} Incorrect` : `Click to mark Q${q.q_num} Correct`,
+        variant,
+        onClick: () => confirmAndOverrideGrade({
+            assessmentId,
+            studentId,
+            studentName,
+            qNum: q.q_num,
+            earnedCredit: !isCorrect,
+            isSubmission,
+            buttonEl: togglePill,
+            onSuccess
+        })
+    });
+    container.appendChild(togglePill);
+}
+
 async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = null, itemType = null) {
     const section = document.getElementById('results-live-section');
     const tbody = document.getElementById('results-live-tbody');
@@ -2413,6 +2559,8 @@ async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = 
         const drafts = Array.isArray(data.drafts) ? data.drafts : [];
         const effectiveType = itemType || data.task_type || activeResultsModalContext?.itemType || 'assignment';
         if (countEl) countEl.textContent = String(drafts.length);
+        const prevOpenLiveKeys = new Set(activeOpenLivePreviewKeys);
+        activeOpenLivePreviewKeys.clear();
         tbody.replaceChildren();
 
         if (data.server_drafts_available === false) {
@@ -2461,7 +2609,7 @@ async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = 
                     <tr style="border-bottom: 1px solid #cbd5e1; color: #475569;">
                         <th style="text-align: left; padding: 6px 8px;">Question</th>
                         <th style="text-align: left; padding: 6px 8px;">Status</th>
-                        <th style="text-align: left; padding: 6px 8px;">Attempts</th>
+                        <th style="text-align: left; padding: 6px 8px;">Steps (click ✔/✘ to grade)</th>
                         <th style="text-align: right; padding: 6px 8px;">Teacher Actions</th>
                     </tr>
                 </thead>
@@ -2476,20 +2624,30 @@ async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = 
                     qRow.style.background = '#eff6ff';
                 }
                 const stInfo = formatLiveQuestionStatus(q.status);
-                const stepSummary = Array.isArray(q.steps) && q.steps.length
-                    ? q.steps.map(s => `S${s.step_num}: ${s.attempts_used}/${s.max_attempts}${s.earned_credit ? ' ✔' : s.resolved ? ' ✘' : ''}`).join(' · ')
-                    : (q.attempted ? '1 attempt' : '—');
                 const extraTags = [];
                 if (q.is_current) extraTags.push('<span style="background:#dbeafe;color:#1d4ed8;padding:1px 6px;border-radius:999px;font-size:0.74rem;font-weight:700;margin-left:5px;">Current</span>');
                 if (q.extra_attempts > 0) extraTags.push(`<span style="background:#e0f2fe;color:#0369a1;padding:1px 6px;border-radius:999px;font-size:0.75rem;margin-left:4px;">+${q.extra_attempts} extra</span>`);
                 if (q.reset_count > 0) extraTags.push(`<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:999px;font-size:0.75rem;margin-left:4px;">Reset ×${q.reset_count}</span>`);
+                if (q.teacher_override) extraTags.push('<span style="background:#ede9fe;color:#5b21b6;padding:1px 6px;border-radius:999px;font-size:0.74rem;margin-left:4px;">✎ Graded</span>');
 
                 qRow.innerHTML = `
                     <td style="padding: 7px 8px;"><strong>Q${q.q_num}</strong>: ${escapeHtml(q.title || q.topic || 'Question')}${extraTags.join('')}</td>
                     <td style="padding: 7px 8px;"><span style="background:${stInfo.bg};color:${stInfo.fg};padding:2px 8px;border-radius:999px;font-weight:600;font-size:0.76rem;white-space:nowrap;">${escapeHtml(stInfo.label)}</span></td>
-                    <td style="padding: 7px 8px; color: #475569;">${escapeHtml(stepSummary)}</td>
+                    <td class="q-steps-cell" style="padding: 7px 8px;"></td>
                     <td class="q-action-cell" style="padding: 7px 8px; text-align: right; white-space: nowrap;"></td>
                 `;
+
+                const stepsWrap = document.createElement('div');
+                stepsWrap.style.cssText = 'display: flex; flex-wrap: wrap; align-items: center; gap: 5px;';
+                appendQuestionOverrideControls(
+                    stepsWrap,
+                    q,
+                    assessmentId,
+                    draft.student_id,
+                    draft.student_name || 'Student',
+                    false
+                );
+                qRow.querySelector('.q-steps-cell').appendChild(stepsWrap);
 
                 const previewRow = document.createElement('tr');
                 previewRow.hidden = true;
@@ -2504,13 +2662,23 @@ async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = 
                 const viewBtn = document.createElement('button');
                 viewBtn.type = 'button';
                 viewBtn.className = 'btn-secondary btn-sm';
-                viewBtn.textContent = '👁 View';
-                viewBtn.title = `Preview Q${q.q_num} prompt, entered answers, and teacher answer key for ${draft.student_name}`;
+                viewBtn.textContent = '👁 View & Key';
+                viewBtn.title = `Preview Q${q.q_num} prompt, student work, and teacher answer key side-by-side`;
                 viewBtn.setAttribute('aria-expanded', 'false');
-                const openPreview = () => toggleStudentQuestionPreview(
-                    assessmentId, draft.student_id, q.q_num, previewRow, previewCell, viewBtn
+                const openPreview = (forceOpen = false) => toggleStudentQuestionPreview(
+                    assessmentId,
+                    draft.student_id,
+                    q.q_num,
+                    previewRow,
+                    previewCell,
+                    viewBtn,
+                    {
+                        source: 'draft',
+                        studentName: draft.student_name || 'Student',
+                        forceOpen
+                    }
                 );
-                viewBtn.addEventListener('click', openPreview);
+                viewBtn.addEventListener('click', () => openPreview(false));
                 previewTriggers.set(q.q_num, { openPreview, previewRow });
 
                 const extraBtn = document.createElement('button');
@@ -2534,6 +2702,10 @@ async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = 
                 actionCell.append(viewBtn, extraBtn, resetBtn);
                 qBody.appendChild(qRow);
                 qBody.appendChild(previewRow);
+
+                if (initiallyOpen && prevOpenLiveKeys.has(`${draft.student_id}:${q.q_num}`)) {
+                    openPreview(true);
+                }
             });
             cell.appendChild(qTable);
             drawer.appendChild(cell);
@@ -2567,7 +2739,7 @@ async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = 
                     }
                     const target = previewTriggers.get(currentQNum);
                     if (target && target.previewRow.hidden) {
-                        target.openPreview();
+                        target.openPreview(true);
                     }
                 });
                 actionsCell.appendChild(quickViewBtn);
@@ -2583,20 +2755,29 @@ async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = 
     }
 }
 
-async function toggleStudentQuestionPreview(assessmentId, studentId, qNum, previewRow, previewCell, buttonEl) {
-    if (!previewRow.hidden) {
+async function toggleStudentQuestionPreview(assessmentId, studentId, qNum, previewRow, previewCell, buttonEl, options = {}) {
+    const source = options.source || 'draft';
+    const isSubmission = source === 'submission';
+    const studentName = options.studentName || 'Student';
+    const keySet = isSubmission ? activeOpenSubmittedPreviewKeys : activeOpenLivePreviewKeys;
+    const key = `${studentId}:${qNum}`;
+    const defaultBtnLabel = isSubmission ? '👁 View & Grade' : '👁 View & Key';
+
+    if (!previewRow.hidden && !options.forceOpen) {
         previewRow.hidden = true;
-        buttonEl.textContent = '👁 View';
+        keySet.delete(key);
+        buttonEl.textContent = defaultBtnLabel;
         buttonEl.setAttribute('aria-expanded', 'false');
         return;
     }
     previewRow.hidden = false;
+    keySet.add(key);
     buttonEl.textContent = 'Hide';
     buttonEl.setAttribute('aria-expanded', 'true');
     previewCell.innerHTML = '<span style="color: #64748b; font-size: 0.84rem;">Loading question preview…</span>';
     try {
         const res = await fetch(
-            `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/questions/${encodeURIComponent(qNum)}`,
+            `/api/teacher/assessments/${encodeURIComponent(assessmentId)}/students/${encodeURIComponent(studentId)}/questions/${encodeURIComponent(qNum)}?source=${encodeURIComponent(source)}`,
             { headers: getAuthHeaders() }
         );
         const data = await res.json().catch(() => ({}));
@@ -2606,22 +2787,101 @@ async function toggleStudentQuestionPreview(assessmentId, studentId, qNum, previ
         container.style.cssText = 'border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; background: #f8fafc; font-size: 0.86rem; color: #1e293b;';
 
         const heading = document.createElement('div');
-        heading.style.cssText = 'font-weight: 700; margin-bottom: 8px; color: #0f172a; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;';
-        const prefix = data.task_type === 'test' ? 'Locked' : 'Live';
-        heading.textContent = `${prefix} Q${data.q_num}: ${data.title || data.topic || 'Question'}`;
-        if (data.is_current) {
+        heading.style.cssText = 'font-weight: 700; margin-bottom: 8px; color: #0f172a; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;';
+        const titleWrap = document.createElement('div');
+        titleWrap.style.cssText = 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap;';
+        const prefix = isSubmission ? 'Submitted' : (data.task_type === 'test' ? 'Locked' : 'Live');
+        const titleSpan = document.createElement('span');
+        titleSpan.textContent = `${prefix} Q${data.q_num}: ${data.title || data.topic || 'Question'}`;
+        titleWrap.appendChild(titleSpan);
+        if (data.is_current && !isSubmission) {
             const curBadge = document.createElement('span');
             curBadge.style.cssText = 'background:#dbeafe;color:#1d4ed8;padding:2px 8px;border-radius:999px;font-size:0.74rem;font-weight:700;';
             curBadge.textContent = 'Student is viewing this now';
-            heading.appendChild(curBadge);
+            titleWrap.appendChild(curBadge);
         }
+        if (data.teacher_override) {
+            const ovBadge = document.createElement('span');
+            ovBadge.style.cssText = 'background:#ede9fe;color:#5b21b6;padding:2px 8px;border-radius:999px;font-size:0.74rem;font-weight:700;';
+            ovBadge.textContent = '✎ Teacher Graded';
+            titleWrap.appendChild(ovBadge);
+        }
+        heading.appendChild(titleWrap);
+
+        const controlsWrap = document.createElement('div');
+        controlsWrap.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;';
+
+        const keyToggleBtn = document.createElement('button');
+        keyToggleBtn.type = 'button';
+        keyToggleBtn.className = 'btn-secondary btn-sm';
+        keyToggleBtn.textContent = '🙈 Hide Answer Key';
+        keyToggleBtn.setAttribute('aria-pressed', 'true');
+        controlsWrap.appendChild(keyToggleBtn);
+
+        const markCorrectBtn = createGradeConfirmPill({
+            text: '✔ Mark Q Full Credit',
+            title: `Mark all of Q${data.q_num} correct (100%)`,
+            variant: 'correct',
+            onClick: () => confirmAndOverrideGrade({
+                assessmentId, studentId, studentName, qNum, earnedCredit: true, isSubmission, buttonEl: markCorrectBtn
+            })
+        });
+        const markWrongBtn = createGradeConfirmPill({
+            text: '✘ Mark Q Incorrect',
+            title: `Mark Q${data.q_num} incorrect (0%)`,
+            variant: 'incorrect',
+            onClick: () => confirmAndOverrideGrade({
+                assessmentId, studentId, studentName, qNum, earnedCredit: false, isSubmission, buttonEl: markWrongBtn
+            })
+        });
+        controlsWrap.append(markCorrectBtn, markWrongBtn);
+
+        if (data.problem_mode === 'full_frq') {
+            const frqSel = document.createElement('select');
+            frqSel.style.cssText = 'padding: 3px 6px; font-size: 0.78rem; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff;';
+            [4, 3, 2, 1, 0].forEach(pts => {
+                const opt = document.createElement('option');
+                opt.value = String(pts / 4);
+                opt.textContent = `${pts}/4 (${Math.round((pts / 4) * 100)}%)`;
+                if (Math.round(Number(data.score ?? 0) * 4) === pts) opt.selected = true;
+                frqSel.appendChild(opt);
+            });
+            const saveFrqBtn = createGradeConfirmPill({
+                text: 'Save FRQ Score',
+                variant: 'pending',
+                onClick: () => {
+                    const frac = Number(frqSel.value);
+                    return confirmAndOverrideGrade({
+                        assessmentId,
+                        studentId,
+                        studentName,
+                        qNum,
+                        earnedCredit: frac >= 1 - 1e-6,
+                        questionScore: frac,
+                        isSubmission,
+                        buttonEl: saveFrqBtn
+                    });
+                }
+            });
+            controlsWrap.append(frqSel, saveFrqBtn);
+        }
+        heading.appendChild(controlsWrap);
         container.appendChild(heading);
 
-        const promptBox = document.createElement('div');
-        promptBox.className = 'problem-text';
-        promptBox.style.cssText = 'background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; overflow-x: auto; line-height: 1.5;';
-        promptBox.innerHTML = data.prompt || '<em>No prompt available.</em>';
-        container.appendChild(promptBox);
+        if (isSubmission && data.has_snapshot === false) {
+            const note = document.createElement('div');
+            note.style.cssText = 'background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:6px;padding:7px 10px;margin-bottom:10px;font-size:0.81rem;';
+            note.textContent = 'Submitted before full question snapshots were enabled — exact prompt text is unavailable, but you can still override question/step credit below.';
+            container.appendChild(note);
+        }
+
+        if (data.prompt) {
+            const promptBox = document.createElement('div');
+            promptBox.className = 'problem-text';
+            promptBox.style.cssText = 'background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; overflow-x: auto; line-height: 1.5;';
+            promptBox.innerHTML = data.prompt;
+            container.appendChild(promptBox);
+        }
 
         if (data.table_data && Array.isArray(data.table_data.headers) && Array.isArray(data.table_data.rows)) {
             const tbl = document.createElement('table');
@@ -2651,66 +2911,122 @@ async function toggleStudentQuestionPreview(assessmentId, studentId, qNum, previ
             container.appendChild(tbl);
         }
 
+        const keyCols = [];
+        const gridCss = 'display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; margin-top: 4px;';
+        const studentColCss = 'background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 10px;';
+        const keyColCss = 'background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 7px 10px;';
+
         if (Array.isArray(data.steps) && data.steps.length) {
             const stepList = document.createElement('div');
-            stepList.style.cssText = 'display: flex; flex-direction: column; gap: 6px;';
+            stepList.style.cssText = 'display: flex; flex-direction: column; gap: 7px;';
             data.steps.forEach(s => {
-                const rowDiv = document.createElement('div');
-                rowDiv.style.cssText = 'display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 10px;';
-                const left = document.createElement('span');
-                left.innerHTML = `<strong>Step ${s.step_num}:</strong> ${escapeHtml(s.label || '')}`;
-                const entered = Array.isArray(s.student_values) && s.student_values.filter(v => v !== '').length
-                    ? `Entered: ${s.student_values.filter(v => v !== '').join(', ')}`
-                    : 'No answer entered yet';
-                const right = document.createElement('span');
-                right.style.cssText = 'color: #475569; font-family: monospace; font-size: 0.8rem;';
-                const statusTag = s.earned_credit ? ' ✔ Correct' : s.resolved ? ' ✘ Locked' : '';
-                const attTxt = s.max_attempts ? ` (${s.attempts_used}/${s.max_attempts})` : '';
-                right.textContent = `${entered}${attTxt}${statusTag}`;
-                rowDiv.append(left, right);
-                stepList.appendChild(rowDiv);
+                const card = document.createElement('div');
+                card.style.cssText = 'background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px;';
+
+                const cardHead = document.createElement('div');
+                cardHead.style.cssText = 'display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 5px;';
+                const leftTitle = document.createElement('span');
+                leftTitle.innerHTML = `<strong>Step ${s.step_num}:</strong> ${escapeHtml(s.label || '')}`;
+                const rightControls = document.createElement('span');
+                rightControls.style.cssText = 'display: inline-flex; align-items: center; gap: 6px;';
+                const attTxt = document.createElement('span');
+                attTxt.style.cssText = 'color: #64748b; font-size: 0.76rem;';
+                attTxt.textContent = s.max_attempts ? `Attempts: ${s.attempts_used}/${s.max_attempts}` : '';
+                const toggleBtn = createGradeConfirmPill({
+                    text: s.earned_credit
+                        ? `✔ Correct${s.teacher_override ? ' ✎' : ''} (Click to mark ✘)`
+                        : s.resolved
+                            ? `✘ Incorrect${s.teacher_override ? ' ✎' : ''} (Click to mark ✔)`
+                            : '· Pending (Mark ✔)',
+                    variant: s.earned_credit ? 'correct' : s.resolved ? 'incorrect' : 'pending',
+                    onClick: () => confirmAndOverrideGrade({
+                        assessmentId,
+                        studentId,
+                        studentName,
+                        qNum,
+                        stepIndex: s.step_num,
+                        earnedCredit: !s.earned_credit,
+                        isSubmission,
+                        buttonEl: toggleBtn
+                    })
+                });
+                rightControls.append(attTxt, toggleBtn);
+                cardHead.append(leftTitle, rightControls);
+                card.appendChild(cardHead);
+
+                const grid = document.createElement('div');
+                grid.style.cssText = gridCss;
+                const studentCol = document.createElement('div');
+                studentCol.style.cssText = studentColCss;
+                const enteredList = Array.isArray(s.student_values)
+                    ? s.student_values.filter(v => String(v ?? '') !== '')
+                    : [];
+                studentCol.innerHTML = `<div style="font-size:0.71rem;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:3px;">Student Work</div><div style="font-size:0.83rem;word-break:break-word;">${
+                    enteredList.length ? escapeHtml(enteredList.join(', ')) : '<em>No answer entered yet</em>'
+                }</div>`;
+
+                const keyCol = document.createElement('div');
+                keyCol.style.cssText = keyColCss;
+                const expectedList = Array.isArray(s.expected) ? s.expected.filter(Boolean) : [];
+                keyCol.innerHTML = `<div style="font-size:0.71rem;font-weight:700;text-transform:uppercase;color:#92400e;margin-bottom:3px;">Teacher Answer Key</div><div style="font-size:0.83rem;word-break:break-word;">${
+                    expectedList.length ? `<code>${escapeHtml(expectedList.join(' | '))}</code>` : '<em>See worked solution below</em>'
+                }</div>`;
+                keyCols.push(keyCol);
+                grid.append(studentCol, keyCol);
+                card.appendChild(grid);
+                stepList.appendChild(card);
             });
             container.appendChild(stepList);
-        } else if (data.answer) {
-            const ans = document.createElement('div');
-            ans.style.cssText = 'font-family: monospace; color: #334155;';
-            ans.textContent = `Student entered: ${data.answer}`;
-            container.appendChild(ans);
+        } else {
+            const grid = document.createElement('div');
+            grid.style.cssText = gridCss;
+
+            const studentCol = document.createElement('div');
+            studentCol.style.cssText = studentColCss;
+            const studentText = data.frq_response_text || data.answer || '';
+            studentCol.innerHTML = `<div style="font-size:0.71rem;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:3px;">Student Work</div><div style="font-size:0.83rem;white-space:pre-wrap;word-break:break-word;">${
+                studentText ? escapeHtml(studentText) : '<em>No answer entered yet</em>'
+            }</div>`;
+            if (data.frq_evaluation?.sections) {
+                const secWrap = document.createElement('div');
+                secWrap.style.cssText = 'margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;';
+                Object.entries(data.frq_evaluation.sections).forEach(([secName, sec]) => {
+                    const item = document.createElement('div');
+                    item.innerHTML = `<strong>${escapeHtml(secName.toUpperCase())} (${escapeHtml(sec.score_code || '')}):</strong> ${escapeHtml(sec.feedback || '')}`;
+                    secWrap.appendChild(item);
+                });
+                studentCol.appendChild(secWrap);
+            }
+
+            const keyCol = document.createElement('div');
+            keyCol.style.cssText = keyColCss;
+            keyCol.innerHTML = `<div style="font-size:0.71rem;font-weight:700;text-transform:uppercase;color:#92400e;margin-bottom:3px;">Teacher Answer Key</div><div style="font-size:0.83rem;white-space:pre-wrap;word-break:break-word;">${
+                data.expected_answer ? escapeHtml(String(data.expected_answer)) : '<em>No separate answer key</em>'
+            }</div>`;
+            keyCols.push(keyCol);
+            grid.append(studentCol, keyCol);
+            container.appendChild(grid);
         }
 
-        const hasStepExpected = Array.isArray(data.steps) && data.steps.some(s => Array.isArray(s.expected) && s.expected.length > 0);
-        if (hasStepExpected || data.expected_answer || data.solution) {
-            const keyDetails = document.createElement('details');
-            keyDetails.style.cssText = 'margin-top: 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 8px 10px;';
-            const keySummary = document.createElement('summary');
-            keySummary.style.cssText = 'cursor: pointer; font-weight: 700; color: #92400e; font-size: 0.83rem;';
-            keySummary.textContent = '🔑 Teacher Answer Key & Worked Solution (click to reveal)';
-            keyDetails.appendChild(keySummary);
+        let keyVisible = true;
+        keyToggleBtn.addEventListener('click', () => {
+            keyVisible = !keyVisible;
+            keyToggleBtn.setAttribute('aria-pressed', String(keyVisible));
+            keyToggleBtn.textContent = keyVisible ? '🙈 Hide Answer Key' : '🔑 Show Answer Key';
+            keyCols.forEach(col => { col.style.display = keyVisible ? 'block' : 'none'; });
+        });
 
-            const keyBody = document.createElement('div');
-            keyBody.style.cssText = 'margin-top: 8px; display: flex; flex-direction: column; gap: 6px; color: #1e293b;';
-            if (hasStepExpected) {
-                data.steps.forEach(s => {
-                    if (!Array.isArray(s.expected) || !s.expected.length) return;
-                    const expRow = document.createElement('div');
-                    expRow.style.cssText = 'font-size: 0.82rem; background: #ffffff; border: 1px solid #fde68a; border-radius: 5px; padding: 5px 8px;';
-                    expRow.innerHTML = `<strong>Step ${s.step_num} expected:</strong> <code>${escapeHtml(s.expected.join(' | '))}</code>`;
-                    keyBody.appendChild(expRow);
-                });
-            } else if (data.expected_answer) {
-                const expRow = document.createElement('div');
-                expRow.style.cssText = 'font-size: 0.82rem; background: #ffffff; border: 1px solid #fde68a; border-radius: 5px; padding: 5px 8px;';
-                expRow.innerHTML = `<strong>Expected answer:</strong> <code>${escapeHtml(String(data.expected_answer))}</code>`;
-                keyBody.appendChild(expRow);
-            }
-            if (data.solution) {
-                const solBox = document.createElement('div');
-                solBox.style.cssText = 'font-size: 0.83rem; background: #ffffff; border: 1px solid #fde68a; border-radius: 5px; padding: 8px 10px; line-height: 1.5;';
-                solBox.innerHTML = data.solution;
-                keyBody.appendChild(solBox);
-            }
-            keyDetails.appendChild(keyBody);
-            container.appendChild(keyDetails);
+        if (data.solution) {
+            const solDetails = document.createElement('details');
+            solDetails.style.cssText = 'margin-top: 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 8px 10px;';
+            const solSummary = document.createElement('summary');
+            solSummary.style.cssText = 'cursor: pointer; font-weight: 700; color: #92400e; font-size: 0.83rem;';
+            solSummary.textContent = '🔑 Teacher Answer Key & Worked Solution (click to expand)';
+            const solBox = document.createElement('div');
+            solBox.style.cssText = 'margin-top: 8px; font-size: 0.83rem; background: #ffffff; border: 1px solid #fde68a; border-radius: 5px; padding: 8px 10px; line-height: 1.5;';
+            solBox.innerHTML = data.solution;
+            solDetails.append(solSummary, solBox);
+            container.appendChild(solDetails);
         }
 
         previewCell.replaceChildren(container);
@@ -2888,7 +3204,13 @@ function refreshResultsModal() {
 }
 
 async function viewAssessmentResults(assessmentId, title, itemType = 'assignment', expandedStudentId = null) {
-    if (activeResultsModalContext?.assessmentId !== assessmentId) {
+    const isSameAssessment = activeResultsModalContext?.assessmentId === assessmentId;
+    if (!isSameAssessment) {
+        activeExpandedLiveStudentId = expandedStudentId;
+        activeOpenLivePreviewKeys.clear();
+        activeExpandedSubmittedStudentIds.clear();
+        activeOpenSubmittedPreviewKeys.clear();
+    } else if (expandedStudentId) {
         activeExpandedLiveStudentId = expandedStudentId;
     }
     activeResultsModalContext = { assessmentId, title, itemType };
@@ -2915,13 +3237,13 @@ async function viewAssessmentResults(assessmentId, title, itemType = 'assignment
     }
     if (liveSubtitle) {
         liveSubtitle.textContent = itemType === 'test'
-            ? 'Questions lock automatically once a student starts. Click "👁 View" to inspect their screen, reset a question, or grant an extra attempt.'
-            : 'Watch students\' live progress and current question as they work. Click "👁 View Q#" to see their exact prompt, entered answers, and teacher answer key for remote help.';
+            ? 'Questions lock automatically once a student starts. Click "👁 View & Key" to inspect their screen, click ✔/✘ step pills to grade, reset a question, or grant an extra attempt.'
+            : 'Watch students\' live progress and current question as they work. Click "👁 View & Key" to see their exact prompt, entered answers, and teacher answer key side-by-side.';
     }
     tbody.innerHTML = '<tr><td colspan="4" style="color: #94a3b8; padding: 24px;">Loading results...</td></tr>';
     modal.style.display = 'flex';
 
-    loadInProgressAssessmentDrafts(assessmentId, expandedStudentId, itemType);
+    loadInProgressAssessmentDrafts(assessmentId, activeExpandedLiveStudentId, itemType);
 
     try {
         const res = await fetch(
@@ -2945,6 +3267,9 @@ async function viewAssessmentResults(assessmentId, title, itemType = 'assignment
             return;
         }
 
+        const prevOpenSubKeys = new Set(activeOpenSubmittedPreviewKeys);
+        activeOpenSubmittedPreviewKeys.clear();
+
         submissions.forEach(submission => {
             const row = document.createElement('tr');
             const submittedDate = submission.submitted_at
@@ -2962,42 +3287,146 @@ async function viewAssessmentResults(assessmentId, title, itemType = 'assignment
                 <td>${escapeHtml(scoreText)}</td>
                 <td>${escapeHtml(dateText)}</td>
             `;
+            const sid = String(submission.student_id || '');
+            const drawerOpen = Boolean(sid && activeExpandedSubmittedStudentIds.has(sid));
             const drawer = document.createElement('tr');
-            drawer.hidden = true;
+            drawer.hidden = !drawerOpen;
             const cell = document.createElement('td');
             cell.colSpan = 4;
             cell.className = 'col-left';
+            cell.style.background = '#f8fafc';
+            cell.style.padding = '12px 14px';
+
             if (itemType === 'test') {
                 const tabCount = Number(submission.details?.tab_switches || 0);
                 const tabLog = Array.isArray(submission.details?.tab_switch_log)
                     ? submission.details.tab_switch_log
                     : [];
                 const tabInfo = document.createElement('p');
+                tabInfo.style.cssText = 'margin: 0 0 10px; font-size: 0.84rem; color: #475569;';
                 tabInfo.textContent = `Tab switches: ${tabCount}${tabLog.length ? ` — ${tabLog.join(', ')}` : ''}`;
                 cell.appendChild(tabInfo);
             }
-            const breakdown = submission.details?.question_breakdown;
-            if (!Array.isArray(breakdown) || breakdown.length === 0) {
-                cell.textContent = 'Detailed question breakdown is not available for this submission.';
-            } else {
-                const list = document.createElement('ul');
-                breakdown.forEach(question => {
-                    const item = document.createElement('li');
-                    const firstTry = question.steps_first_try == null || question.total_steps == null
-                        ? '—' : `${question.steps_first_try}/${question.total_steps}`;
-                    item.textContent = `Q${question.q_num}: ${question.title || question.topic || 'Question'} — ${question.mode || '—'} — ${question.points_earned ?? '—'}/${question.max_points ?? '—'} points — ${firstTry} first-try steps — ${question.attempts_used ?? '—'} attempts`;
-                    list.appendChild(item);
+
+            const questions = Array.isArray(submission.questions) && submission.questions.length
+                ? submission.questions
+                : [];
+            if (questions.length > 0) {
+                const qTable = document.createElement('table');
+                qTable.style.width = '100%';
+                qTable.style.borderCollapse = 'collapse';
+                qTable.style.fontSize = '0.85rem';
+                qTable.innerHTML = `
+                    <thead>
+                        <tr style="border-bottom: 1px solid #cbd5e1; color: #475569;">
+                            <th style="text-align: left; padding: 6px 8px;">Question</th>
+                            <th style="text-align: left; padding: 6px 8px;">Score</th>
+                            <th style="text-align: left; padding: 6px 8px;">Steps (click ✔/✘ to grade)</th>
+                            <th style="text-align: right; padding: 6px 8px;">Review</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                `;
+                const qBody = qTable.querySelector('tbody');
+                questions.forEach(q => {
+                    const qRow = document.createElement('tr');
+                    qRow.style.borderBottom = '1px solid #e2e8f0';
+                    const stInfo = formatLiveQuestionStatus(q.status);
+                    const scoreLabel = Number.isFinite(Number(q.score))
+                        ? `${Math.round(Number(q.score) * 100)}%`
+                        : (q.points_earned != null && q.max_points != null ? `${q.points_earned}/${q.max_points}` : stInfo.label);
+                    const overrideBadge = q.teacher_override
+                        ? '<span style="background:#ede9fe;color:#5b21b6;padding:1px 6px;border-radius:999px;font-size:0.74rem;margin-left:5px;">✎ Overridden</span>'
+                        : '';
+                    qRow.innerHTML = `
+                        <td style="padding: 7px 8px;"><strong>Q${q.q_num}</strong>: ${escapeHtml(q.title || q.topic || 'Question')}${overrideBadge}</td>
+                        <td style="padding: 7px 8px;"><span style="background:${stInfo.bg};color:${stInfo.fg};padding:2px 8px;border-radius:999px;font-weight:600;font-size:0.75rem;white-space:nowrap;">${escapeHtml(scoreLabel)}</span></td>
+                        <td class="q-steps-cell" style="padding: 7px 8px;"></td>
+                        <td class="q-action-cell" style="padding: 7px 8px; text-align: right; white-space: nowrap;"></td>
+                    `;
+
+                    const stepsWrap = document.createElement('div');
+                    stepsWrap.style.cssText = 'display: flex; flex-wrap: wrap; align-items: center; gap: 5px;';
+                    appendQuestionOverrideControls(
+                        stepsWrap,
+                        q,
+                        assessmentId,
+                        submission.student_id,
+                        submission.student_name || 'Student',
+                        true
+                    );
+                    qRow.querySelector('.q-steps-cell').appendChild(stepsWrap);
+
+                    const previewRow = document.createElement('tr');
+                    previewRow.hidden = true;
+                    const previewCell = document.createElement('td');
+                    previewCell.colSpan = 4;
+                    previewCell.style.padding = '10px 12px';
+                    previewCell.style.background = '#ffffff';
+                    previewCell.style.borderBottom = '1px solid #cbd5e1';
+                    previewRow.appendChild(previewCell);
+
+                    const viewBtn = document.createElement('button');
+                    viewBtn.type = 'button';
+                    viewBtn.className = 'btn-secondary btn-sm';
+                    viewBtn.textContent = '👁 View & Grade';
+                    viewBtn.title = `View Q${q.q_num} prompt, student work, and teacher answer key side-by-side`;
+                    viewBtn.setAttribute('aria-expanded', 'false');
+                    const openSubPreview = (forceOpen = false) => toggleStudentQuestionPreview(
+                        assessmentId,
+                        submission.student_id,
+                        q.q_num,
+                        previewRow,
+                        previewCell,
+                        viewBtn,
+                        {
+                            source: 'submission',
+                            studentName: submission.student_name || 'Student',
+                            forceOpen
+                        }
+                    );
+                    viewBtn.addEventListener('click', () => openSubPreview(false));
+                    qRow.querySelector('.q-action-cell').appendChild(viewBtn);
+
+                    qBody.appendChild(qRow);
+                    qBody.appendChild(previewRow);
+
+                    if (drawerOpen && prevOpenSubKeys.has(`${sid}:${q.q_num}`)) {
+                        openSubPreview(true);
+                    }
                 });
-                cell.appendChild(list);
+                cell.appendChild(qTable);
+            } else {
+                const breakdown = submission.details?.question_breakdown;
+                if (!Array.isArray(breakdown) || breakdown.length === 0) {
+                    const emptyNote = document.createElement('p');
+                    emptyNote.style.margin = '0';
+                    emptyNote.textContent = 'Detailed question breakdown is not available for this submission.';
+                    cell.appendChild(emptyNote);
+                } else {
+                    const list = document.createElement('ul');
+                    breakdown.forEach(question => {
+                        const item = document.createElement('li');
+                        const firstTry = question.steps_first_try == null || question.total_steps == null
+                            ? '—' : `${question.steps_first_try}/${question.total_steps}`;
+                        item.textContent = `Q${question.q_num}: ${question.title || question.topic || 'Question'} — ${question.mode || '—'} — ${question.points_earned ?? '—'}/${question.max_points ?? '—'} points — ${firstTry} first-try steps — ${question.attempts_used ?? '—'} attempts`;
+                        list.appendChild(item);
+                    });
+                    cell.appendChild(list);
+                }
             }
             drawer.appendChild(cell);
             const toggle = document.createElement('button');
             toggle.type = 'button';
             toggle.className = 'btn-secondary btn-sm';
-            toggle.textContent = 'View Breakdown ▾';
-            toggle.setAttribute('aria-expanded', 'false');
+            toggle.textContent = drawerOpen ? 'Hide Breakdown ▴' : 'View Breakdown ▾';
+            toggle.setAttribute('aria-expanded', String(drawerOpen));
             toggle.addEventListener('click', () => {
                 drawer.hidden = !drawer.hidden;
+                if (sid) {
+                    if (drawer.hidden) activeExpandedSubmittedStudentIds.delete(sid);
+                    else activeExpandedSubmittedStudentIds.add(sid);
+                }
                 toggle.setAttribute('aria-expanded', String(!drawer.hidden));
                 toggle.textContent = drawer.hidden ? 'View Breakdown ▾' : 'Hide Breakdown ▴';
             });
@@ -3052,6 +3481,9 @@ async function viewAssessmentResults(assessmentId, title, itemType = 'assignment
 
 function closeResultsModal() {
     activeExpandedLiveStudentId = null;
+    activeOpenLivePreviewKeys.clear();
+    activeExpandedSubmittedStudentIds.clear();
+    activeOpenSubmittedPreviewKeys.clear();
     document.getElementById('results-modal').style.display = 'none';
 }
 

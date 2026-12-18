@@ -282,8 +282,8 @@
                 <div id="task-nav-bar" style="display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px; margin-bottom: 16px; padding: 10px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
                     <div id="task-question-chips" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;"></div>
                     <div class="task-nav-actions">
-                        <button id="btn-task-prev" class="btn-secondary" onclick="jumpToTaskQuestion(activeTaskState.blocks.length ? activeTaskState.currentBlockIndex - 1 : activeTaskState.currentIndex - 1)" style="font-size: 0.8rem; padding: 5px 10px;">← Prev</button>
-                        <button id="btn-task-next" class="btn-secondary" onclick="jumpToTaskQuestion(activeTaskState.blocks.length ? activeTaskState.currentBlockIndex + 1 : activeTaskState.currentIndex + 1)" style="font-size: 0.8rem; padding: 5px 10px;">Next →</button>
+                        <button id="btn-task-prev" class="btn-secondary" onclick="stepTaskQuestion(-1)" style="font-size: 0.8rem; padding: 5px 10px;">← Prev</button>
+                        <button id="btn-task-next" class="btn-secondary" onclick="stepTaskQuestion(1)" style="font-size: 0.8rem; padding: 5px 10px;">Next →</button>
                         <button id="btn-task-submit-early" class="btn-primary" type="button" onclick="openAssessmentSubmitConfirmModal()" hidden style="font-size: 0.8rem; padding: 5px 12px;">Submit Assessment</button>
                     </div>
                 </div>
@@ -479,7 +479,9 @@
             const status = task.status || 'not_started';
             const statusBadge = document.createElement('span');
             statusBadge.className = `status-badge status-${status}`;
-            const submittedTest = type === 'test' && (status === 'submitted' || task.already_submitted === true);
+            const submittedTest = type === 'test' && (
+                status === 'submitted' || status === 'completed' || task.already_submitted === true
+            );
             if (submittedTest) {
                 statusBadge.textContent = '🔒 Test Submitted';
             } else if (status === 'submitted' && task.score !== null && task.score !== undefined) {

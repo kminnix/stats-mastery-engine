@@ -1008,6 +1008,10 @@ function usesServerAssessmentGrading(problem = currentProblem, taskState = activ
 }
 
 async function gradeAssessmentOnServer(payload) {
+    const launchToken = (typeof window !== 'undefined' && window._activeExamLaunchTokens?.[String(activeTaskState.taskId)]) || '';
+    const capturedStageStates = typeof captureCurrentQuestionState === 'function'
+        ? captureCurrentQuestionState(activeTaskState.questionsState?.[activeTaskState.currentIndex - 1] || {})?.stageStates
+        : null;
     const response = await fetch(
         `/api/student/assessments/${encodeURIComponent(activeTaskState.taskId)}/grade`,
         {
@@ -1015,11 +1019,12 @@ async function gradeAssessmentOnServer(payload) {
             headers: {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${currentSession.access_token}`,
-                'X-Exam-Launch-Token': window._activeExamLaunchTokens[String(activeTaskState.taskId)] || ''
+                'X-Exam-Launch-Token': launchToken
             },
             body: JSON.stringify({
                 question_index: activeTaskState.currentIndex,
                 reset_version: activeTaskState.resetVersion ?? null,
+                ...(Array.isArray(capturedStageStates) ? { question_stage_states: capturedStageStates } : {}),
                 ...payload
             })
         }
@@ -1163,6 +1168,10 @@ function getAssessmentChipStatus(questionStates) {
     return { status: 'unattempted', mark: '' };
 }
 
+function usesPerQuestionTaskNavigation(taskState = activeTaskState) {
+    return Boolean(taskState?.active && (taskState.taskType === 'test' || !taskState.blocks.length));
+}
+
 function renderTaskNavigationChips() {
     const navBar = document.getElementById('task-nav-bar');
     const chips = document.getElementById('task-question-chips');
@@ -1178,25 +1187,16 @@ function renderTaskNavigationChips() {
     chips.replaceChildren();
     const isTest = activeTaskState.taskType === 'test';
 
-    if (activeTaskState.blocks.length) {
+    if (activeTaskState.blocks.length && !usesPerQuestionTaskNavigation()) {
         activeTaskState.blocks.forEach((block, index) => {
             const blockState = activeTaskState.blockStates[index];
             const chip = document.createElement('button');
             chip.type = 'button';
             chip.className = 'task-chip';
             let mark = '';
-            if (isTest) {
-                const blockQuestions = activeTaskState.questionQueue
-                    .map((question, qIdx) => (question.blockIndex === index ? activeTaskState.questionsState[qIdx] : undefined))
-                    .filter((_val, qIdx) => activeTaskState.questionQueue[qIdx].blockIndex === index);
-                const chipInfo = getAssessmentChipStatus(blockQuestions);
-                if (chipInfo.status !== 'unattempted') chip.classList.add(chipInfo.status);
-                mark = chipInfo.mark;
-            } else {
-                if (blockState?.completed) chip.classList.add('completed');
-                else if (blockState?.guidedPassed) chip.classList.add('half-completed');
-                mark = blockState?.completed ? '✔' : blockState?.guidedPassed ? '½' : '';
-            }
+            if (blockState?.completed) chip.classList.add('completed');
+            else if (blockState?.guidedPassed) chip.classList.add('half-completed');
+            mark = blockState?.completed ? '✔' : blockState?.guidedPassed ? '½' : '';
             if (index === activeTaskState.currentBlockIndex) chip.classList.add('active');
             chip.textContent = `Q${index + 1} ${mark}`.trim();
             chip.title = block.title || block.topic || `Block ${index + 1}`;
@@ -1210,7 +1210,7 @@ function renderTaskNavigationChips() {
         return;
     }
 
-    activeTaskState.questionQueue.forEach((_question, index) => {
+    activeTaskState.questionQueue.forEach((question, index) => {
         const questionState = activeTaskState.questionsState[index];
         const chip = document.createElement('button');
         chip.type = 'button';
@@ -1219,6 +1219,10 @@ function renderTaskNavigationChips() {
             const chipInfo = getAssessmentChipStatus([questionState]);
             if (chipInfo.status !== 'unattempted') chip.classList.add(chipInfo.status);
             chip.textContent = `Q${index + 1} ${chipInfo.mark}`.trim();
+            const blockTitle = question?.blockIndex !== undefined
+                ? (activeTaskState.blocks[question.blockIndex]?.title || question.topic)
+                : question?.topic;
+            if (blockTitle) chip.title = `Q${index + 1}: ${blockTitle}`;
         } else {
             chip.textContent = questionState?.completed ? `Q${index + 1} ✔` : `Q${index + 1}`;
             if (questionState?.completed) chip.classList.add('completed');
@@ -1261,6 +1265,7 @@ function captureTaskQuestionState() {
 function captureCurrentQuestionState(existing = {}) {
     if (!currentProblem) return null;
     const singleInput = document.getElementById('answer-input');
+    const frqInput = document.getElementById('frq-response-input');
     const completed = existing.completed ?? (
         currentProblem.problem_mode === 'full_frq'
             ? Boolean(document.getElementById('frq-submit-full')?.hidden)
@@ -1272,40 +1277,62 @@ function captureCurrentQuestionState(existing = {}) {
     const stageStates = currentProblem.steps
         ? currentProblem.steps.map((step, stageIndex) => {
             const controls = getStageControlElements(stageIndex, step);
-            const values = controls.map(control => control.matches('math-field')
-                ? control.getValue()
-                : control.value);
-            const disabledStates = controls.map(control => control.matches('math-field')
-                ? control.readOnly
-                : control.disabled);
+            const values = controls.map(control => (
+                typeof readControlValue === 'function'
+                    ? readControlValue(control)
+                    : control.matches?.('math-field')
+                        ? (typeof control.getValue === 'function' ? control.getValue() : (control.value ?? ''))
+                        : (control.value ?? '')
+            ));
+            const disabledStates = controls.map(control => Boolean(
+                control.matches?.('math-field')
+                    ? control.readOnly
+                    : control.disabled
+            ));
+            if (values.some(v => String(v ?? '').trim() !== '')) {
+                currentQuestionAnswers[stageIndex] = controls.length > 1 ? values : values[0];
+            }
             return {
                 values,
                 disabledStates,
                 feedbackStyles: controls.map(control => ({
-                    borderColor: control.style.borderColor,
-                    backgroundColor: control.style.backgroundColor
+                    borderColor: control.style?.borderColor || '',
+                    backgroundColor: control.style?.backgroundColor || ''
                 })),
                 value: values[0] ?? '',
-                disabled: disabledStates[0] ?? true,
+                disabled: disabledStates[0] ?? false,
                 display: document.getElementById(`stage-box-${stageIndex}`)?.style.display || '',
                 className: document.getElementById(`stage-box-${stageIndex}`)?.className || 'stage-box',
                 status: document.getElementById(`stage-status-${stageIndex}`)?.innerHTML || '',
                 revealDisplay: document.getElementById(`stage-reveal-${stageIndex}`)?.style.display || 'none',
                 revealText: document.getElementById(`stage-reveal-${stageIndex}`)?.textContent || '',
-                buttonDisabled: document.getElementById(`stage-btn-${stageIndex}`)?.disabled ?? true,
+                buttonDisabled: document.getElementById(`stage-btn-${stageIndex}`)?.disabled ?? false,
                 attemptWarning: document.getElementById(`stage-input-warning-${stageIndex}`)?.textContent || '',
                 attemptWarningDisplay: document.getElementById(`stage-input-warning-${stageIndex}`)?.style.display || 'none'
             };
         })
         : [];
+    const frqFields = currentProblem.problem_mode === 'full_frq'
+        ? {
+            frqResponseText: frqInput ? frqInput.value : (existing.frqResponseText ?? ''),
+            frqDisabled: frqInput ? Boolean(frqInput.disabled) : Boolean(existing.frqDisabled),
+            frqFeedbackHtml: document.getElementById('frq-full-feedback')?.innerHTML ?? existing.frqFeedbackHtml ?? '',
+            frqExemplarHtml: document.getElementById('frq-exemplar')?.innerHTML ?? existing.frqExemplarHtml ?? ''
+        }
+        : {};
     return {
         ...existing,
+        ...frqFields,
         problem: currentProblem,
         completed,
-        answer: singleInput?.value || '',
-        answerDisabled: Boolean(singleInput?.disabled),
-        frqAttemptsUsed: currentProblem.problem_mode === 'full_frq' ? currentFrqAttemptCount : null,
-        frqMaxAttempts: currentProblem.problem_mode === 'full_frq' ? getFrqMaxAttempts() : null,
+        answer: singleInput?.value ?? existing.answer ?? '',
+        answerDisabled: singleInput ? Boolean(singleInput.disabled) : Boolean(existing.answerDisabled),
+        frqAttemptsUsed: currentProblem.problem_mode === 'full_frq'
+            ? (Number.isFinite(Number(currentFrqAttemptCount)) ? currentFrqAttemptCount : existing.frqAttemptsUsed ?? 0)
+            : null,
+        frqMaxAttempts: currentProblem.problem_mode === 'full_frq'
+            ? (typeof getFrqMaxAttempts === 'function' ? getFrqMaxAttempts() : (existing.frqMaxAttempts ?? 2))
+            : null,
         stageInputs: currentQuestionAnswers.slice(),
         stepAttemptStates: currentStepAttemptStates.map(step => ({ ...step })),
         stageStates,
@@ -1327,7 +1354,46 @@ function restoreTaskQuestionState(questionState) {
     } else if (expectedStepCount > 0 && currentStepAttemptStates.length === expectedStepCount) {
         questionState.stepAttemptStates = currentStepAttemptStates.map(step => ({ ...step }));
     }
-    if (currentProblem.steps) {
+    if (currentProblem?.problem_mode === 'full_frq') {
+        if (Number.isFinite(Number(questionState.frqAttemptsUsed))) {
+            currentFrqAttemptCount = Number(questionState.frqAttemptsUsed);
+        }
+        if (questionState.frqEvaluation) {
+            currentFrqEvaluation = questionState.frqEvaluation;
+        }
+        const frqInput = document.getElementById('frq-response-input');
+        if (frqInput) {
+            const frqVal = questionState.frqResponseText ?? '';
+            frqInput.value = frqVal;
+            if (typeof markAnswerControlTouched === 'function' && String(frqVal).trim() !== '') {
+                markAnswerControlTouched(frqInput);
+            }
+            frqInput.disabled = Boolean(questionState.completed || questionState.frqDisabled);
+        }
+        const frqFb = document.getElementById('frq-full-feedback');
+        if (frqFb && questionState.frqFeedbackHtml !== undefined) {
+            frqFb.innerHTML = questionState.frqFeedbackHtml || '';
+        }
+        const frqEx = document.getElementById('frq-exemplar');
+        if (frqEx && questionState.frqExemplarHtml !== undefined) {
+            frqEx.innerHTML = questionState.frqExemplarHtml || '';
+            frqEx.hidden = !questionState.frqExemplarHtml;
+        }
+        const frqSub = document.getElementById('frq-submit-full');
+        const frqNext = document.getElementById('frq-next-question');
+        if (frqSub) {
+            const locked = Boolean(questionState.completed || questionState.frqDisabled);
+            frqSub.hidden = locked;
+            if (!locked && (questionState.frqAttemptsUsed || 0) > 0) {
+                frqSub.textContent = 'Revise Missed Parts and Resubmit';
+            }
+        }
+        if (frqNext) frqNext.hidden = !(questionState.completed && activeTaskState.active);
+        const frqBadge = document.getElementById('frq-attempts-badge');
+        if (frqBadge && Number.isFinite(Number(questionState.frqAttemptsUsed))) {
+            updateAttemptsBadge(frqBadge, Number(questionState.frqAttemptsUsed), Number(questionState.frqMaxAttempts || 2));
+        }
+    } else if (currentProblem.steps) {
         questionState.stageStates?.forEach((stage, index) => {
             const controls = getStageControlElements(index, currentProblem.steps[index]);
             const box = document.getElementById(`stage-box-${index}`);
@@ -1338,34 +1404,59 @@ function restoreTaskQuestionState(questionState) {
             if (box && stage.display !== undefined) box.style.display = stage.display;
             if (stage.values) {
                 controls.forEach((control, controlIndex) => {
-                    control.style.borderColor = stage.feedbackStyles?.[controlIndex]?.borderColor || '';
-                    control.style.backgroundColor = stage.feedbackStyles?.[controlIndex]?.backgroundColor || '';
-                    if (control.matches('math-field')) {
-                        control.setValue(stage.values[controlIndex] ?? '');
-                        control.readOnly = stage.disabledStates?.[controlIndex] ?? true;
-                    } else {
-                        control.value = stage.values[controlIndex] ?? '';
-                        control.disabled = stage.disabledStates?.[controlIndex] ?? true;
+                    if (!control) return;
+                    if (control.style) {
+                        control.style.borderColor = stage.feedbackStyles?.[controlIndex]?.borderColor || '';
+                        control.style.backgroundColor = stage.feedbackStyles?.[controlIndex]?.backgroundColor || '';
                     }
-                    if (control.matches('select.stage-long-select')) updateLongSelectText(control);
+                    const val = stage.values[controlIndex] ?? '';
+                    const isDisabled = Boolean(stage.disabledStates?.[controlIndex] ?? false);
+                    if (typeof writeControlValue === 'function') {
+                        writeControlValue(control, val);
+                    } else if (control.matches?.('math-field')) {
+                        if (typeof control.setValue === 'function') control.setValue(val);
+                        else control.value = val;
+                    } else {
+                        control.value = val;
+                    }
+                    if (control.matches?.('math-field')) {
+                        control.readOnly = isDisabled;
+                    } else {
+                        control.disabled = isDisabled;
+                    }
+                    if (typeof markAnswerControlTouched === 'function' && String(val).trim() !== '') {
+                        markAnswerControlTouched(control);
+                    }
+                    if (control.matches?.('select.stage-long-select')) updateLongSelectText(control);
                 });
             } else if (controls[0]) {
-                if (controls[0].matches('math-field')) {
-                    controls[0].setValue(stage.value || '');
-                    controls[0].readOnly = stage.disabled;
+                const val = stage.value ?? '';
+                const isDisabled = Boolean(stage.disabled ?? false);
+                if (typeof writeControlValue === 'function') {
+                    writeControlValue(controls[0], val);
+                } else if (controls[0].matches?.('math-field')) {
+                    if (typeof controls[0].setValue === 'function') controls[0].setValue(val);
+                    else controls[0].value = val;
                 } else {
-                    controls[0].value = stage.value;
-                    controls[0].disabled = stage.disabled;
-                    if (controls[0].matches('select.stage-long-select')) updateLongSelectText(controls[0]);
+                    controls[0].value = val;
+                }
+                if (controls[0].matches?.('math-field')) {
+                    controls[0].readOnly = isDisabled;
+                } else {
+                    controls[0].disabled = isDisabled;
+                    if (controls[0].matches?.('select.stage-long-select')) updateLongSelectText(controls[0]);
+                }
+                if (typeof markAnswerControlTouched === 'function' && String(val).trim() !== '') {
+                    markAnswerControlTouched(controls[0]);
                 }
             }
-            if (box) box.className = stage.className;
-            if (status) status.innerHTML = stage.status;
+            if (box) box.className = stage.className || 'stage-box';
+            if (status) status.innerHTML = stage.status ?? '';
             if (reveal) {
-                reveal.style.display = stage.revealDisplay;
-                reveal.textContent = stage.revealText;
+                reveal.style.display = stage.revealDisplay ?? 'none';
+                reveal.textContent = stage.revealText ?? '';
             }
-            if (verifyButton) verifyButton.disabled = stage.buttonDisabled;
+            if (verifyButton) verifyButton.disabled = Boolean(stage.buttonDisabled ?? false);
             if (warning) {
                 warning.textContent = stage.attemptWarning || '';
                 warning.style.display = stage.attemptWarningDisplay || 'none';
@@ -1402,7 +1493,11 @@ function restoreTaskQuestionState(questionState) {
         const input = document.getElementById('answer-input');
         const submitBtn = document.getElementById('submit-btn');
         if (input) {
-            input.value = questionState.answer || '';
+            const ansVal = questionState.answer ?? '';
+            input.value = ansVal;
+            if (typeof markAnswerControlTouched === 'function' && String(ansVal).trim() !== '') {
+                markAnswerControlTouched(input);
+            }
             input.disabled = Boolean(questionState.answerDisabled || questionState.completed);
         }
         if (submitBtn) {
@@ -1504,7 +1599,7 @@ async function loadTaskQuestion(targetIndex) {
 async function jumpToTaskQuestion(targetIndex) {
     if (!activeTaskState.active) return;
     if (activeTaskState.isVerifying) return;
-    if (activeTaskState.blocks.length) {
+    if (activeTaskState.blocks.length && !usesPerQuestionTaskNavigation()) {
         if (targetIndex < 0 || targetIndex >= activeTaskState.blocks.length) return;
         captureTaskQuestionState();
         if (supportsLiveTaskDraft()) queueSaveTestDraft();
@@ -1522,6 +1617,15 @@ async function jumpToTaskQuestion(targetIndex) {
     if (supportsLiveTaskDraft()) queueSaveTestDraft();
     await loadTaskQuestion(targetIndex);
 }
+
+function stepTaskQuestion(delta) {
+    if (!activeTaskState.active) return;
+    const target = usesPerQuestionTaskNavigation()
+        ? activeTaskState.currentIndex + delta
+        : activeTaskState.currentBlockIndex + delta;
+    jumpToTaskQuestion(target);
+}
+if (typeof window !== 'undefined') window.stepTaskQuestion = stepTaskQuestion;
 
 async function advanceToNextOrSummary() {
     if (!activeTaskState.active) return;
@@ -1805,15 +1909,28 @@ function computeAssignmentProgress(taskState) {
     return { liveScore, earnedWeight, totalWeight, completedBlocks, totalBlocks: blocks.length };
 }
 
+function isSubmittedTestTask(task) {
+    if (!task) return false;
+    const kind = task.task_type || task.type;
+    const status = task.status || '';
+    return kind === 'test' && (
+        status === 'submitted' ||
+        status === 'completed' ||
+        task.already_submitted === true
+    );
+}
+
 async function startStudentTask(task) {
     if (activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted) {
         throw new Error('Exit or complete the active assessment before starting another task.');
     }
-    if ((task.type === 'test' || task.task_type === 'test') &&
-        (task.status === 'submitted' || task.already_submitted === true)) {
+    if (isSubmittedTestTask(task)) {
         throw new Error('This test has already been submitted and is locked.');
     }
     if (task.status !== 'preview') task = await fetchAssignedTask(task.assessment_id);
+    if (isSubmittedTestTask(task)) {
+        throw new Error('This test has already been submitted and is locked.');
+    }
     const taskType = task.task_type === 'test' || task.type === 'test'
         ? 'test'
         : task.task_type || task.type || 'assignment';
@@ -2151,6 +2268,9 @@ async function startStudentTask(task) {
         if (isTest) {
             activeTaskState = previousTaskState;
             console.error('Could not read incomplete assessment:', error);
+            if (error?.isAssessmentAccessError || /submitted|locked|reset|access/i.test(String(error?.message || ''))) {
+                throw error;
+            }
             throw new Error('The saved assessment progress could not be read. Contact your teacher before continuing.');
         }
         console.warn('Could not restore saved assignment draft; starting fresh:', error);
@@ -2199,6 +2319,8 @@ window.launchTask = launchTask;
 
 let testDraftSaveTimer = null;
 let testDraftSyncStatus = 'local';
+let isSavingTestDraft = false;
+let pendingTestDraftSave = false;
 
 function updateTestDraftSyncBadge() {
     const badge = document.getElementById('test-draft-sync-badge');
@@ -2307,9 +2429,15 @@ async function fetchServerTestDraft(assessmentId) {
         const response = await fetch(`/api/student/assessments/${encodeURIComponent(assessmentId)}/draft`, {
             headers: {
                 Authorization: `Bearer ${currentSession.access_token}`,
-                'X-Exam-Launch-Token': window._activeExamLaunchTokens[String(assessmentId)] || ''
+                'X-Exam-Launch-Token': (typeof window !== 'undefined' && window._activeExamLaunchTokens?.[String(assessmentId)]) || ''
             }
         });
+        if (response.status === 403 || response.status === 409) {
+            const errBody = await response.json().catch(() => ({}));
+            const accessErr = new Error(errBody.detail || `Assessment access denied (${response.status}).`);
+            accessErr.isAssessmentAccessError = true;
+            throw accessErr;
+        }
         if (!response.ok) return { draft: null, serverAvailable: false };
         const result = await response.json();
         return {
@@ -2318,6 +2446,7 @@ async function fetchServerTestDraft(assessmentId) {
             serverAvailable: result.server_drafts_available !== false
         };
     } catch (error) {
+        if (error?.isAssessmentAccessError) throw error;
         console.warn('Could not fetch server assessment draft:', error);
         return { draft: null, timer: null, serverAvailable: false };
     }
@@ -2333,13 +2462,19 @@ async function lockAssessmentQuestionsOnServer(assessmentId, initialState) {
             headers: {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${currentSession.access_token}`,
-                'X-Exam-Launch-Token': window._activeExamLaunchTokens[String(assessmentId)] || ''
+                'X-Exam-Launch-Token': (typeof window !== 'undefined' && window._activeExamLaunchTokens?.[String(assessmentId)]) || ''
             },
             body: JSON.stringify({
                 reset_version: initialState?.resetVersion ?? null,
                 initial_state: initialState || null
             })
         });
+        if (response.status === 403 || response.status === 409) {
+            const errBody = await response.json().catch(() => ({}));
+            const accessErr = new Error(errBody.detail || `Assessment access denied (${response.status}).`);
+            accessErr.isAssessmentAccessError = true;
+            throw accessErr;
+        }
         if (!response.ok) return { lockedProblems: null, timer: null, serverAvailable: false };
         const result = await response.json();
         return {
@@ -2351,6 +2486,7 @@ async function lockAssessmentQuestionsOnServer(assessmentId, initialState) {
             serverAvailable: result.server_drafts_available !== false
         };
     } catch (error) {
+        if (error?.isAssessmentAccessError) throw error;
         console.warn('Could not lock assessment questions on server:', error);
         return { lockedProblems: null, timer: null, serverAvailable: false };
     }
@@ -2358,7 +2494,13 @@ async function lockAssessmentQuestionsOnServer(assessmentId, initialState) {
 
 async function applyTeacherAssessmentUpdate(serverDraftRow, timerInfo = null) {
     if (!serverDraftRow?.state || !supportsLiveTaskDraft()) return false;
+    captureTaskQuestionState();
+    const prevQuestions = Array.isArray(activeTaskState.questionsState)
+        ? activeTaskState.questionsState.slice()
+        : [];
+    const prevOverrides = activeTaskState.teacher_question_overrides || {};
     const serverState = serverDraftRow.state;
+    const nextOverrides = serverState.teacher_question_overrides || {};
     const keepIndex = Math.min(
         Math.max(1, activeTaskState.currentIndex || 1),
         serverState.totalQuestions || activeTaskState.totalQuestions || 1
@@ -2379,6 +2521,45 @@ async function applyTeacherAssessmentUpdate(serverDraftRow, timerInfo = null) {
         allowTutor: activeTaskState.allowTutor,
         draftUpdatedAt: serverDraftRow.updated_at || serverState.draftUpdatedAt || new Date().toISOString()
     };
+    if (Array.isArray(activeTaskState.questionsState) && prevQuestions.length) {
+        prevQuestions.forEach((prevQ, idx) => {
+            const qKey = String(idx + 1);
+            const nextQ = activeTaskState.questionsState[idx];
+            if (!prevQ || !nextQ || nextQ.completed || nextQ.teacherOverride) return;
+            const prevOv = prevOverrides[qKey] || {};
+            const nextOv = nextOverrides[qKey] || {};
+            if (
+                Number(nextOv.reset_count || 0) > Number(prevOv.reset_count || 0) ||
+                Number(nextOv.extra_attempts || 0) > Number(prevOv.extra_attempts || 0) ||
+                nextOv.last_action === 'override_step'
+            ) {
+                return;
+            }
+            if ((prevQ.problem?.prompt || '') !== (nextQ.problem?.prompt || '')) return;
+            const hasLocalWork = Boolean(
+                String(prevQ.answer || '').trim() ||
+                String(prevQ.frqResponseText || '').trim() ||
+                (Array.isArray(prevQ.stageStates) && prevQ.stageStates.some(s =>
+                    Array.isArray(s?.values) && s.values.some(v => String(v ?? '').trim() !== '')
+                ))
+            );
+            const hasServerWork = Boolean(
+                String(nextQ.answer || '').trim() ||
+                String(nextQ.frqResponseText || '').trim() ||
+                (Array.isArray(nextQ.stageStates) && nextQ.stageStates.some(s =>
+                    Array.isArray(s?.values) && s.values.some(v => String(v ?? '').trim() !== '')
+                ))
+            );
+            if (hasLocalWork && !hasServerWork) {
+                nextQ.answer = prevQ.answer;
+                nextQ.frqResponseText = prevQ.frqResponseText;
+                nextQ.stageInputs = Array.isArray(prevQ.stageInputs) ? prevQ.stageInputs.slice() : nextQ.stageInputs;
+                if (Array.isArray(prevQ.stageStates) && prevQ.stageStates.length) {
+                    nextQ.stageStates = prevQ.stageStates.map(s => (s ? { ...s } : s));
+                }
+            }
+        });
+    }
     if (activeTaskState.locked_problems) {
         applyLockedProblemsToTaskState(activeTaskState, activeTaskState.locked_problems);
     }
@@ -2664,6 +2845,11 @@ async function saveTestDraftToServer() {
     captureTaskQuestionState();
     saveTestDraftLocally();
     if (activeTaskState.isPreview || !currentSession?.access_token) return false;
+    if (isSavingTestDraft) {
+        pendingTestDraftSave = true;
+        return false;
+    }
+    isSavingTestDraft = true;
     testDraftSyncStatus = 'saving';
     updateTestDraftSyncBadge();
     try {
@@ -2716,6 +2902,12 @@ async function saveTestDraftToServer() {
         testDraftSyncStatus = 'local';
         updateTestDraftSyncBadge();
         return false;
+    } finally {
+        isSavingTestDraft = false;
+        if (pendingTestDraftSave) {
+            pendingTestDraftSave = false;
+            setTimeout(() => { saveTestDraftToServer(); }, 0);
+        }
     }
 }
 
@@ -3047,6 +3239,13 @@ async function completeStudentTask() {
             console.error('Could not remove the saved incomplete task:', error);
         }
         if (activeTaskState.submitted && !activeTaskState.isPreview) {
+            if (typeof window !== 'undefined') {
+                if (window._activeExamLaunchTokens && activeTaskState.taskId) {
+                    delete window._activeExamLaunchTokens[String(activeTaskState.taskId)];
+                }
+                window.practiceTasksCache = Object.create(null);
+            }
+            clearActiveSession();
             deleteServerTestDraft(activeTaskState.taskId);
             if (typeof fetchStudentTasks === 'function') fetchStudentTasks(true);
         }
@@ -4538,6 +4737,9 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
     const promptEl = document.getElementById('problem-prompt');
     renderProblemPrompt(promptEl, currentProblem);
     hideEmptyProblemGraphs(currentProblem.plot_data);
+    currentProblem.steps?.forEach((step, index) =>
+        mountProbabilityTreeBuilder(step, index)
+    );
     if (activeTaskState.active) {
         const index = activeTaskState.currentIndex - 1;
         const cachedQuestion = activeTaskState.questionsState[index];
@@ -4568,11 +4770,13 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
         saved.formValues?.forEach(item => {
             const control = document.getElementById(item.id);
             if (!control) return;
-            if (control.matches('math-field')) {
-                control.setValue(item.value || '');
+            writeControlValue(control, item.value || '');
+            if (String(item.value || '').trim() !== '') {
+                markAnswerControlTouched(control);
+            }
+            if (control.matches?.('math-field')) {
                 control.readOnly = Boolean(item.disabled);
             } else {
-                control.value = item.value || '';
                 control.disabled = Boolean(item.disabled);
             }
         });
@@ -4592,9 +4796,6 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
         }
         pendingActiveSessionRestore = null;
     }
-    currentProblem.steps?.forEach((step, index) =>
-        mountProbabilityTreeBuilder(step, index)
-    );
     if (solutionCard?.style.display === 'block') {
         drawNormalDistribution(currentProblem.plot_data);
     }
@@ -4707,8 +4908,27 @@ function isMathComputationField(definition) {
     return definition.input_type === 'math';
 }
 
+function readControlValue(control) {
+    if (!control) return '';
+    if (control.matches?.('math-field')) {
+        return typeof control.getValue === 'function' ? control.getValue() : (control.value ?? '');
+    }
+    return control.value ?? '';
+}
+
+function writeControlValue(control, value) {
+    if (!control) return;
+    const next = value ?? '';
+    if (control.matches?.('math-field')) {
+        if (typeof control.setValue === 'function') control.setValue(next);
+        else control.value = next;
+    } else {
+        control.value = next;
+    }
+}
+
 function getStageControlValue(control) {
-    return control.matches('math-field') ? control.getValue() : control.value;
+    return readControlValue(control);
 }
 
 function markAnswerControlTouched(control) {
@@ -4921,7 +5141,10 @@ async function submitFrqConclusion(idx, regrade = false) {
             unlockNextStage(idx);
         } else {
             captureTaskQuestionState();
-            if (supportsLiveTaskDraft()) saveTestDraftToServer();
+            if (supportsLiveTaskDraft()) {
+                if (typeof queueSaveTestDraft === 'function') queueSaveTestDraft();
+                else if (typeof saveTestDraftToServer === 'function') saveTestDraftToServer();
+            }
         }
         return true;
     } catch (error) {
@@ -5323,7 +5546,9 @@ async function submitFullFrqResponse() {
         do_text: responseText,
         conclude_text: responseText,
     };
+    const prevSubmitLabel = submit.textContent || 'Submit Full Free Response';
     submit.disabled = true;
+    submit.textContent = 'Checking…';
     try {
         let result;
         if (typeof usesServerAssessmentGrading === 'function' && usesServerAssessmentGrading()) {
@@ -5394,6 +5619,22 @@ async function submitFullFrqResponse() {
         const showExemplar = retryMode === 'one_shot' || result.passed || currentFrqAttemptCount >= maxFrqAttempts;
         if (!showExemplar) {
             submit.textContent = 'Revise Missed Parts and Resubmit';
+            if (activeTaskState.active) {
+                const index = activeTaskState.currentIndex - 1;
+                const questionState = activeTaskState.questionsState[index] || {};
+                questionState.problem = currentProblem;
+                questionState.attempted = true;
+                questionState.frqResponseText = responseText;
+                questionState.frqEvaluation = result;
+                questionState.frqFeedbackHtml = feedback.innerHTML;
+                questionState.frqAttemptsUsed = currentFrqAttemptCount;
+                questionState.frqMaxAttempts = maxFrqAttempts;
+                activeTaskState.questionsState[index] = questionState;
+                if (supportsLiveTaskDraft()) {
+                    if (typeof queueSaveTestDraft === 'function') queueSaveTestDraft();
+                    else if (typeof saveTestDraftToServer === 'function') saveTestDraftToServer();
+                }
+            }
             return;
         }
         const exemplar = document.getElementById('frq-exemplar');
@@ -5418,6 +5659,7 @@ async function submitFullFrqResponse() {
             });
             showKeepPracticingButton(exemplar);
         }
+        submit.textContent = prevSubmitLabel;
         submit.hidden = true;
         document.getElementById('frq-next-question').hidden = !activeTaskState.active;
         panel.querySelectorAll('.frq-text-input, [data-frq-number], #frq-equation-builder button')
@@ -5442,9 +5684,17 @@ async function submitFullFrqResponse() {
             }
             const questionState = activeTaskState.questionsState[index] || {};
             questionState.problem = currentProblem;
+            questionState.attempted = true;
             questionState.completed = true;
             questionState.correct = Boolean(result.passed);
             questionState.score = earned;
+            questionState.frqResponseText = responseText;
+            questionState.frqEvaluation = result;
+            questionState.frqFeedbackHtml = feedback.innerHTML;
+            questionState.frqExemplarHtml = exemplar.innerHTML;
+            questionState.frqDisabled = true;
+            questionState.frqAttemptsUsed = currentFrqAttemptCount;
+            questionState.frqMaxAttempts = maxFrqAttempts;
             activeTaskState.questionsState[index] = questionState;
             activeTaskState.responses[index] = {
                 questionIndex: index + 1,
@@ -5466,10 +5716,14 @@ async function submitFullFrqResponse() {
                 },
             };
             renderTaskNavigationChips();
-            if (supportsLiveTaskDraft()) saveTestDraftToServer();
+            if (supportsLiveTaskDraft()) {
+                if (typeof queueSaveTestDraft === 'function') queueSaveTestDraft();
+                else if (typeof saveTestDraftToServer === 'function') saveTestDraftToServer();
+            }
         }
     } catch (error) {
         feedback.textContent = error.message || 'Could not evaluate this response.';
+        submit.textContent = prevSubmitLabel;
     } finally {
         submit.disabled = false;
         persistActiveSession();
@@ -5978,6 +6232,12 @@ async function submitTestQuestion() {
         submittedAnswers.push({ step_num: step.step_num, answers });
     });
 
+    const submitButton = document.getElementById('test-submit-answer');
+    const prevSubmitText = submitButton?.textContent || '';
+    if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = 'Checking…';
+    }
     activeTaskState.isVerifying = true;
     const questionState = activeTaskState.questionsState[activeTaskState.currentIndex - 1];
     if (questionState) questionState.attempted = true;
@@ -6141,15 +6401,21 @@ async function submitTestQuestion() {
             feedback.className = 'banner incorrect';
             feedback.textContent = error.message || 'Could not grade this question. Please try again.';
         }
+        if (submitButton) {
+            submitButton.disabled = false;
+            if (prevSubmitText) submitButton.textContent = prevSubmitText;
+        }
         return;
     } finally {
         activeTaskState.isVerifying = false;
     }
 
     const allResolved = currentStepAttemptStates.every(step => step.resolved);
-    const submitButton = document.getElementById('test-submit-answer');
     if (!allResolved) {
-        if (submitButton) submitButton.textContent = 'Resubmit Incorrect Steps';
+        if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = 'Resubmit Incorrect Steps';
+        }
         const feedback = document.getElementById('feedback-banner');
         if (feedback) {
             feedback.style.display = 'block';
@@ -6163,7 +6429,8 @@ async function submitTestQuestion() {
         }
         renderTaskNavigationChips();
         persistActiveSession();
-        saveTestDraftToServer();
+        if (typeof queueSaveTestDraft === 'function') queueSaveTestDraft();
+        else if (typeof saveTestDraftToServer === 'function') saveTestDraftToServer();
         return;
     }
 
@@ -6192,7 +6459,7 @@ async function submitStage(idx) {
     currentStageIdx = idx;
     const step = currentProblem.steps[idx];
     const stepState = currentStepAttemptStates[idx];
-    if (!stepState || stepState.resolved) return;
+    if (!stepState || stepState.resolved || activeTaskState.isVerifying) return;
     if (stepState.frqEnabled) {
         await submitFrqConclusion(idx);
         return;
@@ -6227,6 +6494,12 @@ async function submitStage(idx) {
         control.style.backgroundColor = '';
     });
     currentQuestionAnswers[idx] = controls.length > 1 ? answers : answers[0];
+    const stageBtn = document.getElementById(`stage-btn-${idx}`);
+    const prevStageBtnText = stageBtn?.textContent || '';
+    if (stageBtn) {
+        stageBtn.disabled = true;
+        stageBtn.textContent = 'Checking…';
+    }
     if (activeTaskState.active) {
         activeTaskState.isVerifying = true;
         const questionState = activeTaskState.questionsState[activeTaskState.currentIndex - 1];
@@ -6284,6 +6557,10 @@ async function submitStage(idx) {
         }
     } catch (error) {
         showStageInputWarning(idx, error.message || 'Could not grade this step. Please try again.');
+        if (stageBtn) {
+            stageBtn.disabled = false;
+            if (prevStageBtnText) stageBtn.textContent = prevStageBtnText;
+        }
         return;
     } finally {
         activeTaskState.isVerifying = false;
@@ -6311,7 +6588,10 @@ async function submitStage(idx) {
         statusEl.innerHTML = '<span style="color: #10b981;">&#10004; Correct</span>';
         box.className = 'stage-box completed';
         stageInputs.forEach(control => setStageControlDisabled(control, true));
-        document.getElementById(`stage-btn-${idx}`).disabled = true;
+        if (stageBtn) {
+            if (prevStageBtnText) stageBtn.textContent = prevStageBtnText;
+            stageBtn.disabled = true;
+        }
         unlockNextStage(idx);
         return;
     }
@@ -6341,7 +6621,10 @@ async function submitStage(idx) {
         box.className = 'stage-box active';
         revealEl.style.display = 'none';
         stageInputs.forEach(control => setStageControlDisabled(control, false));
-        document.getElementById(`stage-btn-${idx}`).disabled = false;
+        if (stageBtn) {
+            stageBtn.disabled = false;
+            if (prevStageBtnText) stageBtn.textContent = prevStageBtnText;
+        }
         showStageInputWarning(
             idx,
             `Incorrect — ${remaining} attempt${remaining === 1 ? '' : 's'} remaining for this step.`
@@ -6352,7 +6635,8 @@ async function submitStage(idx) {
                 activeTaskState.questionsState[activeTaskState.currentIndex - 1].attempted = true;
             }
             renderTaskNavigationChips();
-            saveTestDraftToServer();
+            if (typeof queueSaveTestDraft === 'function') queueSaveTestDraft();
+            else if (typeof saveTestDraftToServer === 'function') saveTestDraftToServer();
         }
         return;
     }
@@ -6388,7 +6672,10 @@ async function submitStage(idx) {
         revealEl.style.display = 'block';
     }
     stageInputs.forEach(control => setStageControlDisabled(control, true));
-    document.getElementById(`stage-btn-${idx}`).disabled = true;
+    if (stageBtn) {
+        if (prevStageBtnText) stageBtn.textContent = prevStageBtnText;
+        stageBtn.disabled = true;
+    }
     unlockNextStage(idx);
 }
 
@@ -6421,7 +6708,8 @@ function unlockNextStage(idx) {
         renderTaskNavigationChips();
         updateCoachAvailability();
         if (supportsLiveTaskDraft()) {
-            saveTestDraftToServer();
+            if (typeof queueSaveTestDraft === 'function') queueSaveTestDraft();
+            else if (typeof saveTestDraftToServer === 'function') saveTestDraftToServer();
         }
     } else {
         finalizeProblem(
@@ -6432,6 +6720,7 @@ function unlockNextStage(idx) {
 }
 
 async function submitSingleAnswer() {
+    if (activeTaskState.active && activeTaskState.isVerifying) return;
     const input = document.getElementById('answer-input');
     trackAnswerControl(input);
     const feedback = document.getElementById('feedback-banner');
@@ -6453,6 +6742,12 @@ async function submitSingleAnswer() {
         feedback.textContent = 'Enter a valid number or arithmetic expression.';
         feedback.style.display = 'block';
         return;
+    }
+    const submitBtn = document.getElementById('submit-btn');
+    const prevSubmitText = submitBtn?.textContent || '';
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Checking…';
     }
     if (activeTaskState.active) {
         activeTaskState.isVerifying = true;
@@ -6482,13 +6777,20 @@ async function submitSingleAnswer() {
         feedback.className = 'banner incorrect';
         feedback.textContent = error.message || 'Could not grade this answer. Please try again.';
         feedback.style.display = 'block';
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            if (prevSubmitText) submitBtn.textContent = prevSubmitText;
+        }
         return;
     } finally {
         activeTaskState.isVerifying = false;
     }
     await finalizeProblem(data.correct, rawVal);
 
-    document.getElementById('submit-btn').style.display = 'none';
+    if (submitBtn) {
+        if (prevSubmitText) submitBtn.textContent = prevSubmitText;
+        submitBtn.style.display = 'none';
+    }
     input.disabled = true;
 }
 
@@ -7585,6 +7887,23 @@ async function initApp() {
         if (savedSession.activeTaskState?.active && savedSession.activeTaskState.taskType === 'test' &&
             !savedSession.activeTaskState.isPreview) {
             const task = await fetchAssignedTask(savedSession.activeTaskState.taskId);
+            if (!task || isSubmittedTestTask(task)) {
+                try {
+                    if (currentUser?.id && savedSession.activeTaskState?.taskId) {
+                        localStorage.removeItem(incompleteTestStorageKey(savedSession.activeTaskState));
+                    }
+                } catch (_ignore) {}
+                if (savedSession.activeTaskState?.taskId) {
+                    delete window._activeExamLaunchTokens[String(savedSession.activeTaskState.taskId)];
+                }
+                clearActiveSession();
+                savedSession = null;
+                window.practiceTasksCache = Object.create(null);
+                await fetchStudentTasks(true);
+                switchPracticeView('tasks', true, false);
+                window.showToast?.('This assessment has already been submitted and is locked.', { type: 'info' });
+                return;
+            }
             if (task.requires_access_code &&
                 (!task.access_unlocked ||
                  !window._activeExamLaunchTokens[String(task.assessment_id)])) {

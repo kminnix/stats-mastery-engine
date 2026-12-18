@@ -65,6 +65,7 @@
         const payload = {
             rows: state.rows, categories: state.categories, mode: state.mode,
             plot: state.plot, stems: state.stems, notation,
+            dfMethod: inference.dfMethod === 'welch' ? 'welch' : 'conservative',
             names: Object.fromEntries(nameIds.map(id => [id, element(id).value]))
         };
         try {
@@ -155,6 +156,7 @@
         }
         if (state.plot.one === 'stemplot' && payload.stems === 'split') state.plot.one = 'split_stemplot';
         state.stems = state.plot.one === 'split_stemplot' ? 'split' : 'single';
+        inference.dfMethod = payload.dfMethod === 'welch' ? 'welch' : 'conservative';
         savedNotation = payload.notation === 'b0b1' ? 'b0b1' : 'ab';
         nameIds.forEach(id => { element(id).value = payload.names[id]; });
     }
@@ -762,6 +764,7 @@
 
     const inference = {
         source: 'stats',
+        dfMethod: 'conservative',
         groups: ['Group 1', 'Group 2'],
         gof: [['', ''], ['', ''], ['', '']],
         categories: ['Category 1', 'Category 2', 'Category 3'],
@@ -1012,10 +1015,7 @@
             }
             if (mean && two) {
                 fields += infSelect('pooled', 'Pooled', [['no', 'No (unpooled)'], ['yes', 'Yes']]);
-                fields += infSelect('df-method', 'Degrees of Freedom', [
-                    ['conservative', 'Conservative: min(n₁ - 1, n₂ - 1)'],
-                    ['welch', "Welch's Approximation"]
-                ]);
+                fields += `<label for="inf-df-method">Degrees of Freedom<select id="inf-df-method"><option value="conservative">Conservative: min(n₁ − 1, n₂ − 1)</option><option value="welch">Non-conservative (Welch's Approximation)</option></select><small id="inf-df-pooled-note" hidden>Pooled uses df = n₁ + n₂ − 2</small></label>`;
             }
         } else if (procedure.includes('prop')) {
             fields += (two ? groupHeader(0) : '') +
@@ -1071,8 +1071,17 @@
             });
         }
         if (mean && two) {
+            const dfSelect = element('inf-df-method');
+            const pooledNote = element('inf-df-pooled-note');
+            dfSelect.value = inference.dfMethod === 'welch' ? 'welch' : 'conservative';
+            dfSelect.addEventListener('change', event => {
+                inference.dfMethod = event.target.value === 'welch' ? 'welch' : 'conservative';
+                saveStatsState();
+            });
             const updateDfMethodAvailability = () => {
-                element('inf-df-method').disabled = element('inf-pooled').value === 'yes';
+                const isPooled = element('inf-pooled').value === 'yes';
+                dfSelect.disabled = isPooled;
+                if (pooledNote) pooledNote.hidden = !isPooled;
             };
             element('inf-pooled').addEventListener('change', updateDfMethodAvailability);
             updateDfMethodAvailability();
@@ -1365,7 +1374,7 @@
                         dfMethodSummary = 'Conservative: min(n₁ − 1, n₂ − 1)';
                     } else {
                         df = (v1 + v2) ** 2 / (v1 ** 2 / (a.n - 1) + v2 ** 2 / (b.n - 1));
-                        dfMethodSummary = "Welch's Approximation";
+                        dfMethodSummary = "Non-conservative (Welch's Approximation)";
                     }
                 }
             }
