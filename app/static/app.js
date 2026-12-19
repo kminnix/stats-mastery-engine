@@ -1224,10 +1224,15 @@ function renderTaskNavigationChips() {
                 : question?.topic;
             if (blockTitle) chip.title = `Q${index + 1}: ${blockTitle}`;
         } else {
-            chip.textContent = questionState?.completed ? `Q${index + 1} ✔` : `Q${index + 1}`;
-            if (questionState?.completed) chip.classList.add('completed');
-            else if (questionState?.attempted && !questionState?.completed) {
-                chip.style.borderColor = questionState.correct === false ? '#dc2626' : '#d97706';
+            if (questionState?.completed) {
+                chip.textContent = `Q${index + 1} ✔`;
+                chip.classList.add('completed');
+            } else if (questionState?.attempted && !questionState?.completed) {
+                const isWrong = questionState.correct === false;
+                chip.textContent = `Q${index + 1} ${isWrong ? '✘' : '↻'}`;
+                chip.classList.add(isWrong ? 'incorrect' : 'in-progress');
+            } else {
+                chip.textContent = `Q${index + 1}`;
             }
         }
         if (index + 1 === activeTaskState.currentIndex) chip.classList.add('active');
@@ -1299,6 +1304,10 @@ function captureCurrentQuestionState(existing = {}) {
                     borderColor: control.style?.borderColor || '',
                     backgroundColor: control.style?.backgroundColor || ''
                 })),
+                feedbackStates: controls.map(control => ({
+                    state: control.dataset?.feedbackState || '',
+                    showBadge: control.dataset?.feedbackBadge !== 'false'
+                })),
                 value: values[0] ?? '',
                 disabled: disabledStates[0] ?? false,
                 display: document.getElementById(`stage-box-${stageIndex}`)?.style.display || '',
@@ -1327,6 +1336,7 @@ function captureCurrentQuestionState(existing = {}) {
         completed,
         answer: singleInput?.value ?? existing.answer ?? '',
         answerDisabled: singleInput ? Boolean(singleInput.disabled) : Boolean(existing.answerDisabled),
+        answerFeedbackState: singleInput?.dataset?.feedbackState ?? existing.answerFeedbackState ?? '',
         frqAttemptsUsed: currentProblem.problem_mode === 'full_frq'
             ? (Number.isFinite(Number(currentFrqAttemptCount)) ? currentFrqAttemptCount : existing.frqAttemptsUsed ?? 0)
             : null,
@@ -1405,9 +1415,18 @@ function restoreTaskQuestionState(questionState) {
             if (stage.values) {
                 controls.forEach((control, controlIndex) => {
                     if (!control) return;
-                    if (control.style) {
-                        control.style.borderColor = stage.feedbackStyles?.[controlIndex]?.borderColor || '';
-                        control.style.backgroundColor = stage.feedbackStyles?.[controlIndex]?.backgroundColor || '';
+                    const savedFeedback = stage.feedbackStates?.[controlIndex];
+                    const legacyStyle = stage.feedbackStyles?.[controlIndex];
+                    const restoredState = savedFeedback?.state ||
+                        (typeof inferControlFeedbackState === 'function' ? inferControlFeedbackState(legacyStyle) : '');
+                    if (typeof setControlFeedbackState === 'function') {
+                        setControlFeedbackState(control, restoredState, {
+                            showBadge: savedFeedback ? savedFeedback.showBadge !== false : Boolean(restoredState)
+                        });
+                    }
+                    if (control.style && (!restoredState || legacyStyle?.borderColor || legacyStyle?.backgroundColor)) {
+                        control.style.borderColor = legacyStyle?.borderColor || '';
+                        control.style.backgroundColor = legacyStyle?.backgroundColor || '';
                     }
                     const val = stage.values[controlIndex] ?? '';
                     const isDisabled = Boolean(stage.disabledStates?.[controlIndex] ?? false);
@@ -1430,6 +1449,15 @@ function restoreTaskQuestionState(questionState) {
                     if (control.matches?.('select.stage-long-select')) updateLongSelectText(control);
                 });
             } else if (controls[0]) {
+                const savedFeedback = stage.feedbackStates?.[0];
+                const legacyStyle = stage.feedbackStyles?.[0];
+                const restoredState = savedFeedback?.state ||
+                    (typeof inferControlFeedbackState === 'function' ? inferControlFeedbackState(legacyStyle) : '');
+                if (typeof setControlFeedbackState === 'function') {
+                    setControlFeedbackState(controls[0], restoredState, {
+                        showBadge: savedFeedback ? savedFeedback.showBadge !== false : Boolean(restoredState)
+                    });
+                }
                 const val = stage.value ?? '';
                 const isDisabled = Boolean(stage.disabled ?? false);
                 if (typeof writeControlValue === 'function') {
@@ -1497,6 +1525,9 @@ function restoreTaskQuestionState(questionState) {
             input.value = ansVal;
             if (typeof markAnswerControlTouched === 'function' && String(ansVal).trim() !== '') {
                 markAnswerControlTouched(input);
+            }
+            if (typeof setControlFeedbackState === 'function') {
+                setControlFeedbackState(input, questionState.answerFeedbackState || '');
             }
             input.disabled = Boolean(questionState.answerDisabled || questionState.completed);
         }
@@ -4999,10 +5030,165 @@ function markAnswerControlTouched(control) {
     control.removeAttribute('aria-invalid');
 }
 
+const controlFeedbackBadges = new WeakMap();
+const CONTROL_FEEDBACK_META = {
+    correct: {
+        className: 'answer-feedback-correct',
+        badgeClass: 'input-feedback-badge-correct',
+        symbol: '✔',
+        label: 'Correct',
+        borderColor: '#0f766e',
+        backgroundColor: '#ecfdf5'
+    },
+    incorrect: {
+        className: 'answer-feedback-incorrect',
+        badgeClass: 'input-feedback-badge-incorrect',
+        symbol: '✘',
+        label: 'Incorrect',
+        borderColor: '#dc2626',
+        backgroundColor: '#fef2f2'
+    },
+    retry: {
+        className: 'answer-feedback-retry',
+        badgeClass: 'input-feedback-badge-retry',
+        symbol: '↻',
+        label: 'Recheck',
+        borderColor: '#d97706',
+        backgroundColor: '#fffbeb'
+    }
+};
+
+function inferControlFeedbackState(styleObj) {
+    const border = String(styleObj?.borderColor || '').trim().toLowerCase();
+    if (!border) return '';
+    if (border === '#16a34a' || border === '#0f766e' || border === '#059669' ||
+        border === 'rgb(22, 163, 74)' || border === 'rgb(15, 118, 110)') {
+        return 'correct';
+    }
+    if (border === '#dc2626' || border === '#b91c1c' ||
+        border === 'rgb(220, 38, 38)' || border === 'rgb(185, 28, 28)') {
+        return 'incorrect';
+    }
+    if (border === '#d97706' || border === '#f59e0b' ||
+        border === 'rgb(217, 119, 6)' || border === 'rgb(245, 158, 11)') {
+        return 'retry';
+    }
+    return '';
+}
+
+function removeControlFeedbackBadge(control) {
+    if (!control) return;
+    const tracked = controlFeedbackBadges.get(control);
+    if (tracked && typeof tracked.remove === 'function') {
+        tracked.remove();
+    }
+    controlFeedbackBadges.delete(control);
+    const controlId = control.id;
+    if (!controlId) return;
+    const longWrap = typeof control.closest === 'function' ? control.closest('.stage-long-select-wrap') : null;
+    const mathWrap = typeof control.closest === 'function' ? control.closest('.math-input-wrapper') : null;
+    const searchRoot = longWrap || mathWrap?.parentNode || control.parentNode;
+    if (searchRoot && typeof searchRoot.querySelectorAll === 'function') {
+        searchRoot.querySelectorAll('.input-feedback-badge').forEach(badge => {
+            if (badge.dataset?.feedbackFor === controlId && typeof badge.remove === 'function') {
+                badge.remove();
+            }
+        });
+    }
+}
+
+function setControlFeedbackState(control, state, options = {}) {
+    if (!control) return;
+    if (control.classList && typeof control.classList.remove === 'function') {
+        control.classList.remove(
+            'answer-feedback-correct',
+            'answer-feedback-incorrect',
+            'answer-feedback-retry'
+        );
+    }
+    removeControlFeedbackBadge(control);
+
+    const meta = CONTROL_FEEDBACK_META[state];
+    if (!meta) {
+        if (control.dataset) {
+            control.dataset.feedbackState = '';
+            control.dataset.feedbackBadge = '';
+        }
+        if (control.style && !options.preserveInlineColors) {
+            control.style.borderColor = '';
+            control.style.backgroundColor = '';
+        }
+        if (typeof control.removeAttribute === 'function' &&
+            !control.classList?.contains?.('answer-field-missing')) {
+            control.removeAttribute('aria-invalid');
+        }
+        return;
+    }
+
+    const showBadge = options.showBadge !== false;
+    if (control.classList && typeof control.classList.add === 'function') {
+        control.classList.add(meta.className);
+    }
+    if (control.dataset) {
+        control.dataset.feedbackState = state;
+        control.dataset.feedbackBadge = showBadge ? 'true' : 'false';
+    }
+    if (control.style && !options.preserveInlineColors) {
+        control.style.borderColor = meta.borderColor;
+        control.style.backgroundColor = meta.backgroundColor;
+    }
+    if (state === 'incorrect') {
+        if (typeof control.setAttribute === 'function') control.setAttribute('aria-invalid', 'true');
+    } else if (typeof control.removeAttribute === 'function' &&
+        !control.classList?.contains?.('answer-field-missing')) {
+        control.removeAttribute('aria-invalid');
+    }
+
+    if (!showBadge || typeof document === 'undefined' || typeof document.createElement !== 'function') {
+        return;
+    }
+    const badge = document.createElement('span');
+    badge.className = `input-feedback-badge ${meta.badgeClass}`;
+    if (typeof badge.setAttribute === 'function') badge.setAttribute('role', 'status');
+    if (badge.dataset && control.id) badge.dataset.feedbackFor = control.id;
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'input-feedback-icon';
+    if (typeof iconSpan.setAttribute === 'function') iconSpan.setAttribute('aria-hidden', 'true');
+    iconSpan.textContent = meta.symbol;
+    const textSpan = document.createElement('span');
+    textSpan.className = 'input-feedback-text';
+    textSpan.textContent = options.label || meta.label;
+    if (typeof badge.append === 'function') {
+        badge.append(iconSpan, textSpan);
+    } else if (typeof badge.appendChild === 'function') {
+        badge.appendChild(iconSpan);
+        badge.appendChild(textSpan);
+    }
+
+    const longWrap = typeof control.closest === 'function' ? control.closest('.stage-long-select-wrap') : null;
+    if (longWrap && typeof longWrap.appendChild === 'function') {
+        longWrap.appendChild(badge);
+        controlFeedbackBadges.set(control, badge);
+        return;
+    }
+    const mathWrap = typeof control.closest === 'function' ? control.closest('.math-input-wrapper') : null;
+    const host = mathWrap || control;
+    const anchor = host.nextElementSibling?.classList?.contains?.('evaluated-decimal')
+        ? host.nextElementSibling
+        : host;
+    if (anchor && typeof anchor.insertAdjacentElement === 'function') {
+        anchor.insertAdjacentElement('afterend', badge);
+        controlFeedbackBadges.set(control, badge);
+    }
+}
+
 function resetAnswerControlState(control) {
     touchedAnswerControls.delete(control);
     control.classList.remove('answer-field-missing');
     control.removeAttribute('aria-invalid');
+    if (typeof setControlFeedbackState === 'function') {
+        setControlFeedbackState(control, '');
+    }
 }
 
 function trackAnswerControl(control) {
@@ -5082,13 +5268,15 @@ function showFrqResult(idx, revealDetails) {
     if (!feedback || !stepState?.frqResult) return;
     feedback.replaceChildren();
     const badge = document.createElement('strong');
-    const labels = { E: 'Full Credit / E', P: 'Partial Credit / P', I: 'No Credit / I' };
-    badge.textContent = labels[stepState.frqResult.score_code];
+    const scoreCode = String(stepState.frqResult.score_code || 'I').toUpperCase();
+    const labels = { E: '✔ Full Credit / E', P: '◐ Partial Credit / P', I: '✘ No Credit / I' };
+    badge.className = `frq-score frq-score-${scoreCode.toLowerCase()}`;
+    badge.textContent = labels[scoreCode] || labels.I;
     feedback.appendChild(badge);
     if (Array.isArray(stepState.frqResult.rubric)) {
         const parts = document.createElement('div');
         parts.textContent = stepState.frqResult.rubric.map(part =>
-            `${part.part}: ${part.passed ? 'Full Credit / E' : 'No Credit / I'}`
+            `${part.part}: ${part.passed ? '✔ Full Credit / E' : '✘ No Credit / I'}`
         ).join(' · ');
         feedback.appendChild(parts);
     }
@@ -5196,12 +5384,29 @@ async function submitFrqConclusion(idx, regrade = false) {
         showStageInputWarning(idx, '');
         textarea.disabled = stepState.resolved;
         button.disabled = stepState.resolved;
+        const box = document.getElementById(`stage-box-${idx}`);
+        const statusEl = document.getElementById(`stage-status-${idx}`);
         if (!isTest && stepState.resolved) {
-            const box = document.getElementById(`stage-box-${idx}`);
-            box.className = result.passed ? 'stage-box completed' : 'stage-box revealed';
-            document.getElementById(`stage-status-${idx}`).textContent = result.passed ? '✓ Correct' : '✘ No attempts remaining';
+            if (box) box.className = result.passed ? 'stage-box completed' : 'stage-box revealed';
+            if (statusEl) {
+                statusEl.innerHTML = result.passed
+                    ? '<span class="stage-status-pill stage-status-correct"><span aria-hidden="true">&#10004;</span> Correct</span>'
+                    : '<span class="stage-status-pill stage-status-incorrect"><span aria-hidden="true">&#10008;</span> No attempts remaining</span>';
+            }
+            if (typeof setControlFeedbackState === 'function') {
+                setControlFeedbackState(textarea, result.passed ? 'correct' : 'incorrect', { showBadge: !result.passed });
+            }
             unlockNextStage(idx);
         } else {
+            if (!stepState.resolved) {
+                if (box) box.className = 'stage-box active retry-needed';
+                if (statusEl) {
+                    statusEl.innerHTML = '<span class="stage-status-pill stage-status-retry"><span aria-hidden="true">&#10008;</span> Revise — Try Again</span>';
+                }
+                if (typeof setControlFeedbackState === 'function') {
+                    setControlFeedbackState(textarea, 'retry');
+                }
+            }
             captureTaskQuestionState();
             if (supportsLiveTaskDraft()) {
                 if (typeof queueSaveTestDraft === 'function') queueSaveTestDraft();
@@ -5668,8 +5873,10 @@ async function submitFullFrqResponse() {
             const row = document.createElement('section');
             row.className = 'frq-rubric-section';
             const badge = document.createElement('strong');
-            badge.className = `frq-score frq-score-${item.score_code.toLowerCase()}`;
-            badge.textContent = `${sectionTitles[key] || key}: ${item.score_label}`;
+            const code = String(item.score_code || 'I').toUpperCase();
+            const symbol = code === 'E' ? '✔' : code === 'P' ? '◐' : '✘';
+            badge.className = `frq-score frq-score-${code.toLowerCase()}`;
+            badge.textContent = `${symbol} ${sectionTitles[key] || key}: ${item.score_label}`;
             const note = document.createElement('p');
             note.textContent = item.feedback;
             row.append(badge, note);
@@ -6394,7 +6601,7 @@ async function submitTestQuestion() {
             const revealEl = document.getElementById(`stage-reveal-${stepIndex}`);
             if (!previous.frqEnabled) {
                 if (stepCorrect) {
-                    if (statusEl) statusEl.innerHTML = '<span style="color: #10b981;">&#10004; Correct</span>';
+                    if (statusEl) statusEl.innerHTML = '<span class="stage-status-pill stage-status-correct"><span aria-hidden="true">&#10004;</span> Correct</span>';
                     if (box) box.className = 'stage-box completed';
                     showStageInputWarning(stepIndex, '');
                     if (revealEl) {
@@ -6403,18 +6610,24 @@ async function submitTestQuestion() {
                     }
                     controls.forEach(control => {
                         if (!control) return;
+                        if (typeof setControlFeedbackState === 'function') {
+                            setControlFeedbackState(control, 'correct', { showBadge: false });
+                        }
                         control.style.borderColor = '';
                         control.style.backgroundColor = '';
                         setStageControlDisabled(control, true);
                     });
                 } else if (!exhausted) {
                     const remaining = maxAttempts - attemptsUsed;
-                    if (statusEl) statusEl.innerHTML = '<span style="color: #dc2626;">&#10008; Incorrect</span>';
-                    if (box) box.className = 'stage-box active';
+                    if (statusEl) statusEl.innerHTML = '<span class="stage-status-pill stage-status-retry"><span aria-hidden="true">&#10008;</span> Incorrect — Try Again</span>';
+                    if (box) box.className = 'stage-box active retry-needed';
                     controls.forEach(control => {
                         if (!control) return;
                         control.style.borderColor = '#d97706';
                         control.style.backgroundColor = '#fffbeb';
+                        if (typeof setControlFeedbackState === 'function') {
+                            setControlFeedbackState(control, 'retry', { preserveInlineColors: true });
+                        }
                         setStageControlDisabled(control, false);
                     });
                     showStageInputWarning(
@@ -6422,13 +6635,16 @@ async function submitTestQuestion() {
                         `Incorrect — ${remaining} attempt${remaining === 1 ? '' : 's'} remaining for this step.`
                     );
                 } else {
-                    if (statusEl) statusEl.innerHTML = '<span style="color: #dc2626;">&#10008; Incorrect — No attempts remaining</span>';
+                    if (statusEl) statusEl.innerHTML = '<span class="stage-status-pill stage-status-incorrect"><span aria-hidden="true">&#10008;</span> Incorrect — No attempts remaining</span>';
                     if (box) box.className = 'stage-box revealed';
                     showStageInputWarning(stepIndex, '');
                     controls.forEach(control => {
                         if (!control) return;
                         control.style.borderColor = '#dc2626';
                         control.style.backgroundColor = '#fef2f2';
+                        if (typeof setControlFeedbackState === 'function') {
+                            setControlFeedbackState(control, 'incorrect', { preserveInlineColors: true });
+                        }
                         setStageControlDisabled(control, true);
                     });
                     if (revealEl) {
@@ -6552,6 +6768,9 @@ async function submitStage(idx) {
     }
     showStageInputWarning(idx, '');
     controls.forEach(({ control }) => {
+        if (typeof setControlFeedbackState === 'function') {
+            setControlFeedbackState(control, '');
+        }
         control.style.borderColor = '';
         control.style.backgroundColor = '';
     });
@@ -6647,9 +6866,14 @@ async function submitStage(idx) {
         updateStageBlueprint(idx, state.selectedTopic);
         revealEl.textContent = '';
         revealEl.style.display = 'none';
-        statusEl.innerHTML = '<span style="color: #10b981;">&#10004; Correct</span>';
+        statusEl.innerHTML = '<span class="stage-status-pill stage-status-correct"><span aria-hidden="true">&#10004;</span> Correct</span>';
         box.className = 'stage-box completed';
-        stageInputs.forEach(control => setStageControlDisabled(control, true));
+        stageInputs.forEach(control => {
+            if (typeof setControlFeedbackState === 'function') {
+                setControlFeedbackState(control, 'correct', { showBadge: false });
+            }
+            setStageControlDisabled(control, true);
+        });
         if (stageBtn) {
             if (prevStageBtnText) stageBtn.textContent = prevStageBtnText;
             stageBtn.disabled = true;
@@ -6665,22 +6889,33 @@ async function submitStage(idx) {
             if (isTest) {
                 control.style.borderColor = '#d97706';
                 control.style.backgroundColor = '#fffbeb';
+                if (typeof setControlFeedbackState === 'function') {
+                    setControlFeedbackState(control, 'retry', { preserveInlineColors: true });
+                }
             } else if (controls.length > 1 && isSelectDefinition(definition)) {
                 control.style.borderColor = '#f59e0b';
                 control.style.backgroundColor = '#fffbeb';
+                if (typeof setControlFeedbackState === 'function') {
+                    setControlFeedbackState(control, 'retry', { preserveInlineColors: true });
+                }
             } else if (controls.length > 1) {
-                control.style.borderColor = componentResults[index] ? '#16a34a' : '#dc2626';
-                control.style.backgroundColor = componentResults[index] ? '#f0fdf4' : '#fef2f2';
+                const itemCorrect = Boolean(componentResults[index]);
+                control.style.borderColor = itemCorrect ? '#0f766e' : '#dc2626';
+                control.style.backgroundColor = itemCorrect ? '#ecfdf5' : '#fef2f2';
+                if (typeof setControlFeedbackState === 'function') {
+                    setControlFeedbackState(control, itemCorrect ? 'correct' : 'incorrect', { preserveInlineColors: true });
+                }
             } else {
                 control.style.borderColor = '#dc2626';
                 control.style.backgroundColor = '#fef2f2';
+                if (typeof setControlFeedbackState === 'function') {
+                    setControlFeedbackState(control, 'incorrect', { preserveInlineColors: true });
+                }
             }
         });
         const remaining = stepState.maxAttempts - stepState.attemptsUsed;
-        statusEl.innerHTML = isTest
-            ? '<span style="color: #dc2626;">&#10008; Incorrect</span>'
-            : '<span style="color: #d97706;">&#10008; Incorrect</span>';
-        box.className = 'stage-box active';
+        statusEl.innerHTML = '<span class="stage-status-pill stage-status-retry"><span aria-hidden="true">&#10008;</span> Incorrect — Try Again</span>';
+        box.className = 'stage-box active retry-needed';
         revealEl.style.display = 'none';
         stageInputs.forEach(control => setStageControlDisabled(control, false));
         if (stageBtn) {
@@ -6708,9 +6943,21 @@ async function submitStage(idx) {
     hadStageMistake = true;
     updateCurrentTopicName();
     updateStageBlueprint(idx, state.selectedTopic);
+    controls.forEach(({ control, definition }, index) => {
+        if (!control) return;
+        const showPerComponent = !isTest && !serverGraded && controls.length > 1 && !isSelectDefinition(definition);
+        const itemState = showPerComponent
+            ? (componentResults[index] ? 'correct' : 'incorrect')
+            : 'incorrect';
+        control.style.borderColor = itemState === 'correct' ? '#0f766e' : '#dc2626';
+        control.style.backgroundColor = itemState === 'correct' ? '#ecfdf5' : '#fef2f2';
+        if (typeof setControlFeedbackState === 'function') {
+            setControlFeedbackState(control, itemState, { preserveInlineColors: true });
+        }
+    });
     statusEl.innerHTML = isTest
-        ? '<span style="color: #dc2626;">&#10008; Incorrect — No attempts remaining</span>'
-        : '<span style="color: #d97706;">&#10008; No attempts remaining</span>';
+        ? '<span class="stage-status-pill stage-status-incorrect"><span aria-hidden="true">&#10008;</span> Incorrect — No attempts remaining</span>'
+        : '<span class="stage-status-pill stage-status-incorrect"><span aria-hidden="true">&#10008;</span> No attempts remaining</span>';
     box.className = 'stage-box revealed';
     showStageInputWarning(idx, '');
     if (serverGraded) {
@@ -6846,6 +7093,9 @@ async function submitSingleAnswer() {
         return;
     } finally {
         activeTaskState.isVerifying = false;
+    }
+    if (typeof setControlFeedbackState === 'function') {
+        setControlFeedbackState(input, data.correct ? 'correct' : 'incorrect');
     }
     await finalizeProblem(data.correct, rawVal);
 

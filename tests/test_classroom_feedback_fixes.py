@@ -1237,4 +1237,412 @@ def test_teacher_routes_sync_offloading_auth_cache_and_light_projections(monkeyp
     assert "window.addEventListener('load', initTeacherAuth)" not in teacher_js
 
 
+def test_color_blind_safe_second_attempt_feedback_badges_and_persistence():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for frontend feedback sandbox test")
+
+    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+
+    def extract_block(marker, end_marker=None):
+        start = app_js.index(marker)
+        if end_marker:
+            end = app_js.index(end_marker, start)
+            return app_js[start:end]
+        paren_depth = 0
+        body_start = None
+        for idx in range(start, len(app_js)):
+            ch = app_js[idx]
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")":
+                paren_depth -= 1
+            elif ch == "{" and paren_depth == 0:
+                body_start = idx
+                break
+        assert body_start is not None, f"Could not find body brace for {marker}"
+        depth = 0
+        for idx in range(body_start, len(app_js)):
+            ch = app_js[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return app_js[start:idx + 1]
+        raise AssertionError(f"Unclosed block for {marker}")
+
+    helpers_code = extract_block(
+        "const controlFeedbackBadges = new WeakMap();",
+        "function resetAnswerControlState(control)",
+    )
+    capture_code = extract_block("function captureCurrentQuestionState(")
+    restore_code = extract_block("function restoreTaskQuestionState(")
+    submit_stage_code = extract_block("async function submitStage(")
+    submit_test_code = extract_block("async function submitTestQuestion(")
+
+    script = f"""
+const assert = require('assert');
+
+class FakeClassList {{
+    constructor(el) {{
+        this._el = el;
+        this._set = new Set();
+    }}
+    _sync(str) {{
+        this._set = new Set(String(str || '').split(/\\s+/).filter(Boolean));
+    }}
+    add(...names) {{ names.forEach(n => n && this._set.add(n)); this._el._className = [...this._set].join(' '); }}
+    remove(...names) {{ names.forEach(n => this._set.delete(n)); this._el._className = [...this._set].join(' '); }}
+    contains(name) {{ return this._set.has(name); }}
+}}
+
+class FakeNode {{
+    constructor(tag, id = '') {{
+        this.tagName = tag.toUpperCase();
+        this.id = id;
+        this.value = '';
+        this.disabled = false;
+        this.readOnly = false;
+        this.style = {{}};
+        this.dataset = {{}};
+        this.attributes = {{}};
+        this._className = '';
+        this.classList = new FakeClassList(this);
+        this.children = [];
+        this.parentNode = null;
+        this.innerHTML = '';
+        this._textContent = '';
+    }}
+    get className() {{ return this._className; }}
+    set className(val) {{ this._className = String(val || ''); this.classList._sync(this._className); }}
+    get textContent() {{
+        if (this.children.length) return this.children.map(c => c.textContent).join('');
+        return this._textContent;
+    }}
+    set textContent(val) {{ this._textContent = String(val ?? ''); this.children = []; }}
+    get nextElementSibling() {{
+        if (!this.parentNode) return null;
+        const idx = this.parentNode.children.indexOf(this);
+        return idx >= 0 ? (this.parentNode.children[idx + 1] || null) : null;
+    }}
+    setAttribute(k, v) {{ this.attributes[k] = String(v); }}
+    getAttribute(k) {{ return this.attributes[k] ?? null; }}
+    removeAttribute(k) {{ delete this.attributes[k]; }}
+    matches(sel) {{
+        if (sel === 'math-field') return this.tagName === 'MATH-FIELD';
+        if (sel === 'select.stage-long-select') return this.tagName === 'SELECT' && this.classList.contains('stage-long-select');
+        return false;
+    }}
+    closest(sel) {{
+        const cls = sel.startsWith('.') ? sel.slice(1) : null;
+        let cur = this;
+        while (cur) {{
+            if (cls && cur.classList.contains(cls)) return cur;
+            cur = cur.parentNode;
+        }}
+        return null;
+    }}
+    appendChild(child) {{
+        if (child.parentNode) child.remove();
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+    }}
+    append(...nodes) {{ nodes.forEach(n => this.appendChild(n)); }}
+    insertAdjacentElement(pos, el) {{
+        if (pos !== 'afterend' || !this.parentNode) return null;
+        if (el.parentNode) el.remove();
+        const idx = this.parentNode.children.indexOf(this);
+        el.parentNode = this.parentNode;
+        this.parentNode.children.splice(idx + 1, 0, el);
+        return el;
+    }}
+    remove() {{
+        if (!this.parentNode) return;
+        const idx = this.parentNode.children.indexOf(this);
+        if (idx >= 0) this.parentNode.children.splice(idx, 1);
+        this.parentNode = null;
+    }}
+    querySelectorAll(sel) {{
+        const cls = sel.startsWith('.') ? sel.slice(1) : null;
+        const out = [];
+        const walk = node => {{
+            for (const c of node.children) {{
+                if (cls && c.classList.contains(cls)) out.push(c);
+                walk(c);
+            }}
+        }};
+        walk(this);
+        return out;
+    }}
+}}
+
+const dom = new Map();
+function reg(tag, id, parent = null) {{
+    const el = new FakeNode(tag, id);
+    if (id) dom.set(id, el);
+    if (parent) parent.appendChild(el);
+    return el;
+}}
+
+const row0 = new FakeNode('div');
+const s0a = reg('input', 's0-a', row0);
+const s0b = reg('input', 's0-b', row0);
+const row1 = new FakeNode('div');
+const s1a = reg('input', 's1-a', row1);
+const s1b = reg('input', 's1-b', row1);
+
+for (const i of [0, 1]) {{
+    reg('div', `stage-box-${{i}}`);
+    reg('span', `stage-status-${{i}}`);
+    reg('span', `stage-attempts-${{i}}`);
+    reg('div', `stage-reveal-${{i}}`);
+    reg('div', `stage-input-warning-${{i}}`);
+    reg('button', `stage-btn-${{i}}`);
+}}
+reg('button', 'test-submit-answer');
+reg('div', 'feedback-banner');
+reg('div', 'solution-content');
+reg('div', 'solution-card');
+
+const document = {{
+    getElementById: id => dom.get(id) || null,
+    createElement: tag => new FakeNode(tag),
+}};
+
+let activeTaskState = {{
+    active: true,
+    taskType: 'assignment',
+    isVerifying: false,
+    currentIndex: 1,
+    questionsState: [{{ attempted: false, completed: false }}],
+}};
+let currentProblem = {{
+    steps: [
+        {{ step_num: 1, label: 'Step 1', tolerance: 0, inputs: [{{ id: 'a', expected: [10] }}, {{ id: 'b', expected: [20] }}] }},
+        {{ step_num: 2, label: 'Step 2', tolerance: 0, inputs: [{{ id: 'a', expected: [5] }}, {{ id: 'b', expected: [15] }}] }},
+    ],
+}};
+let currentStepAttemptStates = [
+    {{ attemptsUsed: 0, maxAttempts: 2, firstAttemptCorrect: null, resolved: false, earnedCredit: false, frqEnabled: false }},
+    {{ attemptsUsed: 0, maxAttempts: 2, firstAttemptCorrect: null, resolved: false, earnedCredit: false, frqEnabled: false }},
+];
+let currentQuestionAnswers = [];
+let currentStageIdx = 0;
+let hadStageMistake = false;
+const state = {{ selectedTopic: 'eda_five_num' }};
+
+    const helpers_code = {json.dumps(helpers_code)};
+    const capture_code = {json.dumps(capture_code)};
+    const restore_code = {json.dumps(restore_code)};
+    const submit_stage_code = {json.dumps(submit_stage_code)};
+    const submit_test_code = {json.dumps(submit_test_code)};
+
+    const runner = new Function(
+        'document', 'state', 'getTaskState', 'getProblem', 'getStepStates', 'setStepStates',
+        'getQuestionAnswers', 'setQuestionAnswers',
+        'validateProbabilityTreeInputs', 'getStageInputDefinitions', 'getStageControlId',
+        'getStageControlElements', 'trackAnswerControl', 'isUnansweredRequiredControl',
+        'showMissingAnswerWarning', 'showStageInputWarning', 'isSelectDefinition',
+        'getStageControlValue', 'evaluateMathInput', 'updateEvaluationDisplay',
+        'updateAttemptsBadge', 'updateCurrentTopicName', 'updateStageBlueprint',
+        'setStageControlDisabled', 'unlockNextStage', 'captureTaskQuestionState',
+        'supportsLiveTaskDraft', 'renderTaskNavigationChips', 'persistActiveSession',
+        'shouldRevealExhaustedTestStep', 'getAllowedStepAttempts', 'finalizeProblem',
+        `
+        let activeTaskState = getTaskState();
+        let currentProblem = getProblem();
+        let currentStepAttemptStates = getStepStates();
+        let currentQuestionAnswers = getQuestionAnswers();
+        let currentStageIdx = 0;
+        let hadStageMistake = false;
+        let currentFrqAttemptCount = 0;
+        let currentFrqEvaluation = null;
+        const bindOptionalStepButtons = () => {{}};
+        const showTaskAdvanceButton = () => {{}};
+        const hideTaskAdvanceButton = () => {{}};
+        ${{helpers_code}}
+        ${{capture_code}}
+        ${{restore_code}}
+        ${{submit_stage_code}}
+        ${{submit_test_code}}
+        return {{
+            setControlFeedbackState,
+            inferControlFeedbackState,
+            captureCurrentQuestionState,
+            restoreTaskQuestionState,
+            submitStage,
+            submitTestQuestion,
+            syncFromOuter: () => {{
+                activeTaskState = getTaskState();
+                currentProblem = getProblem();
+                currentStepAttemptStates = getStepStates();
+                currentQuestionAnswers = getQuestionAnswers();
+            }},
+            getStepStates: () => currentStepAttemptStates,
+        }};
+        `
+    )(
+    document,
+    state,
+    () => activeTaskState,
+    () => currentProblem,
+    () => currentStepAttemptStates,
+    v => {{ currentStepAttemptStates = v; }},
+    () => currentQuestionAnswers,
+    v => {{ currentQuestionAnswers = v; }},
+    () => true,
+    step => step.inputs,
+    (stepIdx, def) => `s${{stepIdx}}-${{def.id}}`,
+    (stepIdx, step) => step.inputs.map(def => dom.get(`s${{stepIdx}}-${{def.id}}`)),
+    () => {{}},
+    el => !String(el.value || '').trim(),
+    () => {{}},
+    (idx, msg) => {{ dom.get(`stage-input-warning-${{idx}}`).textContent = msg; }},
+    () => false,
+    el => el.value,
+    v => Number(v),
+    () => {{}},
+    (el, used, max) => {{ el.textContent = `Attempts remaining: ${{max - used}} of ${{max}}`; }},
+    () => {{}},
+    () => {{}},
+    (el, disabled) => {{ el.disabled = disabled; }},
+    () => {{}},
+    () => {{}},
+    () => false,
+    () => {{}},
+    () => {{}},
+    () => false,
+    () => 2,
+    async () => {{}}
+);
+
+(async () => {{
+    // 1. Multi-input Practice Attempt 1: s0-a RIGHT (10), s0-b WRONG (99)
+    s0a.value = '10';
+    s0b.value = '99';
+    await runner.submitStage(0);
+
+    assert(s0a.classList.contains('answer-feedback-correct'), 'Correct sub-input needs solid correct class');
+    assert.equal(s0a.dataset.feedbackState, 'correct');
+    const badgeA = row0.querySelectorAll('.input-feedback-badge').find(b => b.dataset.feedbackFor === 's0-a');
+    assert(badgeA, 'Correct sub-input must render explicit badge');
+    assert(badgeA.classList.contains('input-feedback-badge-correct'));
+    assert(badgeA.textContent.includes('✔') && badgeA.textContent.includes('Correct'));
+
+    assert(s0b.classList.contains('answer-feedback-incorrect'), 'Wrong sub-input needs dashed incorrect class');
+    assert.equal(s0b.dataset.feedbackState, 'incorrect');
+    assert.equal(s0b.getAttribute('aria-invalid'), 'true');
+    const badgeB = row0.querySelectorAll('.input-feedback-badge').find(b => b.dataset.feedbackFor === 's0-b');
+    assert(badgeB, 'Incorrect sub-input must render explicit badge');
+    assert(badgeB.classList.contains('input-feedback-badge-incorrect'));
+    assert(badgeB.textContent.includes('✘') && badgeB.textContent.includes('Incorrect'));
+
+    assert(dom.get('stage-box-0').classList.contains('retry-needed'), 'Retry stage box must have retry-needed class');
+    assert(dom.get('stage-status-0').innerHTML.includes('stage-status-retry'));
+
+    // 2. Capture state -> wipe controls -> restore -> verify badges survive question switch!
+    const snapshot = runner.captureCurrentQuestionState();
+    assert.deepEqual(snapshot.stageStates[0].feedbackStates, [
+        {{ state: 'correct', showBadge: true }},
+        {{ state: 'incorrect', showBadge: true }},
+    ]);
+    runner.setControlFeedbackState(s0a, '');
+    runner.setControlFeedbackState(s0b, '');
+    assert.equal(row0.querySelectorAll('.input-feedback-badge').length, 0);
+
+    runner.restoreTaskQuestionState(snapshot);
+    const restoredBadges = row0.querySelectorAll('.input-feedback-badge');
+    assert.equal(restoredBadges.length, 2, 'Restored question must re-render both feedback badges');
+    assert(s0a.classList.contains('answer-feedback-correct'));
+    assert(s0b.classList.contains('answer-feedback-incorrect'));
+
+    // 2b. Legacy snapshot without feedbackStates infers from feedbackStyles
+    const legacySnapshot = JSON.parse(JSON.stringify(snapshot));
+    delete legacySnapshot.stageStates[0].feedbackStates;
+    legacySnapshot.stageStates[0].feedbackStyles = [
+        {{ borderColor: '#16a34a', backgroundColor: '#f0fdf4' }},
+        {{ borderColor: '#dc2626', backgroundColor: '#fef2f2' }},
+    ];
+    runner.setControlFeedbackState(s0a, '');
+    runner.setControlFeedbackState(s0b, '');
+    runner.restoreTaskQuestionState(legacySnapshot);
+    assert.equal(s0a.dataset.feedbackState, 'correct');
+    assert.equal(s0b.dataset.feedbackState, 'incorrect');
+
+    // 3. Attempt 2: Student fixes s0-b -> 20 and passes!
+    s0b.value = '20';
+    await runner.submitStage(0);
+    assert.equal(dom.get('stage-box-0').className, 'stage-box completed');
+    assert(dom.get('stage-status-0').innerHTML.includes('stage-status-correct'));
+    assert.equal(row0.querySelectorAll('.input-feedback-badge').length, 0, 'Completed step clears old retry badges');
+    assert(s0a.classList.contains('answer-feedback-correct'));
+    assert(s0b.classList.contains('answer-feedback-correct'));
+
+    // 4. Exhausted multi-input practice step (Step 2): 2 attempts wrong -> keeps per-input ✔/✘ badges
+    s1a.value = '5';
+    s1b.value = '999';
+    await runner.submitStage(1);
+    await runner.submitStage(1);
+    assert.equal(dom.get('stage-box-1').className, 'stage-box revealed');
+    assert(dom.get('stage-status-1').innerHTML.includes('stage-status-incorrect'));
+    const exBadgeA = row1.querySelectorAll('.input-feedback-badge').find(b => b.dataset.feedbackFor === 's1-a');
+    const exBadgeB = row1.querySelectorAll('.input-feedback-badge').find(b => b.dataset.feedbackFor === 's1-b');
+    assert(exBadgeA && exBadgeA.textContent.includes('✔') && exBadgeA.textContent.includes('Correct'));
+    assert(exBadgeB && exBadgeB.textContent.includes('✘') && exBadgeB.textContent.includes('Incorrect'));
+
+    // 5. Whole-question Test retry: missed step uses uniform ↻ Recheck (never leaks per-input ✔)
+    activeTaskState = {{
+        active: true, taskType: 'test', isVerifying: false, currentIndex: 1,
+        questionsState: [{{ attempted: false, completed: false }}],
+    }};
+    currentStepAttemptStates = [
+        {{ attemptsUsed: 0, maxAttempts: 2, firstAttemptCorrect: null, resolved: false, earnedCredit: false, frqEnabled: false }},
+        {{ attemptsUsed: 0, maxAttempts: 2, firstAttemptCorrect: null, resolved: false, earnedCredit: false, frqEnabled: false }},
+    ];
+    runner.syncFromOuter();
+    s0a.value = '10'; s0b.value = '20';
+    s1a.value = '5';  s1b.value = '999'; // 1 right, 1 wrong on a Test!
+    await runner.submitTestQuestion();
+
+    assert.equal(dom.get('stage-box-0').className, 'stage-box completed');
+    assert(dom.get('stage-status-0').innerHTML.includes('stage-status-correct'));
+    assert.equal(dom.get('stage-box-1').className, 'stage-box active retry-needed');
+    assert(dom.get('stage-status-1').innerHTML.includes('stage-status-retry'));
+    assert(s1a.classList.contains('answer-feedback-retry'));
+    assert(s1b.classList.contains('answer-feedback-retry'));
+    assert.equal(s1a.style.borderColor, '#d97706');
+    assert.equal(s1b.style.borderColor, '#d97706');
+    const testBadges = row1.querySelectorAll('.input-feedback-badge');
+    assert.equal(testBadges.length, 2);
+    testBadges.forEach(b => {{
+        assert(b.classList.contains('input-feedback-badge-retry'));
+        assert(b.textContent.includes('↻') && b.textContent.includes('Recheck'));
+    }});
+}})().catch(err => {{ console.error(err); process.exit(1); }});
+"""
+
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"Node test failed:\\nSTDOUT:\\n{res.stdout}\\nSTDERR:\\n{res.stderr}"
+
+
+def test_color_blind_safe_css_distinct_border_patterns_and_pills():
+    css = (ROOT / "app" / "static" / "style.css").read_text(encoding="utf-8")
+    assert ".answer-feedback-correct" in css
+    assert "border: 2px solid #0f766e !important;" in css
+    assert ".answer-feedback-incorrect" in css
+    assert "border: 2px dashed #b91c1c !important;" in css
+    assert ".answer-feedback-retry" in css
+    assert "border: 2px dashed #b45309 !important;" in css
+    assert ".input-feedback-badge-correct" in css
+    assert ".input-feedback-badge-incorrect" in css
+    assert ".input-feedback-badge-retry" in css
+    assert ".stage-status-pill" in css
+    assert ".stage-box.active.retry-needed" in css
+    assert "border: 2px dashed #b91c1c;" in css
+    assert "border: 2px dotted #b45309;" in css
+
+
+
 

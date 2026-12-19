@@ -493,12 +493,20 @@ body.coach-open .coach-drawer {
 #frq-full-feedback,
 #frq-exemplar,
 #frq-next-question { grid-column: 1 / -1; }
-.frq-needs-revision { border-color: #f59e0b; background: #fffbeb; }
-.frq-score { display: inline-block; margin: 8px 8px 0 0; padding: 3px 7px; border-radius: 5px; }
-.frq-score-e { background: #dcfce7; color: #166534; }
-.frq-score-p { background: #fef3c7; color: #92400e; }
-.frq-score-i { background: #fee2e2; color: #991b1b; }
-.frq-exemplar { padding: 14px; border: 1px solid #86efac; border-radius: 8px; background: #f0fdf4; }
+.frq-needs-revision { border: 2px dashed #b45309; background: #fffbeb; }
+.frq-score {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 8px 8px 0 0;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-weight: 700;
+}
+.frq-score-e { background: #e6f7f5; color: #0f524c; border: 1.5px solid #0f766e; }
+.frq-score-p { background: #fef3c7; color: #78350f; border: 1.5px dashed #b45309; }
+.frq-score-i { background: #b91c1c; color: #ffffff; border: 1.5px solid #991b1b; }
+.frq-exemplar { padding: 14px; border: 1.5px solid #0f766e; border-left: 5px solid #0f766e; border-radius: 8px; background: #f0fdfa; }
 
 @media (max-width: 760px) {
     .full-frq-workspace { grid-template-columns: minmax(0, 1fr); }
@@ -797,24 +805,24 @@ header {
     box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.3);
 }
 .task-chip.completed {
-    background: #10b981;
+    background: #0f766e;
     color: #fff;
-    border-color: #059669;
+    border: 2px solid #0f524c;
 }
 .task-chip.partial {
     background: #fef3c7;
-    color: #92400e;
-    border-color: #d97706;
+    color: #78350f;
+    border: 2px dotted #b45309;
 }
 .task-chip.incorrect {
     background: #fee2e2;
     color: #991b1b;
-    border-color: #dc2626;
+    border: 2px dashed #b91c1c;
 }
 .task-chip.in-progress {
     background: #fffbeb;
-    color: #92400e;
-    border-color: #f59e0b;
+    color: #78350f;
+    border: 2px dotted #b45309;
 }
 .task-chip.partial.active,
 .task-chip.incorrect.active,
@@ -1025,11 +1033,22 @@ header {
     margin-top: 16px;
     font-weight: 600;
 }
-.banner.correct { background: #dcfce7; color: #166534; }
-.banner.incorrect { background: #fee2e2; color: #991b1b; }
+.banner.correct {
+    background: #ecfdf5;
+    color: #0f524c;
+    border: 1.5px solid #0f766e;
+    border-left: 5px solid #0f766e;
+}
+.banner.incorrect {
+    background: #fef2f2;
+    color: #991b1b;
+    border: 1.5px dashed #b91c1c;
+    border-left: 5px solid #b91c1c;
+}
 .banner.missing-answer-warning,
 .stage-hint.missing-answer-warning {
-    border: 1px solid #fdba74;
+    border: 1.5px dotted #c2410c;
+    border-left: 4px solid #c2410c;
     border-radius: 6px;
     background: #fff7ed;
     color: #9a3412;
@@ -1041,6 +1060,106 @@ header {
     border: 2px solid #dc2626 !important;
     background-color: #fef2f2 !important;
     box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.12);
+}
+
+/* Color-blind-safe per-input feedback states (redundant border pattern + icon/text pill + high contrast) */
+.answer-feedback-correct,
+.stage-input-row .answer-feedback-correct,
+#problem-prompt .answer-feedback-correct,
+.question-mathfield.answer-feedback-correct {
+    border: 2px solid #0f766e !important;
+    background-color: #ecfdf5 !important;
+    box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.14);
+}
+.answer-feedback-incorrect,
+.stage-input-row .answer-feedback-incorrect,
+.stage-input-row .answer-feedback-incorrect[aria-invalid="true"],
+#problem-prompt .answer-feedback-incorrect,
+#problem-prompt .answer-feedback-incorrect[aria-invalid="true"],
+.question-mathfield.answer-feedback-incorrect {
+    border: 2px dashed #b91c1c !important;
+    background-color: #fef2f2 !important;
+    box-shadow: 0 0 0 2px rgba(185, 28, 28, 0.16);
+}
+.answer-feedback-retry,
+.stage-input-row .answer-feedback-retry,
+#problem-prompt .answer-feedback-retry,
+.question-mathfield.answer-feedback-retry {
+    border: 2px dashed #b45309 !important;
+    background-color: #fffbeb !important;
+    box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.16);
+}
+
+.input-feedback-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1.25;
+    white-space: nowrap;
+    align-self: flex-start;
+    vertical-align: middle;
+}
+.input-feedback-badge-correct {
+    background: #e6f7f5;
+    color: #0f524c;
+    border: 1.5px solid #0f766e;
+}
+.input-feedback-badge-incorrect {
+    background: #b91c1c;
+    color: #ffffff;
+    border: 1.5px solid #991b1b;
+}
+.input-feedback-badge-retry {
+    background: #fef3c7;
+    color: #78350f;
+    border: 1.5px dashed #b45309;
+}
+.stage-long-select-wrap .input-feedback-badge {
+    margin-top: 4px;
+}
+.venn-region-input .input-feedback-badge {
+    padding: 1px 5px;
+    font-size: 0.65rem;
+    line-height: 1.15;
+    align-self: center;
+}
+.tree-branch-field .input-feedback-badge {
+    grid-column: 2;
+    justify-self: start;
+    margin-top: 2px;
+    padding: 1px 6px;
+    font-size: 0.68rem;
+}
+
+.stage-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.stage-status-correct {
+    background: #e6f7f5;
+    color: #0f524c;
+    border: 1.5px solid #0f766e;
+}
+.stage-status-retry {
+    background: #fef3c7;
+    color: #78350f;
+    border: 1.5px dashed #b45309;
+}
+.stage-status-incorrect {
+    background: #b91c1c;
+    color: #ffffff;
+    border: 1.5px solid #991b1b;
 }
 
 .multi-stage-panel {
@@ -1055,9 +1174,26 @@ header {
     background: #f8fafc;
     transition: opacity 0.2s ease, border-color 0.2s ease;
 }
-.stage-box.active { border-color: #93c5fd; background: #ffffff; }
-.stage-box.completed { border-color: #86efac; background: #f0fdf4; }
-.stage-box.revealed { border-color: #fcd34d; background: #fffbeb; }
+.stage-box.active {
+    border-color: #93c5fd;
+    border-left: 4px solid #2563eb;
+    background: #ffffff;
+}
+.stage-box.active.retry-needed {
+    border: 2px dashed #b45309;
+    border-left: 5px dashed #b91c1c;
+    background: #fffdf7;
+}
+.stage-box.completed {
+    border: 1.5px solid #0f766e;
+    border-left: 5px solid #0f766e;
+    background: #f0fdfa;
+}
+.stage-box.revealed {
+    border: 2px dashed #b91c1c;
+    border-left: 5px solid #991b1b;
+    background: #fef2f2;
+}
 
 .step-blueprint {
     margin: 10px 0 12px;
