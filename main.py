@@ -54,8 +54,10 @@ from pathlib import Path
 from app.engine.catalog import (
     ADVANCED_SUPPORTED_TOPICS,
     FRQ_TOPIC_MAP,
+    FRQ_TOPIC_TITLES,
     TARGETED_STEP_LABELS,
     TOPIC_CATALOG,
+    resolve_topic_title,
 )
 from app.engine.frq_inference import FRQ_TOPICS, evaluate_full_frq, generate_frq_problem
 from app.engine.assessment_grading import (
@@ -589,6 +591,8 @@ async def serve_teacher_dashboard(request: Request):
             "v": STATIC_VERSION,
             "static_version": STATIC_VERSION,
             "topic_catalog": TOPIC_CATALOG,
+            "frq_topic_map": FRQ_TOPIC_MAP,
+            "frq_topic_titles": FRQ_TOPIC_TITLES,
             "targeted_step_labels": TARGETED_STEP_LABELS,
         }
     )
@@ -632,6 +636,7 @@ async def get_teacher_assessment_builder(request: Request):
             "static_version": STATIC_VERSION,
             "topic_catalog": TOPIC_CATALOG,
             "frq_topic_map": FRQ_TOPIC_MAP,
+            "frq_topic_titles": FRQ_TOPIC_TITLES,
             "advanced_supported_topics": ADVANCED_SUPPORTED_TOPICS,
             "targeted_step_labels": TARGETED_STEP_LABELS,
         }
@@ -990,15 +995,24 @@ def get_class_roster(class_id: str, authorization: Optional[str] = Header(None))
         .eq("class_id", class_id)
         .execute()
     )
-    roster = []
+    roster_by_student: Dict[Any, Dict[str, Any]] = {}
     for row in (res.data or []):
+        sid = row.get("student_id")
+        if not sid:
+            continue
         prof = row.get("profiles") or {}
-        roster.append({
-            "id": row.get("student_id"),
-            "name": prof.get("full_name") or "Unknown Student",
-            "email": prof.get("email") or "",
-            "joined_at": "Enrolled"
-        })
+        if sid not in roster_by_student:
+            roster_by_student[sid] = {
+                "id": sid,
+                "name": prof.get("full_name") or "Unknown Student",
+                "email": prof.get("email") or "",
+                "joined_at": "Enrolled"
+            }
+        elif roster_by_student[sid]["name"] == "Unknown Student" and prof.get("full_name"):
+            roster_by_student[sid]["name"] = prof.get("full_name")
+            if not roster_by_student[sid]["email"] and prof.get("email"):
+                roster_by_student[sid]["email"] = prof.get("email")
+    roster = sorted(roster_by_student.values(), key=lambda item: item["name"].lower())
     return roster
 
 @app.delete("/api/teacher/classes/{class_id}/students/{student_id}")
@@ -1213,9 +1227,10 @@ def get_teacher_class_item_analysis(
             topic = question.get("topic")
             if not isinstance(topic, str) or not topic:
                 continue
+            catalog_title = resolve_topic_title(topic)
             title = question.get("title")
-            if not isinstance(title, str) or not title:
-                title = topic
+            if not isinstance(title, str) or not title or title == topic:
+                title = catalog_title or topic
 
             totals = topic_totals.setdefault(topic, {
                 "topic": topic,
@@ -1227,7 +1242,7 @@ def get_teacher_class_item_analysis(
                 "total_steps": 0,
             })
             totals["total_attempts"] += 1
-            if isinstance(title, str) and title and totals["title"] == topic:
+            if isinstance(title, str) and title and totals["title"] == topic and title != topic:
                 totals["title"] = title
 
             earned = question.get("points_earned")
@@ -1289,21 +1304,27 @@ def get_teacher_class_item_analysis(
                     if not isinstance(step_label, str) or not step_label:
                         step_label = f"Step {step_index}" if isinstance(step_index, int) else "Unspecified step"
 
-                    step_totals.setdefault(step_topic, {
+                    step_entry = step_totals.setdefault(step_topic, {
                         "topic": topic,
                         "topic_title": title,
                         "step_topic": step_topic,
                         "step_label": step_label,
                         "miss_count": 0,
-                    })["miss_count"] += 1
+                    })
+                    if step_entry["topic_title"] == topic and title != topic:
+                        step_entry["topic_title"] = title
+                    step_entry["miss_count"] += 1
             elif has_step_totals and first_try_count < total_steps:
-                step_totals.setdefault(topic, {
+                step_entry = step_totals.setdefault(topic, {
                     "topic": topic,
                     "topic_title": title,
                     "step_topic": topic,
                     "step_label": "Unspecified inference step",
                     "miss_count": 0,
-                })["miss_count"] += total_steps - first_try_count
+                })
+                if step_entry["topic_title"] == topic and title != topic:
+                    step_entry["topic_title"] = title
+                step_entry["miss_count"] += total_steps - first_try_count
 
     topics = []
     for totals in topic_totals.values():
@@ -1327,6 +1348,85 @@ def get_teacher_class_item_analysis(
         key=lambda item: (-item["miss_count"], item["step_label"].lower()),
     )
     return {"topics": topics, "most_missed_steps": most_missed_steps}
+
+
+@app.get("/api/teacher/preview-problem")
+def preview_teacher_problem(
+    topic: str,
+    reading_difficulty: str = "standard",
+    notation: str = "ab",
+    authorization: Optional[str] = Header(None),
+):
+    """Generates an authenticated teacher-only sample problem (with answer key & exemplar) for preview."""
+    verify_teacher_access(authorization)
+    selected = str(topic or "").strip()
+    if not selected:
+        raise HTTPException(status_code=400, detail="A topic is required to preview a problem.")
+    diff = reading_difficulty if reading_difficulty in ("standard", "advanced", "challenge") else "standard"
+    notation_style = "b0b1" if notation == "b0b1" else "ab"
+    try:
+        if selected.startswith("frq_"):
+            problem = generate_frq_problem(selected, diff)
+        else:
+            problem = _generate_problem_for_topic(selected, diff, notation_style)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not generate preview for {selected}: {exc}") from exc
+
+    steps_preview: List[Dict[str, Any]] = []
+    for s_idx, step_def in enumerate(problem.get("steps") or []):
+        if not isinstance(step_def, dict):
+            continue
+        defs: List[Dict[str, Any]] = []
+        try:
+            defs = get_step_input_definitions(problem, step_def)
+        except Exception:
+            defs = []
+        if not defs:
+            raw_fields = step_def.get("inputs") or step_def.get("fields") or step_def.get("components")
+            if isinstance(raw_fields, list):
+                defs = [f for f in raw_fields if isinstance(f, dict)]
+        fields_summary: List[Dict[str, Any]] = []
+        for field in defs:
+            if not isinstance(field, dict):
+                continue
+            raw_options = field.get("options") if isinstance(field.get("options"), list) else []
+            option_labels = [
+                str(opt.get("label") or opt.get("value") or "")
+                if isinstance(opt, dict)
+                else str(opt)
+                for opt in raw_options
+            ]
+            fields_summary.append({
+                "id": str(field.get("id") or ""),
+                "label": str(field.get("label") or field.get("title") or field.get("venn_region") or "").strip(),
+                "placeholder": str(field.get("placeholder") or ""),
+                "type": "select" if option_labels else str(field.get("type") or field.get("input_type") or "text"),
+                "options": option_labels,
+            })
+        steps_preview.append({
+            "step_num": step_def.get("step_num") or (s_idx + 1),
+            "label": step_def.get("label") or f"Step {s_idx + 1}",
+            "expected": _extract_step_expected_display(step_def, problem),
+            "fields": fields_summary,
+        })
+
+    return {
+        "topic": selected,
+        "title": resolve_topic_title(selected) or problem.get("title") or selected,
+        "reading_difficulty": diff,
+        "problem_mode": problem.get("problem_mode") or ("multi_stage" if problem.get("steps") else "single"),
+        "prompt": problem.get("prompt") or "",
+        "table_data": problem.get("table_data"),
+        "venn_diagram": problem.get("venn_diagram"),
+        "plot_data": problem.get("plot_data"),
+        "input_label": problem.get("input_label") or "",
+        "steps": steps_preview,
+        "expected_answer": _extract_problem_expected_answer(problem),
+        "solution": _extract_problem_solution_html(problem),
+        "exemplar": problem.get("exemplar"),
+    }
 
 
 @app.get("/api/teacher/assessments/{class_id}")

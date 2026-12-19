@@ -34,7 +34,18 @@ def _gradebook_data(db: Client, class_id: str) -> Dict[str, Any]:
         db.table("enrollments").select("student_id, profiles(id, full_name, email)")
         .eq("class_id", class_id).execute()
     )
-    roster = enroll_res.data or []
+    raw_roster = enroll_res.data or []
+    roster_by_student: Dict[Any, Dict[str, Any]] = {}
+    for enrollment in raw_roster:
+        sid = enrollment.get("student_id")
+        if not sid:
+            continue
+        profile = enrollment.get("profiles") or {}
+        if sid not in roster_by_student:
+            roster_by_student[sid] = {"student_id": sid, "profiles": profile}
+        elif not (roster_by_student[sid].get("profiles") or {}).get("full_name") and profile.get("full_name"):
+            roster_by_student[sid]["profiles"] = profile
+    roster = list(roster_by_student.values())
     student_ids = [enrollment["student_id"] for enrollment in roster]
     assess_res = (
         db.table("assessments")

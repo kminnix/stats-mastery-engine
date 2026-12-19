@@ -189,8 +189,12 @@ function renderCatalog() {
             row.dataset.searchText = `${topic} ${skill.title}`.toLowerCase();
             const info = document.createElement('div');
             info.className = 'builder-skill-info';
-            const title = document.createElement('div');
+            const title = document.createElement('button');
+            title.type = 'button';
+            title.className = 'skill-preview-trigger';
             title.textContent = skill.title;
+            title.title = 'Click to preview sample questions (Compute, Apply, Challenge & FRQ)';
+            title.addEventListener('click', () => openSkillPreviewModal(skill.id));
             info.append(title);
             const actions = document.createElement('div');
             actions.className = 'catalog-level-actions';
@@ -753,9 +757,16 @@ function renderBlocksList() {
         const header = document.createElement('div');
         header.className = 'problem-block-header';
 
-        const title = document.createElement('span');
-        title.className = 'problem-block-title';
+        const title = document.createElement('button');
+        title.type = 'button';
+        title.className = 'problem-block-title block-preview-trigger';
         title.textContent = block.title;
+        title.title = 'Click to preview this question type and its variants';
+        title.addEventListener('click', () => openSkillPreviewModal(block.topic, {
+            difficulty: block.reading_difficulty || 'standard',
+            isFrq: String(block.topic || '').startsWith('frq_'),
+            notation: block.notation_style || ''
+        }));
 
         const skill = ASSESSABLE_SKILLS.find(item =>
             item.id === (block.topic === 'eda_graphs' ? 'eda_graph_compare' : block.topic));
@@ -1635,6 +1646,405 @@ async function initializeBuilder() {
             addSkillBlock(skill.id, skill.title);
         }
     }
+}
+
+let activePreviewState = {
+    skill: null,
+    variants: [],
+    activeVariant: null,
+    showAnswerKey: true,
+    notation: 'ab',
+    requestVersion: 0,
+    lastData: null
+};
+
+function resolveBaseSkillForPreview(topicId) {
+    const raw = topicId === 'eda_graphs' ? 'eda_graph_compare' : String(topicId || '');
+    const direct = ASSESSABLE_SKILLS.find(item => item.id === raw);
+    if (direct) return direct;
+    const baseFromFrq = Object.keys(FRQ_TOPIC_MAP).find(key => FRQ_TOPIC_MAP[key] === raw);
+    if (baseFromFrq) {
+        return ASSESSABLE_SKILLS.find(item => item.id === baseFromFrq) || null;
+    }
+    return null;
+}
+
+function getSkillPreviewVariants(skill) {
+    if (!skill) return [];
+    const frqTopicId = FRQ_TOPIC_MAP[skill.id];
+    if (skill.id === 'frq_eda_graphs') {
+        return [
+            { key: 'frq_standard', label: 'FRQ Compute', topicId: skill.id, difficulty: 'standard', isFrq: true },
+            { key: 'frq_advanced', label: 'FRQ Apply', topicId: skill.id, difficulty: 'advanced', isFrq: true },
+            { key: 'frq_challenge', label: 'FRQ Challenge', topicId: skill.id, difficulty: 'challenge', isFrq: true }
+        ];
+    }
+    if (frqTopicId) {
+        return [
+            { key: 'standard', label: 'Compute', topicId: skill.id, difficulty: 'standard', isFrq: false },
+            { key: 'advanced', label: 'Apply', topicId: skill.id, difficulty: 'advanced', isFrq: false },
+            { key: 'challenge', label: 'Challenge', topicId: skill.id, difficulty: 'challenge', isFrq: false },
+            { key: 'frq_standard', label: 'FRQ Compute', topicId: frqTopicId, difficulty: 'standard', isFrq: true },
+            { key: 'frq_advanced', label: 'FRQ Apply', topicId: frqTopicId, difficulty: 'advanced', isFrq: true },
+            { key: 'frq_challenge', label: 'FRQ Challenge', topicId: frqTopicId, difficulty: 'challenge', isFrq: true }
+        ];
+    }
+    if (supportsAdvancedReading(skill.id)) {
+        return [
+            { key: 'standard', label: 'Compute', topicId: skill.id, difficulty: 'standard', isFrq: false },
+            { key: 'advanced', label: 'Apply', topicId: skill.id, difficulty: 'advanced', isFrq: false },
+            { key: 'challenge', label: 'Challenge', topicId: skill.id, difficulty: 'challenge', isFrq: false }
+        ];
+    }
+    return [
+        { key: 'standard', label: 'Compute', topicId: skill.id, difficulty: 'standard', isFrq: false }
+    ];
+}
+
+function getPreviewNotation(overrideNotation = '') {
+    if (overrideNotation === 'ab' || overrideNotation === 'b0b1') return overrideNotation;
+    const selectedClass = currentClasses.find(item => String(item.id) === document.getElementById('class-select')?.value);
+    return selectedClass?.default_notation === 'b0b1' ? 'b0b1' : 'ab';
+}
+
+function renderPreviewTabs() {
+    const tabBar = document.getElementById('question-preview-tabs');
+    if (!tabBar) return;
+    tabBar.replaceChildren();
+    activePreviewState.variants.forEach(variant => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.role = 'tab';
+        const isActive = activePreviewState.activeVariant?.key === variant.key;
+        btn.className = `qprev-tab${isActive ? ' active' : ''}`;
+        btn.setAttribute('aria-selected', String(isActive));
+        btn.textContent = variant.label;
+        btn.addEventListener('click', () => {
+            if (activePreviewState.activeVariant?.key === variant.key) return;
+            activePreviewState.activeVariant = variant;
+            renderPreviewTabs();
+            loadSkillPreviewSample();
+        });
+        tabBar.appendChild(btn);
+    });
+}
+
+function buildPreviewVennSvg(metadata) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 600 320');
+    svg.style.cssText = 'display:block;width:min(100%,460px);height:auto;margin:10px auto 0;';
+    const add = (tag, attrs, text = '') => {
+        const el = document.createElementNS(ns, tag);
+        Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
+        if (text) el.textContent = text;
+        svg.appendChild(el);
+    };
+    add('rect', { x: 10, y: 10, width: 580, height: 300, rx: 12, fill: '#f8fafc', stroke: '#94a3b8', 'stroke-width': 2.5 });
+    add('circle', { cx: 240, cy: 165, r: 112, fill: '#93c5fd', 'fill-opacity': 0.55, stroke: '#2563eb', 'stroke-width': 3 });
+    add('circle', { cx: 360, cy: 165, r: 112, fill: '#86efac', 'fill-opacity': 0.5, stroke: '#15803d', 'stroke-width': 3 });
+    add('text', { x: 185, y: 66, 'text-anchor': 'middle', 'font-size': 24, 'font-weight': 800, fill: '#0f172a' }, 'A');
+    add('text', { x: 415, y: 66, 'text-anchor': 'middle', 'font-size': 24, 'font-weight': 800, fill: '#0f172a' }, 'B');
+    const caption = `A: ${metadata.label_a || 'Event A'}   |   B: ${metadata.label_b || 'Event B'}`;
+    add('text', { x: 300, y: 294, 'text-anchor': 'middle', 'font-size': 13, fill: '#475569' }, caption);
+    return svg;
+}
+
+function buildPreviewNormalSvg(plotData) {
+    if (!plotData || typeof plotData !== 'object' || !plotData.type) return null;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 420 155');
+    svg.style.cssText = 'display:block;width:min(100%,420px);height:auto;margin:10px auto 0;';
+    const zMin = -3.5, zMax = 3.5, padX = 24, baseY = 128, peakH = 98;
+    const zToX = z => padX + ((z - zMin) / (zMax - zMin)) * (420 - padX * 2);
+    const zToY = z => baseY - peakH * Math.exp(-0.5 * z * z);
+    let startZ = zMin, endZ = zMax;
+    if (plotData.type === 'between') {
+        startZ = Math.max(zMin, Math.min(Number(plotData.z1 ?? zMin), zMax));
+        endZ = Math.max(zMin, Math.min(Number(plotData.z2 ?? zMax), zMax));
+    } else if (plotData.type === 'left') {
+        endZ = Math.max(zMin, Math.min(Number(plotData.z ?? zMax), zMax));
+    } else if (plotData.type === 'right') {
+        startZ = Math.max(zMin, Math.min(Number(plotData.z ?? zMin), zMax));
+    } else if (plotData.type === 'inverse') {
+        if (plotData.is_top) startZ = Math.max(zMin, Math.min(Number(plotData.z ?? 0), zMax));
+        else endZ = Math.max(zMin, Math.min(Number(plotData.z ?? 0), zMax));
+    }
+    const add = (tag, attrs) => {
+        const el = document.createElementNS(ns, tag);
+        Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
+        svg.appendChild(el);
+    };
+    add('line', { x1: padX, y1: baseY, x2: 420 - padX, y2: baseY, stroke: '#94a3b8', 'stroke-width': 1.5 });
+    if (endZ > startZ) {
+        let d = `M ${zToX(startZ)} ${baseY}`;
+        for (let z = startZ; z <= endZ; z += 0.08) d += ` L ${zToX(z)} ${zToY(z)}`;
+        d += ` L ${zToX(endZ)} ${baseY} Z`;
+        add('path', { d, fill: '#93c5fd', opacity: 0.65 });
+    }
+    let curve = `M ${zToX(zMin)} ${baseY}`;
+    for (let z = zMin; z <= zMax; z += 0.08) curve += ` L ${zToX(z)} ${zToY(z)}`;
+    add('path', { d: curve, fill: 'none', stroke: '#1e40af', 'stroke-width': 2.5 });
+    return svg;
+}
+
+function renderSkillPreviewPayload(data) {
+    const body = document.getElementById('question-preview-body');
+    if (!body) return;
+    body.replaceChildren();
+    if (!data) {
+        const empty = document.createElement('p');
+        empty.className = 'qprev-status';
+        empty.textContent = 'No preview available.';
+        body.appendChild(empty);
+        return;
+    }
+
+    const promptCard = document.createElement('div');
+    promptCard.className = 'qprev-prompt-card';
+    promptCard.innerHTML = data.prompt || '<em>No prompt text returned.</em>';
+
+    if (data.venn_diagram) {
+        promptCard.appendChild(buildPreviewVennSvg(data.venn_diagram));
+    }
+    if (data.table_data && Array.isArray(data.table_data.headers) && Array.isArray(data.table_data.rows)) {
+        const table = document.createElement('table');
+        table.className = 'qprev-table';
+        const thead = document.createElement('thead');
+        const hRow = document.createElement('tr');
+        data.table_data.headers.forEach(h => {
+            const th = document.createElement('th');
+            th.textContent = String(h);
+            hRow.appendChild(th);
+        });
+        thead.appendChild(hRow);
+        table.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        data.table_data.rows.forEach(r => {
+            const tr = document.createElement('tr');
+            (Array.isArray(r) ? r : [r]).forEach(val => {
+                const td = document.createElement('td');
+                td.textContent = String(val);
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        promptCard.appendChild(table);
+    }
+    const normalSvg = buildPreviewNormalSvg(data.plot_data);
+    if (normalSvg && !promptCard.querySelector('svg')) {
+        promptCard.appendChild(normalSvg);
+    }
+    body.appendChild(promptCard);
+
+    if (Array.isArray(data.steps) && data.steps.length) {
+        data.steps.forEach(step => {
+            const card = document.createElement('div');
+            card.className = 'qprev-step-card';
+            const head = document.createElement('div');
+            head.className = 'qprev-step-head';
+            head.textContent = `Step ${step.step_num}: ${step.label || ''}`;
+            card.appendChild(head);
+
+            if (Array.isArray(step.fields) && step.fields.length) {
+                const fieldWrap = document.createElement('div');
+                fieldWrap.className = 'qprev-field-list';
+                const optionNotes = [];
+                step.fields.forEach(field => {
+                    const pill = document.createElement('span');
+                    pill.className = 'qprev-field-pill';
+                    const kind = field.type === 'select' ? 'Dropdown' : 'Input';
+                    const name = field.label || field.placeholder || field.id || 'Response';
+                    pill.textContent = `${kind}: ${name}`;
+                    fieldWrap.appendChild(pill);
+                    if (Array.isArray(field.options) && field.options.length) {
+                        const shown = field.options.slice(0, 6).join(' · ');
+                        const suffix = field.options.length > 6 ? ` (+${field.options.length - 6} more)` : '';
+                        optionNotes.push(`${name}: ${shown}${suffix}`);
+                    }
+                });
+                card.appendChild(fieldWrap);
+                if (optionNotes.length) {
+                    const note = document.createElement('p');
+                    note.className = 'qprev-options-note';
+                    note.textContent = `Options — ${optionNotes.join(' | ')}`;
+                    card.appendChild(note);
+                }
+            }
+
+            if (activePreviewState.showAnswerKey && Array.isArray(step.expected) && step.expected.length) {
+                const keyBox = document.createElement('div');
+                keyBox.className = 'qprev-key-box';
+                keyBox.textContent = `Answer Key: ${step.expected.join(' | ')}`;
+                card.appendChild(keyBox);
+            }
+            body.appendChild(card);
+        });
+    } else if (data.problem_mode === 'full_frq') {
+        const card = document.createElement('div');
+        card.className = 'qprev-step-card';
+        const head = document.createElement('div');
+        head.className = 'qprev-step-head';
+        head.textContent = 'Full Free-Response Prompt';
+        const desc = document.createElement('p');
+        desc.className = 'qprev-options-note';
+        desc.textContent = data.topic === 'frq_eda_graphs'
+            ? 'Students write a full SOCS distribution response in context.'
+            : 'Students write a full State, Plan, Do, Conclude response graded on the AP E/P/I rubric.';
+        card.append(head, desc);
+        body.appendChild(card);
+    } else {
+        const card = document.createElement('div');
+        card.className = 'qprev-step-card';
+        const head = document.createElement('div');
+        head.className = 'qprev-step-head';
+        head.textContent = data.input_label || 'Single numeric response';
+        card.appendChild(head);
+        if (activePreviewState.showAnswerKey && data.expected_answer) {
+            const keyBox = document.createElement('div');
+            keyBox.className = 'qprev-key-box';
+            keyBox.textContent = `Answer Key: ${data.expected_answer}`;
+            card.appendChild(keyBox);
+        }
+        body.appendChild(card);
+    }
+
+    if (activePreviewState.showAnswerKey && (data.exemplar || data.solution)) {
+        const solCard = document.createElement('div');
+        solCard.className = 'qprev-solution-card';
+        const h4 = document.createElement('h4');
+        h4.textContent = data.exemplar ? '🔑 Sample Exemplar Response' : '🔑 Worked Solution';
+        solCard.appendChild(h4);
+        if (data.exemplar && typeof data.exemplar === 'object') {
+            const order = data.topic === 'frq_eda_graphs'
+                ? [['response', 'SOCS in Context']]
+                : [['state', 'State'], ['plan', 'Plan'], ['do', 'Do'], ['conclude', 'Conclude']];
+            order.forEach(([k, label]) => {
+                if (!data.exemplar[k]) return;
+                const p = document.createElement('p');
+                p.style.margin = '4px 0';
+                const strong = document.createElement('strong');
+                strong.textContent = `${label}: `;
+                p.append(strong, document.createTextNode(String(data.exemplar[k])));
+                solCard.appendChild(p);
+            });
+        } else if (data.solution) {
+            const solBody = document.createElement('div');
+            solBody.innerHTML = data.solution;
+            solCard.appendChild(solBody);
+        }
+        body.appendChild(solCard);
+    }
+
+    triggerKaTeX(body);
+}
+
+async function loadSkillPreviewSample() {
+    const variant = activePreviewState.activeVariant;
+    const body = document.getElementById('question-preview-body');
+    if (!variant || !body) return;
+    const version = ++activePreviewState.requestVersion;
+    body.innerHTML = '<p class="qprev-status">Generating sample question…</p>';
+    const addBtn = document.getElementById('question-preview-add-btn');
+    if (addBtn) {
+        addBtn.textContent = `+ Add ${variant.label}`;
+    }
+    try {
+        const params = new URLSearchParams({
+            topic: variant.topicId,
+            reading_difficulty: variant.difficulty,
+            notation: activePreviewState.notation || 'ab'
+        });
+        const response = await fetch(`/api/teacher/preview-problem?${params.toString()}`, {
+            headers: getAuthHeaders()
+        });
+        const result = await response.json().catch(() => ({}));
+        if (version !== activePreviewState.requestVersion) return;
+        if (!response.ok) throw new Error(result.detail || `Could not load preview (${response.status}).`);
+        activePreviewState.lastData = result;
+        renderSkillPreviewPayload(result);
+    } catch (error) {
+        if (version !== activePreviewState.requestVersion) return;
+        body.innerHTML = '';
+        const err = document.createElement('p');
+        err.className = 'qprev-status is-error';
+        err.textContent = error.message || 'Could not generate sample question.';
+        body.appendChild(err);
+    }
+}
+
+function openSkillPreviewModal(topicId, options = {}) {
+    const dialog = document.getElementById('question-preview-dialog');
+    const skill = resolveBaseSkillForPreview(topicId);
+    if (!dialog || !skill) return;
+
+    const variants = getSkillPreviewVariants(skill);
+    if (!variants.length) return;
+
+    const wantFrq = Boolean(options.isFrq);
+    const wantDiff = options.difficulty === 'challenge'
+        ? 'challenge'
+        : (options.difficulty === 'advanced' ? 'advanced' : 'standard');
+    const initialVariant = variants.find(v => v.isFrq === wantFrq && v.difficulty === wantDiff)
+        || variants.find(v => v.topicId === topicId)
+        || variants[0];
+
+    activePreviewState = {
+        skill,
+        variants,
+        activeVariant: initialVariant,
+        showAnswerKey: true,
+        notation: getPreviewNotation(options.notation),
+        requestVersion: activePreviewState.requestVersion,
+        lastData: null
+    };
+
+    const titleEl = document.getElementById('question-preview-title');
+    const catEl = document.getElementById('question-preview-category');
+    const notEl = document.getElementById('question-preview-notation');
+    const keyBtn = document.getElementById('question-preview-key-btn');
+    if (titleEl) titleEl.textContent = skill.title;
+    if (catEl) catEl.textContent = skill.topic || '';
+    if (notEl) {
+        notEl.textContent = skill.notation ? `\\(${skill.notation}\\)` : '';
+        notEl.style.display = skill.notation ? 'inline-block' : 'none';
+        triggerKaTeX(notEl);
+    }
+    if (keyBtn) {
+        keyBtn.setAttribute('aria-pressed', 'true');
+        keyBtn.textContent = '🙈 Hide Answer Key';
+    }
+    renderPreviewTabs();
+
+    const closeBtn = document.getElementById('question-preview-close-btn');
+    const resampleBtn = document.getElementById('question-preview-resample-btn');
+    const addBtn = document.getElementById('question-preview-add-btn');
+    if (closeBtn) closeBtn.onclick = () => dialog.close();
+    if (resampleBtn) resampleBtn.onclick = () => loadSkillPreviewSample();
+    if (keyBtn) {
+        keyBtn.onclick = () => {
+            activePreviewState.showAnswerKey = !activePreviewState.showAnswerKey;
+            keyBtn.setAttribute('aria-pressed', String(activePreviewState.showAnswerKey));
+            keyBtn.textContent = activePreviewState.showAnswerKey ? '🙈 Hide Answer Key' : '🔑 Show Answer Key';
+            if (activePreviewState.lastData) renderSkillPreviewPayload(activePreviewState.lastData);
+        };
+    }
+    if (addBtn) {
+        addBtn.onclick = () => {
+            const v = activePreviewState.activeVariant;
+            if (!v || !activePreviewState.skill) return;
+            addSkillBlock(v.topicId, activePreviewState.skill.title, v.difficulty, v.isFrq);
+            window.showToast?.(`Added ${activePreviewState.skill.title} (${v.label}) to assignment.`, { type: 'success' });
+            dialog.close();
+        };
+    }
+    dialog.onclick = event => {
+        if (event.target === dialog) dialog.close();
+    };
+    if (!dialog.open) dialog.showModal();
+    loadSkillPreviewSample();
 }
 
 window.addEventListener('load', () => {

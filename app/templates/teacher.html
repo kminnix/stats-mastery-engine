@@ -447,7 +447,9 @@
         .gradebook-score-btn {
             display: inline-flex;
             align-items: center;
-            gap: 5px;
+            justify-content: center;
+            gap: 4px;
+            min-width: 54px;
             padding: 4px 10px;
             border-radius: 999px;
             border: 1px solid #cbd5e1;
@@ -460,24 +462,148 @@
             white-space: nowrap;
         }
         .gradebook-score-btn:hover {
-            border-color: #3b82f6;
-            box-shadow: 0 2px 6px rgba(59, 130, 246, 0.18);
+            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
             transform: translateY(-1px);
         }
+        .gradebook-score-btn.is-completed {
+            background: #ecfdf5;
+            border: 1px solid #6ee7b7;
+            color: #065f46;
+        }
+        .gradebook-score-btn.is-completed:hover {
+            border-color: #10b981;
+        }
         .gradebook-score-btn.is-inprogress {
-            background: #eff6ff;
-            border-color: #93c5fd;
-            color: #1d4ed8;
+            background: #fffbeb;
+            border: 1.5px dashed #f59e0b;
+            color: #92400e;
+        }
+        .gradebook-score-btn.is-inprogress:hover {
+            border-color: #d97706;
         }
         .gradebook-score-btn.is-test-live {
             background: #fffbeb;
-            border-color: #fcd34d;
+            border: 1.5px dashed #f59e0b;
             color: #92400e;
         }
         .gradebook-score-sub {
             font-size: 0.72rem;
             font-weight: 600;
             opacity: 0.85;
+        }
+        .gradebook-heading-group {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        .gradebook-legend {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            font-size: 0.76rem;
+            color: #64748b;
+            font-weight: 600;
+        }
+        .gradebook-legend-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 2px 9px;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            font-weight: 700;
+        }
+        .gradebook-legend-chip.is-completed {
+            background: #ecfdf5;
+            border: 1px solid #6ee7b7;
+            color: #065f46;
+        }
+        .gradebook-legend-chip.is-inprogress {
+            background: #fffbeb;
+            border: 1.5px dashed #f59e0b;
+            color: #92400e;
+        }
+        .gradebook-student-email {
+            display: block;
+            font-size: 0.74rem;
+            color: #64748b;
+            font-weight: 400;
+            margin-top: 2px;
+        }
+        .gradebook-header-sub {
+            display: block;
+            margin-top: 3px;
+            color: #64748b;
+            font-size: 0.72rem;
+            font-weight: 500;
+        }
+        .assess-meta-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: #f1f5f9;
+            border: 1px solid #e2e8f0;
+            color: #475569;
+            font-size: 0.72rem;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .assess-actions-group {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+        }
+        .icon-action-btn {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            padding: 0;
+            border: 1px solid #e2e8f0;
+            border-radius: 7px;
+            background: #ffffff;
+            color: #475569;
+            font-size: 0.95rem;
+            line-height: 1;
+            cursor: pointer;
+            transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+        }
+        .icon-action-btn:hover,
+        .icon-action-btn:focus-visible {
+            background: #f1f5f9;
+            border-color: #94a3b8;
+            color: #0f172a;
+        }
+        .icon-action-btn.is-danger:hover,
+        .icon-action-btn.is-danger:focus-visible {
+            background: #fef2f2;
+            border-color: #fca5a5;
+            color: #b91c1c;
+        }
+        .icon-action-btn[data-tooltip]:hover::after,
+        .icon-action-btn[data-tooltip]:focus-visible::after {
+            content: attr(data-tooltip);
+            position: absolute;
+            bottom: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 4px 8px;
+            border-radius: 6px;
+            background: #0f172a;
+            color: #ffffff;
+            font-size: 0.72rem;
+            font-weight: 600;
+            white-space: nowrap;
+            pointer-events: none;
+            z-index: 40;
+            box-shadow: 0 4px 10px rgba(15, 23, 42, 0.2);
         }
         .preset-pill-row {
             display: flex;
@@ -643,27 +769,29 @@
                         <th class="col-left sortable-th" onclick="handleAssessSort('title')" style="cursor: pointer; user-select: none;">
                             Title <span id="sort-indicator-title" class="sort-arrow">↕</span>
                         </th>
-                        <th class="sortable-th" onclick="handleAssessSort('type')" style="cursor: pointer; user-select: none;">
-                            Type <span id="sort-indicator-type" class="sort-arrow">↕</span>
-                        </th>
                         <th class="sortable-th" onclick="handleAssessSort('due_date')" style="cursor: pointer; user-select: none;">
                             Due Date <span id="sort-indicator-due_date" class="sort-arrow">↕</span>
                         </th>
-                        <th>Submissions</th>
-                        <th style="text-align: center;">Results</th>
-                        <th style="text-align: center;">Duplicate</th>
-                        <th style="width: 64px; text-align: center;" title="Archive / Move to Trash">🗑</th>
+                        <th>Completed</th>
+                        <th style="text-align: center;">Live &amp; Results</th>
+                        <th style="text-align: center; width: 170px;">Actions</th>
                     </tr>
                 </thead>
                 <tbody id="assess-tbody">
-                    <tr><td colspan="7" style="color: #94a3b8; padding: 24px;">Loading assessments...</td></tr>
+                    <tr><td colspan="5" style="color: #94a3b8; padding: 24px;">Loading assessments...</td></tr>
                 </tbody>
             </table>
         </div>
 
         <div id="gradebook-view" class="card-panel" style="display: block;">
             <div class="panel-toolbar">
-                <h2 style="margin: 0; font-size: 1.2rem; color: #1e293b;">Assignment Gradebook</h2>
+                <div class="gradebook-heading-group">
+                    <h2 style="margin: 0; font-size: 1.2rem; color: #1e293b;">Assignment Gradebook</h2>
+                    <div class="gradebook-legend" aria-label="Grade status color key">
+                        <span class="gradebook-legend-chip is-completed">Completed</span>
+                        <span class="gradebook-legend-chip is-inprogress">In Progress</span>
+                    </div>
+                </div>
                 <div class="panel-toolbar-actions">
                     <button class="btn-secondary" onclick="loadGradebook()" style="font-size: 0.85rem; padding: 6px 12px;">↻ Refresh Gradebook</button>
                     <button class="btn-secondary" onclick="exportGradebookCSV()" style="font-size: 0.85rem; padding: 6px 12px;">📥 Export CSV</button>
@@ -935,6 +1063,8 @@
     window.SUPABASE_KEY = {{ supabase_key | tojson }};
     window.STATIC_VERSION = {{ static_version | tojson }};
     window.TOPIC_CATALOG = {{ topic_catalog | tojson }};
+    window.FRQ_TOPIC_MAP = {{ frq_topic_map | tojson }};
+    window.FRQ_TOPIC_TITLES = {{ frq_topic_titles | tojson }};
     window.TARGETED_STEP_LABELS = {{ targeted_step_labels | tojson }};
 </script>
 <script src="/static/teacher.js?v={{ static_version }}"></script>

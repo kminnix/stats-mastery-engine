@@ -80,23 +80,33 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 14px 18px;
+            gap: 14px;
+            flex-wrap: wrap;
+            padding: 15px 18px;
             border: 1px solid #e2e8f0;
-            border-radius: 8px;
-            margin-bottom: 12px;
-            background: #f8fafc;
+            border-radius: 10px;
+            margin-bottom: 10px;
+            background: #ffffff;
+            transition: border-color 0.14s ease, box-shadow 0.14s ease;
+        }
+        .task-item:hover {
+            border-color: #cbd5e1;
+            box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
         }
         .task-badge {
-            font-size: 0.75rem;
+            font-size: 0.72rem;
             font-weight: 700;
-            text-transform: uppercase;
-            padding: 3px 8px;
-            border-radius: 4px;
-            margin-right: 8px;
+            padding: 2px 8px;
+            border-radius: 999px;
+            margin-left: 8px;
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            vertical-align: middle;
         }
         .task-badge-assignment { background: #e0f2fe; color: #0369a1; }
-        .task-badge-test { background: #fef3c7; color: #b45309; }
-        .task-badge-correction { background: #fce7f3; color: #be185d; }
+        .task-badge-test { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+        .task-badge-correction { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
         .status-badge {
             font-size: 0.8rem;
             padding: 4px 10px;
@@ -441,12 +451,16 @@
             const heading = document.createElement('div');
             heading.style.marginBottom = '4px';
             const type = task.type || task.task_type || 'assignment';
-            const typeBadge = document.createElement('span');
-            typeBadge.className = `task-badge ${type === 'test' ? 'task-badge-test' : (type === 'test_correction' ? 'task-badge-correction' : 'task-badge-assignment')}`;
-            typeBadge.textContent = type === 'test' ? 'assessment' : type.replace('_', ' ');
             const title = document.createElement('strong');
             title.textContent = task.title || 'Assigned Task';
-            heading.append(typeBadge, title);
+            title.style.color = '#0f172a';
+            heading.append(title);
+            if (type === 'test' || type === 'test_correction') {
+                const typeBadge = document.createElement('span');
+                typeBadge.className = `task-badge ${type === 'test' ? 'task-badge-test' : 'task-badge-correction'}`;
+                typeBadge.textContent = type === 'test' ? 'Assessment' : 'Test Corrections';
+                heading.appendChild(typeBadge);
+            }
             if (type === 'test' && task.config?.time_limit_minutes) {
                 const timeBadge = document.createElement('span');
                 timeBadge.className = 'task-badge';
@@ -464,7 +478,8 @@
             if (type === 'test_correction' && task.perfect_on_parent) {
                 const perfect = document.createElement('span');
                 perfect.className = 'task-badge';
-                perfect.textContent = '🌟 100% on Original — Complete / Exempt';
+                perfect.style.cssText = 'background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7;';
+                perfect.textContent = '🌟 Exempt (100%)';
                 heading.appendChild(perfect);
             }
 
@@ -487,10 +502,12 @@
             } else if (status === 'submitted' && task.score !== null && task.score !== undefined) {
                 statusBadge.textContent = `Submitted · ${task.score}%`;
             } else if (status === 'in_progress') {
-                statusBadge.style.cssText = 'background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;';
+                statusBadge.style.cssText = 'background: #fffbeb; color: #92400e; border: 1px dashed #f59e0b;';
                 statusBadge.textContent = task.score !== null && task.score !== undefined
                     ? `In Progress · ${task.score}%`
                     : 'In Progress';
+            } else if (status === 'not_started') {
+                statusBadge.textContent = 'Not Started';
             } else {
                 statusBadge.textContent = status.replace('_', ' ');
             }

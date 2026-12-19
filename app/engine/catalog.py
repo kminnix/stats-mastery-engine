@@ -4,7 +4,8 @@ Injected into frontend templates (/practice, /teacher, /teacher/assignments/new)
 so student practice, teacher dashboard, and the assessment builder never drift.
 """
 
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Optional
 
 FRQ_TOPIC_MAP: Dict[str, str] = {
     "ci_prop_z": "frq_ci_prop_1samp",
@@ -176,6 +177,68 @@ TARGETED_STEP_LABELS: Dict[str, List[str]] = {
 
 TOPIC_BY_ID: Dict[str, Dict[str, Any]] = {item["id"]: item for item in TOPIC_CATALOG}
 TOPIC_TITLE_BY_ID: Dict[str, str] = {item["id"]: item["title"] for item in TOPIC_CATALOG}
+
+FRQ_TOPIC_TITLES: Dict[str, str] = {
+    "frq_eda_graphs": "FRQ: Describing & Comparing Distributions (SOCS)",
+    "frq_ci_prop_1samp": "Full FRQ: 1-Sample z-Interval for Proportion (p)",
+    "frq_ci_prop_2samp": "Full FRQ: 2-Sample z-Interval for Proportions (p₁ - p₂)",
+    "frq_ci_mean_1samp": "Full FRQ: 1-Sample t-Interval for Mean (μ)",
+    "frq_ci_mean_2samp": "Full FRQ: 2-Sample t-Interval for Means (μ₁ - μ₂)",
+    "frq_ht_prop_1samp": "Full FRQ: 1-Sample z-Test for Proportion (p)",
+    "frq_ht_prop_2samp": "Full FRQ: 2-Sample z-Test for Proportions (p₁ - p₂)",
+    "frq_ht_mean_1samp": "Full FRQ: 1-Sample t-Test for Mean (μ)",
+    "frq_ht_mean_2samp": "Full FRQ: 2-Sample t-Test for Means (μ₁ - μ₂)",
+    "frq_ci_matched_pairs": "Full FRQ: Matched Pairs t-Interval for Mean Difference (μ_diff)",
+    "frq_ht_matched_pairs": "Full FRQ: Matched Pairs t-Test for Mean Difference (μ_diff)",
+    "frq_chi_gof": "Full FRQ: Chi-Square Goodness-of-Fit Test",
+    "frq_chi_independence": "Full FRQ: Chi-Square Test for Independence",
+    "frq_chi_homogeneity": "Full FRQ: Chi-Square Test for Homogeneity",
+    "frq_ci_slope": "Full FRQ: Linear Regression t-Interval for Slope (β₁)",
+    "frq_ht_slope": "Full FRQ: Linear Regression t-Test for Slope (β₁)",
+}
+
+LEGACY_TOPIC_TITLES: Dict[str, str] = {
+    "eda_graphs": "Comparing Two Distributions (Graphs)",
+    "prob_venn_label": "Labeling Venn Diagram Regions",
+    "prob_venn_union": "General Addition & Complement Rules",
+    "study_design": "Sampling Methods, Bias & Experimental Design (Full)",
+    "study_sampling": "Identifying Sampling & Experimental Designs",
+    "study_scope": "Scope of Inference (Generalization vs. Causation)",
+    "chi_two_way": "Chi-Square Test of Independence / Homogeneity",
+    "ht_prop_hypo": "Stating Hypotheses for Proportions",
+    "ht_mean_hypo": "Stating Hypotheses for Means",
+}
+
+
+def resolve_topic_title(topic_id: str) -> Optional[str]:
+    """Resolves a catalog, FRQ, legacy, or targeted-step topic code into a human-readable title.
+
+    Returns None for unrecognized codes so synthetic/custom titles are preserved.
+    """
+    if not isinstance(topic_id, str) or not topic_id:
+        return None
+    direct = (
+        TOPIC_TITLE_BY_ID.get(topic_id)
+        or FRQ_TOPIC_TITLES.get(topic_id)
+        or LEGACY_TOPIC_TITLES.get(topic_id)
+    )
+    if direct:
+        return direct
+    match = re.match(r"^step__(.+)__(\d+)$", topic_id)
+    if match:
+        parent_id, raw_index = match.group(1), int(match.group(2))
+        parent_title = (
+            TOPIC_TITLE_BY_ID.get(parent_id)
+            or FRQ_TOPIC_TITLES.get(parent_id)
+            or LEGACY_TOPIC_TITLES.get(parent_id)
+        )
+        if parent_title:
+            base_title = re.sub(r"\s*\(Full\)\s*$", "", parent_title, flags=re.IGNORECASE).strip()
+            labels = TARGETED_STEP_LABELS.get(parent_id) or []
+            if 1 <= raw_index <= len(labels):
+                return f"{base_title} — Step {raw_index}: {labels[raw_index - 1]}"
+            return f"{base_title} — Step {raw_index}"
+    return None
 
 
 def get_topic_catalog() -> List[Dict[str, Any]]:

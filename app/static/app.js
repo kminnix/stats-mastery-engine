@@ -5973,6 +5973,11 @@ async function submitFullFrqResponse() {
                 breakdown: {
                     q_num: index + 1,
                     topic: activeTaskState.questionQueue[index]?.topic,
+                    title: currentProblem.title
+                        || activeTaskState.blocks?.[queuedQuestion?.blockIndex]?.title
+                        || getTopicEntry(queuedQuestion?.topic)?.title
+                        || queuedQuestion?.topic
+                        || 'Free Response',
                     block_id: activeTaskState.questionQueue[index]?.blockId || null,
                     attempts_used: currentFrqAttemptCount,
                     points_earned: earned,

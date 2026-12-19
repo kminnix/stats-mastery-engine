@@ -199,6 +199,222 @@
         #credit-limit-warning-dialog h2 { margin: 0 0 8px; font-size: 1.05rem; color: #92400e; }
         #credit-limit-warning-dialog p { margin: 0 0 12px; font-size: 0.88rem; color: #334155; line-height: 1.5; }
         .builder-error { display: none; margin: 10px 24px 0; padding: 10px 12px; border-radius: 6px; background: #fee2e2; color: #991b1b; }
+        .skill-preview-trigger,
+        .block-preview-trigger {
+            background: none;
+            border: none;
+            padding: 0;
+            margin: 0;
+            font: inherit;
+            font-weight: 700;
+            color: #1e293b;
+            text-align: left;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: color 0.12s ease;
+        }
+        .skill-preview-trigger::after,
+        .block-preview-trigger::after {
+            content: '👁';
+            font-size: 0.8em;
+            opacity: 0.45;
+            transition: opacity 0.12s ease;
+        }
+        .skill-preview-trigger:hover,
+        .skill-preview-trigger:focus-visible,
+        .block-preview-trigger:hover,
+        .block-preview-trigger:focus-visible {
+            color: #1d4ed8;
+            text-decoration: underline;
+        }
+        .skill-preview-trigger:hover::after,
+        .skill-preview-trigger:focus-visible::after,
+        .block-preview-trigger:hover::after,
+        .block-preview-trigger:focus-visible::after {
+            opacity: 1;
+        }
+        #question-preview-dialog {
+            width: min(880px, 95vw);
+            max-height: 90vh;
+            padding: 0;
+            border: 1px solid #cbd5e1;
+            border-radius: 14px;
+            box-shadow: 0 24px 50px rgba(15, 23, 42, 0.24);
+            overflow: hidden;
+            background: #ffffff;
+            color: #1e293b;
+        }
+        #question-preview-dialog[open] {
+            display: flex;
+            flex-direction: column;
+        }
+        #question-preview-dialog::backdrop {
+            background: rgba(15, 23, 42, 0.5);
+        }
+        .qprev-header {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 16px 20px;
+            border-bottom: 1px solid #e2e8f0;
+            background: #ffffff;
+        }
+        .qprev-title-wrap {
+            min-width: 0;
+        }
+        .qprev-title-wrap h2 {
+            margin: 0;
+            font-size: 1.12rem;
+            color: #0f172a;
+        }
+        .qprev-subtitle {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 4px;
+            font-size: 0.82rem;
+            color: #64748b;
+        }
+        .qprev-close-btn {
+            padding: 6px 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            background: #fff;
+            color: #475569;
+            font-size: 0.9rem;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .qprev-close-btn:hover { background: #f1f5f9; color: #0f172a; }
+        .qprev-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding: 10px 20px;
+            border-bottom: 1px solid #e2e8f0;
+            background: #f8fafc;
+        }
+        .qprev-tab {
+            padding: 6px 12px;
+            border-radius: 999px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #334155;
+            font-size: 0.82rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.12s ease;
+        }
+        .qprev-tab:hover { border-color: #2563eb; color: #1d4ed8; background: #eff6ff; }
+        .qprev-tab.active { background: #0f172a; border-color: #0f172a; color: #ffffff; }
+        .qprev-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 10px 20px;
+            border-bottom: 1px solid #e2e8f0;
+            background: #ffffff;
+        }
+        .qprev-toolbar-left {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .qprev-body {
+            flex: 1 1 auto;
+            overflow-y: auto;
+            padding: 18px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            background: #f8fafc;
+        }
+        .qprev-prompt-card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 14px 16px;
+            line-height: 1.55;
+            overflow-x: auto;
+        }
+        .qprev-prompt-card svg { max-width: 100%; height: auto; }
+        .qprev-table {
+            border-collapse: collapse;
+            margin: 10px 0 0;
+            font-size: 0.88rem;
+            background: #ffffff;
+        }
+        .qprev-table th, .qprev-table td {
+            border: 1px solid #cbd5e1;
+            padding: 6px 10px;
+            text-align: center;
+        }
+        .qprev-table th { background: #f1f5f9; font-weight: 700; }
+        .qprev-step-card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 9px;
+            padding: 11px 14px;
+            display: grid;
+            gap: 6px;
+        }
+        .qprev-step-head {
+            font-weight: 700;
+            color: #0f172a;
+            font-size: 0.92rem;
+        }
+        .qprev-field-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            font-size: 0.8rem;
+            color: #475569;
+        }
+        .qprev-field-pill {
+            padding: 3px 8px;
+            border-radius: 6px;
+            background: #f1f5f9;
+            border: 1px solid #e2e8f0;
+        }
+        .qprev-options-note {
+            font-size: 0.78rem;
+            color: #64748b;
+            margin: 2px 0 0;
+        }
+        .qprev-key-box {
+            background: #fffbeb;
+            border: 1px solid #fde68a;
+            border-left: 4px solid #f59e0b;
+            border-radius: 6px;
+            padding: 7px 10px;
+            font-size: 0.84rem;
+            color: #78350f;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .qprev-solution-card {
+            background: #fffbeb;
+            border: 1px solid #fde68a;
+            border-radius: 10px;
+            padding: 12px 14px;
+            font-size: 0.88rem;
+            line-height: 1.5;
+        }
+        .qprev-solution-card h4 { margin: 0 0 6px; color: #92400e; }
+        .qprev-status {
+            padding: 28px 16px;
+            text-align: center;
+            color: #64748b;
+            font-size: 0.95rem;
+        }
+        .qprev-status.is-error { color: #b91c1c; }
         @media (max-width: 1024px) {
             .builder-header { padding: 12px 18px; }
             .meta-bar { padding: 12px 18px; gap: 12px; }
@@ -371,12 +587,37 @@
     </div>
 </dialog>
 
+<dialog id="question-preview-dialog" aria-labelledby="question-preview-title">
+    <div class="qprev-header">
+        <div class="qprev-title-wrap">
+            <h2 id="question-preview-title">Question Preview</h2>
+            <div class="qprev-subtitle">
+                <span id="question-preview-category"></span>
+                <span id="question-preview-notation" class="math-pill" style="margin-top: 0;"></span>
+            </div>
+        </div>
+        <button type="button" id="question-preview-close-btn" class="qprev-close-btn" aria-label="Close preview">✕ Close</button>
+    </div>
+    <div id="question-preview-tabs" class="qprev-tabs" role="tablist" aria-label="Question difficulty and format variants"></div>
+    <div class="qprev-toolbar">
+        <div class="qprev-toolbar-left">
+            <button type="button" id="question-preview-resample-btn" class="btn-subtle">↻ New Sample</button>
+            <button type="button" id="question-preview-key-btn" class="btn-subtle" aria-pressed="true">🙈 Hide Answer Key</button>
+        </div>
+        <button type="button" id="question-preview-add-btn" class="btn-primary btn-sm">+ Add to Assignment</button>
+    </div>
+    <div id="question-preview-body" class="qprev-body" aria-live="polite">
+        <p class="qprev-status">Select a question title to preview a sample problem.</p>
+    </div>
+</dialog>
+
 <script>
     window.SUPABASE_URL = {{ supabase_url | tojson }};
     window.SUPABASE_KEY = {{ supabase_key | tojson }};
     window.STATIC_VERSION = {{ static_version | tojson }};
     window.TOPIC_CATALOG = {{ topic_catalog | tojson }};
     window.FRQ_TOPIC_MAP = {{ frq_topic_map | tojson }};
+    window.FRQ_TOPIC_TITLES = {{ frq_topic_titles | tojson }};
     window.ADVANCED_SUPPORTED_TOPICS = {{ advanced_supported_topics | tojson }};
     window.TARGETED_STEP_LABELS = {{ targeted_step_labels | tojson }};
 </script>

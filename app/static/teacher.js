@@ -700,6 +700,52 @@ async function loadItemAnalysis() {
     }
 }
 
+function formatTeacherTopicTitle(topicId, providedTitle) {
+    const rawTopic = String(topicId || '').trim();
+    const rawTitle = String(providedTitle || '').trim();
+    if (rawTitle && rawTitle !== rawTopic) return rawTitle;
+    if (!rawTopic) return rawTitle || 'Topic';
+    const frqTitles = (typeof window !== 'undefined' && window.FRQ_TOPIC_TITLES && typeof window.FRQ_TOPIC_TITLES === 'object')
+        ? window.FRQ_TOPIC_TITLES
+        : {};
+    const legacyTitles = {
+        eda_graphs: 'Comparing Two Distributions (Graphs)',
+        prob_venn_label: 'Labeling Venn Diagram Regions',
+        prob_venn_union: 'General Addition & Complement Rules',
+        study_design: 'Sampling Methods, Bias & Experimental Design (Full)',
+        study_sampling: 'Identifying Sampling & Experimental Designs',
+        study_scope: 'Scope of Inference (Generalization vs. Causation)',
+        chi_two_way: 'Chi-Square Test of Independence / Homogeneity',
+        ht_prop_hypo: 'Stating Hypotheses for Proportions',
+        ht_mean_hypo: 'Stating Hypotheses for Means'
+    };
+    const directSkill = ASSESSABLE_SKILLS.find(item => item.id === rawTopic);
+    if (directSkill?.title) return directSkill.title;
+    if (frqTitles[rawTopic]) return frqTitles[rawTopic];
+    if (legacyTitles[rawTopic]) return legacyTitles[rawTopic];
+    const stepMatch = /^step__(.+)__(\d+)$/.exec(rawTopic);
+    if (stepMatch) {
+        const parentId = stepMatch[1];
+        const stepIdx = Number(stepMatch[2]);
+        const parentTitle = formatTeacherTopicTitle(parentId, '');
+        const baseTitle = parentTitle.replace(/\s*\(Full\)\s*$/i, '').trim();
+        const labels = (typeof window !== 'undefined' && window.TARGETED_STEP_LABELS?.[parentId]) || [];
+        if (stepIdx >= 1 && stepIdx <= labels.length) {
+            return `${baseTitle} — Step ${stepIdx}: ${labels[stepIdx - 1]}`;
+        }
+        return `${baseTitle} — Step ${stepIdx}`;
+    }
+    const frqMap = (typeof window !== 'undefined' && window.FRQ_TOPIC_MAP && typeof window.FRQ_TOPIC_MAP === 'object')
+        ? window.FRQ_TOPIC_MAP
+        : {};
+    const baseFromFrq = Object.keys(frqMap).find(key => frqMap[key] === rawTopic);
+    if (baseFromFrq) {
+        const baseSkill = ASSESSABLE_SKILLS.find(item => item.id === baseFromFrq);
+        if (baseSkill?.title) return `Full FRQ: ${baseSkill.title}`;
+    }
+    return rawTitle || rawTopic;
+}
+
 function renderItemAnalysis(data) {
     const stepsContainer = document.getElementById('item-analysis-steps');
     const topicsBody = document.getElementById('item-analysis-topics');
@@ -724,7 +770,7 @@ function renderItemAnalysis(data) {
             count.textContent = `${Number(step.miss_count) || 0} ${Number(step.miss_count) === 1 ? 'miss' : 'misses'}`;
             const topic = document.createElement('p');
             topic.className = 'item-analysis-step-topic';
-            topic.textContent = step.topic_title || step.topic || '';
+            topic.textContent = formatTeacherTopicTitle(step.topic, step.topic_title);
             const assign = document.createElement('button');
             assign.type = 'button';
             assign.className = 'btn-primary item-analysis-assign-btn';
@@ -769,7 +815,7 @@ function renderItemAnalysis(data) {
         const row = document.createElement('tr');
         const title = document.createElement('td');
         title.className = 'col-left';
-        title.textContent = topic.title || topic.topic || 'Topic';
+        title.textContent = formatTeacherTopicTitle(topic.topic, topic.title);
         const attempts = document.createElement('td');
         attempts.textContent = String(topic.total_attempts ?? 0);
         const average = document.createElement('td');
@@ -1660,7 +1706,7 @@ async function refreshRoster(force = true) {
     }
     try {
         if (force || teacherCache.roster === null) {
-            tbody.innerHTML = `<tr><td colspan="4" style="color: #94a3b8; padding: 24px;">Loading roster...</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="5" style="color: #94a3b8; padding: 24px;">Loading roster...</td></tr>`;
         }
         const students = await fetchTeacherData(
             'roster', classId, `/api/teacher/roster/${encodeURIComponent(classId)}`, force
@@ -1679,7 +1725,7 @@ function renderRoster(students, classId) {
         tbody.innerHTML = `<tr><td colspan="5" style="color: #94a3b8; padding: 24px;">No students enrolled yet. Share the join code with your class!</td></tr>`;
         return;
     }
-    const activeClass = teacherClasses.find(cls => String(cls.id) === String(classId)) || getActiveClass();
+    const activeClass = currentClasses.find(cls => String(cls.id) === String(classId)) || getActiveClass();
     const overrides = (activeClass?.tool_policy?.student_setup_overrides && typeof activeClass.tool_policy.student_setup_overrides === 'object')
         ? activeClass.tool_policy.student_setup_overrides
         : {};
@@ -1729,7 +1775,7 @@ function renderRoster(students, classId) {
 }
 
 async function updateStudentSetupOverride(classId, studentId, studentName, value, selectEl) {
-    const activeClass = teacherClasses.find(cls => String(cls.id) === String(classId)) || getActiveClass();
+    const activeClass = currentClasses.find(cls => String(cls.id) === String(classId)) || getActiveClass();
     if (!activeClass) return;
     const id = String(activeClass.id);
     const previous = activeClass.tool_policy || {};
@@ -1828,7 +1874,7 @@ async function loadAssessments(force = true) {
     const tbody = document.getElementById('assess-tbody');
     if (!classId) {
         currentAssessments = [];
-        tbody.innerHTML = `<tr><td colspan="7" style="color: #94a3b8; padding: 24px;">Select a class to view assessments.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="color: #94a3b8; padding: 24px;">Select a class to view assessments.</td></tr>`;
         return;
     }
     if (!force && teacherCache.assessments !== null) {
@@ -1841,7 +1887,7 @@ async function loadAssessments(force = true) {
 
     try {
         if (force || teacherCache.assessments === null) {
-            tbody.innerHTML = `<tr><td colspan="7" style="color: #94a3b8; padding: 24px;">Loading assessments...</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="5" style="color: #94a3b8; padding: 24px;">Loading assessments...</td></tr>`;
         }
         const assessments = await fetchTeacherData(
             'assessments', classId,
@@ -1856,7 +1902,7 @@ async function loadAssessments(force = true) {
         renderAssessmentsList();
     } catch (e) {
         if (teacherCache.classId !== classId) return;
-        tbody.innerHTML = `<tr><td colspan="7" style="color: #ef4444; padding: 24px;">Failed to load assessments.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="color: #ef4444; padding: 24px;">Failed to load assessments.</td></tr>`;
     }
 }
 
@@ -1869,47 +1915,59 @@ function renderAssessmentsList() {
         const message = showArchivedAssessments
             ? 'No archived assignments or tests.'
             : 'No active assignments or tests created yet.';
-        tbody.innerHTML = `<tr><td colspan="7" style="color: #94a3b8; padding: 24px;">${message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="color: #94a3b8; padding: 24px;">${message}</td></tr>`;
         return;
     }
 
+    const makeIconButton = (icon, tooltip, onClick, extraClass = '') => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `icon-action-btn${extraClass ? ` ${extraClass}` : ''}`;
+        button.textContent = icon;
+        button.title = tooltip;
+        button.dataset.tooltip = tooltip;
+        button.setAttribute('aria-label', tooltip);
+        button.addEventListener('click', onClick);
+        return button;
+    };
+
     currentAssessments.forEach(item => {
         const tr = document.createElement('tr');
-        const badgeClass = item.type === 'test' ? 'badge-test' : (item.type === 'test_correction' ? 'badge-correction' : 'badge-assignment');
         const title = String(item.title || '');
         const itemType = String(item.type || 'assignment');
         const count = item.assessment_submissions?.[0]?.count || 0;
+        const dueCell = item.due_date
+            ? escapeHtml(new Date(item.due_date).toLocaleDateString())
+            : '<span style="color: #94a3b8;">—</span>';
         tr.innerHTML = `
             <td class="col-left"><span class="title-cell-wrap"><strong>${escapeHtml(title)}</strong></span></td>
-            <td><span class="badge-type ${badgeClass}">${escapeHtml(itemType === 'test' ? 'assessment' : itemType.replace('_', ' '))}</span></td>
-            <td style="font-size: 0.85rem;">${item.due_date ? new Date(item.due_date).toLocaleDateString() : 'None'}</td>
-            <td>${count} completed</td>
+            <td style="font-size: 0.85rem;">${dueCell}</td>
+            <td style="font-size: 0.85rem; color: #475569;">${count} completed</td>
             <td class="results-cell"></td>
-            <td class="duplicate-cell"></td>
-            <td class="archive-cell"></td>
+            <td class="actions-cell"></td>
         `;
-        const addActionButton = (container, label, className, titleText, onClick) => {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = className;
-            button.textContent = label;
-            if (titleText) button.title = titleText;
-            button.addEventListener('click', onClick);
-            container.appendChild(button);
-        };
 
         const titleCell = tr.querySelector('.title-cell-wrap');
-        if (item.type === 'test' && item.config?.access_code) {
+        if (itemType === 'test' && item.config?.access_code) {
             const pinBadge = document.createElement('span');
-            pinBadge.className = 'badge-type badge-test';
-            pinBadge.textContent = '🔒 PIN Protected';
+            pinBadge.className = 'assess-meta-pill';
+            pinBadge.textContent = '🔒 PIN';
             titleCell.appendChild(pinBadge);
         }
-        addActionButton(titleCell, '✏ Edit', 'btn-secondary btn-sm btn-icon-inline', 'Edit assignment', () => editAssessment(item.id));
-        if (!showArchivedAssessments && item.type === 'test') {
-            addActionButton(titleCell, '🩹 Corrections', 'btn-secondary btn-sm btn-icon-inline', 'Create test corrections', () => createTestCorrections(item.id, title));
+        if (itemType === 'test' && item.config?.time_limit_minutes) {
+            const timeBadge = document.createElement('span');
+            timeBadge.className = 'assess-meta-pill';
+            timeBadge.textContent = `⏱ ${item.config.time_limit_minutes}m`;
+            titleCell.appendChild(timeBadge);
         }
-        const liveUrl = `/teacher/assessments/${encodeURIComponent(item.id)}/live?title=${encodeURIComponent(title)}&type=${encodeURIComponent(item.type || 'assignment')}`;
+        if (itemType === 'test_correction') {
+            const corrBadge = document.createElement('span');
+            corrBadge.className = 'assess-meta-pill';
+            corrBadge.textContent = 'Corrections';
+            titleCell.appendChild(corrBadge);
+        }
+
+        const liveUrl = `/teacher/assessments/${encodeURIComponent(item.id)}/live?title=${encodeURIComponent(title)}&type=${encodeURIComponent(itemType)}`;
         const liveLink = document.createElement('a');
         liveLink.href = liveUrl;
         liveLink.target = '_blank';
@@ -1919,12 +1977,20 @@ function renderAssessmentsList() {
         liveLink.textContent = 'Live & Results ↗';
         liveLink.title = 'Open Live & Results in a full-page tab (in-progress students, remote help preview, overrides, and submitted results)';
         tr.querySelector('.results-cell').appendChild(liveLink);
-        addActionButton(tr.querySelector('.duplicate-cell'), '📋', 'btn-secondary btn-sm', 'Duplicate assignment', () => duplicateAssessment(item.id));
-        if (!showArchivedAssessments) {
-            addActionButton(tr.querySelector('.archive-cell'), '🗑', 'btn-danger-subtle btn-sm', 'Move to Trash', () => archiveAssessment(item.id, title));
-        } else {
-            addActionButton(tr.querySelector('.archive-cell'), '♻', 'btn-secondary btn-sm', 'Restore', () => restoreAssessment(item.id, title));
+
+        const actionsGroup = document.createElement('div');
+        actionsGroup.className = 'assess-actions-group';
+        actionsGroup.appendChild(makeIconButton('✎', 'Edit assignment', () => editAssessment(item.id)));
+        actionsGroup.appendChild(makeIconButton('📋', 'Duplicate', () => duplicateAssessment(item.id)));
+        if (!showArchivedAssessments && itemType === 'test') {
+            actionsGroup.appendChild(makeIconButton('🩹', 'Create test corrections', () => createTestCorrections(item.id, title)));
         }
+        if (!showArchivedAssessments) {
+            actionsGroup.appendChild(makeIconButton('🗑', 'Move to Trash', () => archiveAssessment(item.id, title), 'is-danger'));
+        } else {
+            actionsGroup.appendChild(makeIconButton('♻', 'Restore', () => restoreAssessment(item.id, title)));
+        }
+        tr.querySelector('.actions-cell').appendChild(actionsGroup);
         tbody.appendChild(tr);
     });
 }
@@ -2231,15 +2297,12 @@ function renderGradebook(gradebook) {
             const header = document.createElement('th');
             const title = document.createElement('div');
             title.textContent = assessment.title || 'Untitled Assessment';
-            const type = assessment.type || 'assignment';
-            const badge = document.createElement('span');
-            badge.className = `badge-type ${type === 'test' ? 'badge-test' : (type === 'test_correction' ? 'badge-correction' : 'badge-assignment')}`;
-            badge.textContent = type === 'test' ? 'assessment' : type.replace('_', ' ');
-            header.append(title, badge);
+            header.append(title);
             if (assessment.counts_towards_average === false) {
-                const note = document.createElement('div');
-                note.textContent = 'Recovery only · excluded from average';
-                note.style.cssText = 'color: #64748b; font-size: .72rem;';
+                const note = document.createElement('span');
+                note.className = 'gradebook-header-sub';
+                note.textContent = 'Excluded from avg';
+                note.title = 'Recovery only · excluded from overall average';
                 header.appendChild(note);
             }
             headerRow.appendChild(header);
@@ -2261,12 +2324,27 @@ function renderGradebook(gradebook) {
             return;
         }
 
+        const nameCounts = new Map();
+        students.forEach(student => {
+            const key = String(student.name || 'Student').trim().toLowerCase();
+            nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
+        });
+
         const classTotals = assessments.map(() => ({ sum: 0, count: 0 }));
         students.forEach(student => {
             const row = document.createElement('tr');
             const nameCell = document.createElement('td');
             nameCell.className = 'col-left';
-            nameCell.textContent = student.name || 'Student';
+            const displayName = student.name || 'Student';
+            nameCell.textContent = displayName;
+            if (student.email) nameCell.title = student.email;
+            const nameKey = String(displayName).trim().toLowerCase();
+            if ((nameCounts.get(nameKey) || 0) > 1 && student.email) {
+                const emailNote = document.createElement('span');
+                emailNote.className = 'gradebook-student-email';
+                emailNote.textContent = student.email;
+                nameCell.appendChild(emailNote);
+            }
             row.appendChild(nameCell);
 
             const studentScores = [];
@@ -2279,36 +2357,43 @@ function renderGradebook(gradebook) {
 
                 if (score !== null && score !== undefined && Number.isFinite(Number(score))) {
                     const numericScore = Number(score);
+                    const formattedScore = Number.isInteger(numericScore)
+                        ? String(numericScore)
+                        : String(Number(numericScore.toFixed(1)));
                     if (assessment.counts_towards_average !== false) studentScores.push(numericScore);
                     classTotals[index].sum += numericScore;
                     classTotals[index].count += 1;
 
                     const btn = document.createElement('button');
                     btn.type = 'button';
-                    btn.className = `gradebook-score-btn${isInProgress ? ' is-inprogress' : ''}`;
-                    btn.innerHTML = isInProgress
-                        ? `<span>${numericScore}%</span><span class="gradebook-score-sub">In Progress</span>`
-                        : `<span>${numericScore}%${grade?.auto_exempt ? ' (Exempt)' : ''}</span>`;
+                    btn.className = `gradebook-score-btn ${isInProgress ? 'is-inprogress' : 'is-completed'}`;
+                    btn.textContent = isInProgress
+                        ? `${formattedScore}%`
+                        : `${formattedScore}%${grade?.auto_exempt ? ' (Exempt)' : ''}`;
                     const details = [];
                     if (isInProgress) {
+                        details.push('In progress');
                         if (Number.isFinite(Number(grade?.total_blocks)) && Number(grade.total_blocks) > 0) {
                             details.push(`${grade.completed_blocks || 0}/${grade.total_blocks} blocks complete`);
                         }
                         details.push('Click to view live progress & help remotely');
                     } else {
+                        details.push('Completed');
                         if (grade?.original_score !== undefined) {
                             details.push(`Original score: ${grade.original_score}%; adjusted by corrections`);
                         }
                         details.push('Click to inspect submission & live view');
                     }
                     btn.title = details.join(' · ');
+                    btn.setAttribute('aria-label', `${formattedScore}% (${isInProgress ? 'In progress' : 'Completed'})`);
                     btn.addEventListener('click', () => window.open(liveUrl, '_blank', 'noopener'));
                     cell.appendChild(btn);
                 } else if (isInProgress) {
                     const btn = document.createElement('button');
                     btn.type = 'button';
-                    btn.className = 'gradebook-score-btn is-test-live';
-                    btn.textContent = 'In Progress';
+                    btn.className = 'gradebook-score-btn is-inprogress';
+                    btn.textContent = '…';
+                    btn.setAttribute('aria-label', 'In progress — view live progress');
                     btn.title = 'Student is currently working — click to view live progress';
                     btn.addEventListener('click', () => window.open(liveUrl, '_blank', 'noopener'));
                     cell.appendChild(btn);

@@ -1644,5 +1644,324 @@ def test_color_blind_safe_css_distinct_border_patterns_and_pills():
     assert "border: 2px dotted #b45309;" in css
 
 
+def test_roster_deduplication_and_teacher_js_no_undefined_teacher_classes(monkeypatch):
+    from app.routes import gradebook as gradebook_routes
+
+    teacher_js = (ROOT / "app" / "static" / "teacher.js").read_text(encoding="utf-8")
+    assert "teacherClasses." not in teacher_js
+    assert "teacherClasses " not in teacher_js
+    assert "teacherClasses)" not in teacher_js
+
+    class DuplicateEnrollmentDB:
+        def table(self, name):
+            class _Q:
+                def select(self, *_a, **_kw): return self
+                def eq(self, *_a, **_kw): return self
+                def in_(self, *_a, **_kw): return self
+                def order(self, *_a, **_kw): return self
+                def execute(self):
+                    if name == "enrollments":
+                        return SimpleNamespace(data=[
+                            {"student_id": "s2", "profiles": {"id": "s2", "full_name": "Zoe", "email": "zoe@school.edu"}},
+                            {"student_id": "s1", "profiles": {"id": "s1", "full_name": "", "email": "ada@school.edu"}},
+                            {"student_id": "s1", "profiles": {"id": "s1", "full_name": "Ada Lovelace", "email": "ada@school.edu"}},
+                            {"student_id": "s2", "profiles": {"id": "s2", "full_name": "Zoe", "email": "zoe@school.edu"}},
+                        ])
+                    return SimpleNamespace(data=[])
+            return _Q()
+
+    fake_db = DuplicateEnrollmentDB()
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": SimpleNamespace(id="t1"), "db": fake_db})
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_args: {"id": "cls-1"})
+
+    client = TestClient(main.app)
+    res = client.get("/api/teacher/roster/cls-1", headers={"Authorization": "Bearer tok"})
+    assert res.status_code == 200
+    roster = res.json()
+    assert [row["id"] for row in roster] == ["s1", "s2"]
+    assert roster[0]["name"] == "Ada Lovelace"
+
+    gb = gradebook_routes._gradebook_data(fake_db, "cls-1")
+    assert [row["id"] for row in gb["students"]] == ["s1", "s2"]
+    assert gb["students"][0]["name"] == "Ada Lovelace"
+
+
+def test_item_analysis_resolves_frq_step_and_legacy_topic_codes(monkeypatch):
+    from app.engine.catalog import resolve_topic_title
+
+    assert resolve_topic_title("frq_ht_prop_1samp") == "Full FRQ: 1-Sample z-Test for Proportion (p)"
+    assert resolve_topic_title("frq_ht_mean_1samp") == "Full FRQ: 1-Sample t-Test for Mean (μ)"
+    assert resolve_topic_title("eda_graphs") == "Comparing Two Distributions (Graphs)"
+    assert resolve_topic_title("step__ht_prop_z__3") == "1-Sample z-Test for Proportion — Step 3: Conditions"
+    assert resolve_topic_title("synthetic_unknown_topic") is None
+
+    class ItemAnalysisDB:
+        def table(self, name):
+            class _Q:
+                def select(self, *_a, **_kw): return self
+                def eq(self, *_a, **_kw): return self
+                def in_(self, *_a, **_kw): return self
+                def execute(self):
+                    if name == "assessments":
+                        return SimpleNamespace(data=[{"id": "a1"}])
+                    if name == "assessment_submissions":
+                        return SimpleNamespace(data=[{
+                            "assessment_id": "a1",
+                            "question_breakdown": [
+                                {"topic": "frq_ht_prop_1samp", "title": "frq_ht_prop_1samp", "points_earned": 0.25, "max_points": 1,
+                                 "missed_steps": [{"step_index": 2, "step_label": "Conditions"}]},
+                                {"topic": "frq_ht_mean_1samp", "points_earned": 0.5, "max_points": 1},
+                                {"topic": "eda_graphs", "title": "", "points_earned": 1, "max_points": 1},
+                                {"topic": "step__ht_prop_z__3", "title": "step__ht_prop_z__3", "points_earned": 0, "max_points": 1,
+                                 "missed_steps": [{"step_index": 1, "step_label": "Conditions"}]},
+                                {"topic": "custom_alpha", "title": "Custom Alpha Title", "points_earned": 1, "max_points": 1},
+                            ],
+                        }])
+                    return SimpleNamespace(data=[])
+            return _Q()
+
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": SimpleNamespace(id="t1"), "db": ItemAnalysisDB()})
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_args: {"id": "cls-1"})
+
+    client = TestClient(main.app)
+    res = client.get("/api/teacher/classes/cls-1/item-analysis", headers={"Authorization": "Bearer tok"})
+    assert res.status_code == 200
+    by_topic = {item["topic"]: item["title"] for item in res.json()["topics"]}
+    assert by_topic["frq_ht_prop_1samp"] == "Full FRQ: 1-Sample z-Test for Proportion (p)"
+    assert by_topic["frq_ht_mean_1samp"] == "Full FRQ: 1-Sample t-Test for Mean (μ)"
+    assert by_topic["eda_graphs"] == "Comparing Two Distributions (Graphs)"
+    assert by_topic["step__ht_prop_z__3"] == "1-Sample z-Test for Proportion — Step 3: Conditions"
+    assert by_topic["custom_alpha"] == "Custom Alpha Title"
+    step_titles = {item["topic"]: item["topic_title"] for item in res.json()["most_missed_steps"]}
+    assert step_titles["frq_ht_prop_1samp"] == "Full FRQ: 1-Sample z-Test for Proportion (p)"
+
+
+def test_teacher_preview_problem_endpoint_across_difficulties_and_frq(monkeypatch):
+    assert not inspect.iscoroutinefunction(main.preview_teacher_problem)
+
+    client = TestClient(main.app)
+
+    # Unauthenticated request is rejected
+    def deny(_auth):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    monkeypatch.setattr(main, "verify_teacher_access", deny)
+    assert client.get("/api/teacher/preview-problem?topic=ci_prop_z").status_code == 401
+
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": SimpleNamespace(id="t1")})
+    for diff in ("standard", "advanced", "challenge"):
+        res = client.get(
+            f"/api/teacher/preview-problem?topic=ci_prop_z&reading_difficulty={diff}",
+            headers={"Authorization": "Bearer tok"},
+        )
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["topic"] == "ci_prop_z"
+        assert data["reading_difficulty"] == diff
+        assert data["prompt"]
+        assert isinstance(data["steps"], list) and len(data["steps"]) > 0
+        assert any(step.get("expected") for step in data["steps"])
+
+    frq_res = client.get(
+        "/api/teacher/preview-problem?topic=frq_ht_prop_1samp&reading_difficulty=challenge",
+        headers={"Authorization": "Bearer tok"},
+    )
+    assert frq_res.status_code == 200, frq_res.text
+    frq_data = frq_res.json()
+    assert frq_data["title"] == "Full FRQ: 1-Sample z-Test for Proportion (p)"
+    assert frq_data["problem_mode"] == "full_frq"
+    assert isinstance(frq_data.get("exemplar"), dict) and frq_data["exemplar"]
+
+    step_res = client.get(
+        "/api/teacher/preview-problem?topic=step__ht_prop_z__1&reading_difficulty=standard",
+        headers={"Authorization": "Bearer tok"},
+    )
+    assert step_res.status_code == 200, step_res.text
+    assert step_res.json()["prompt"]
+
+
+def test_gradebook_assessments_and_preview_ui_contracts():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for teacher UI sandbox test")
+
+    teacher_html = (ROOT / "app" / "templates" / "teacher.html").read_text(encoding="utf-8")
+    teacher_js = (ROOT / "app" / "static" / "teacher.js").read_text(encoding="utf-8")
+    builder_html = (ROOT / "app" / "templates" / "create_assessment.html").read_text(encoding="utf-8")
+    builder_js = (ROOT / "app" / "static" / "create_assessment.js").read_text(encoding="utf-8")
+
+    # Gradebook legend and clean Assessments table headers (no Type column)
+    assert "gradebook-legend-chip is-completed" in teacher_html
+    assert "gradebook-legend-chip is-inprogress" in teacher_html
+    assert "handleAssessSort('type')" not in teacher_html
+    assert "question-preview-dialog" in builder_html
+    assert "skill-preview-trigger" in builder_js
+    assert "block-preview-trigger" in builder_js
+    assert "openSkillPreviewModal" in builder_js
+
+    def extract_fn(source, marker):
+        start = source.index(marker)
+        paren_depth = 0
+        body_start = None
+        for idx in range(start, len(source)):
+            ch = source[idx]
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")":
+                paren_depth -= 1
+            elif ch == "{" and paren_depth == 0:
+                body_start = idx
+                break
+        assert body_start is not None, f"No body brace for {marker}"
+        depth = 0
+        for idx in range(body_start, len(source)):
+            if source[idx] == "{":
+                depth += 1
+            elif source[idx] == "}":
+                depth -= 1
+                if depth == 0:
+                    return source[start:idx + 1]
+        raise AssertionError(f"Unclosed block for {marker}")
+
+    gb_code = extract_fn(teacher_js, "function renderGradebook(")
+    assess_code = extract_fn(teacher_js, "function renderAssessmentsList(")
+    preview_variants_code = extract_fn(builder_js, "function getSkillPreviewVariants(")
+
+    script = f"""
+const assert = require('assert');
+class FakeEl {{
+    constructor(tag, id = '') {{
+        this.tagName = tag.toUpperCase();
+        this.id = id;
+        this.className = '';
+        this.textContent = '';
+        this.innerHTML = '';
+        this.title = '';
+        this.style = {{}};
+        this.dataset = {{}};
+        this.attrs = {{}};
+        this.children = [];
+        this.listeners = {{}};
+    }}
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }}
+    getAttribute(k) {{ return this.attrs[k] ?? null; }}
+    appendChild(c) {{ this.children.push(c); return c; }}
+    append(...cs) {{ cs.forEach(c => this.appendChild(c)); }}
+    replaceChildren(...cs) {{ this.children = [...cs]; }}
+    addEventListener(k, fn) {{ this.listeners[k] = fn; }}
+    querySelector(sel) {{
+        const cls = sel.startsWith('.') ? sel.slice(1) : null;
+        if (this._slots && cls && this._slots[cls]) return this._slots[cls];
+        return null;
+    }}
+}}
+const dom = new Map();
+const reg = (tag, id) => {{ const el = new FakeEl(tag, id); dom.set(id, el); return el; }};
+reg('thead', 'gradebook-thead');
+reg('tbody', 'gradebook-tbody');
+reg('tfoot', 'gradebook-tfoot');
+reg('tbody', 'assess-tbody');
+
+const makeTr = () => {{
+    const tr = new FakeEl('tr');
+    tr._slots = {{
+        'title-cell-wrap': new FakeEl('span'),
+        'results-cell': new FakeEl('td'),
+        'actions-cell': new FakeEl('td'),
+    }};
+    return tr;
+}};
+
+const document = {{
+    getElementById: id => dom.get(id) || null,
+    createElement: tag => tag === 'tr' ? makeTr() : new FakeEl(tag),
+}};
+
+const renderGradebook = new Function('document', 'window', {json.dumps(gb_code)} + '; return renderGradebook;')(document, {{ open: () => {{}} }});
+renderGradebook({{
+    students: [
+        {{ id: 's1', name: 'Mark Voight', email: 'mark1@school.edu' }},
+        {{ id: 's2', name: 'Mark Voight', email: 'mark2@school.edu' }},
+        {{ id: 's3', name: 'Cade Cook', email: 'cade@school.edu' }},
+    ],
+    assessments: [
+        {{ id: 'a1', title: 'Review 1', type: 'assignment', counts_towards_average: true }},
+        {{ id: 'a2', title: 'Final Part 1', type: 'test', counts_towards_average: true }},
+        {{ id: 'a3', title: 'Corrections', type: 'test_correction', counts_towards_average: false }},
+    ],
+    grades: {{
+        s1: {{
+            a1: {{ score: 70.48, status: 'completed', in_progress: false }},
+            a2: {{ score: null, status: 'in_progress', in_progress: true }},
+            a3: {{ score: 36, status: 'in_progress', in_progress: true }},
+        }},
+    }},
+}});
+
+const headerRow = dom.get('gradebook-thead').children[0];
+assert.equal(headerRow.children[1].children.length, 1, 'No badge-type pill in assessment headers');
+assert.equal(headerRow.children[3].children[1].textContent, 'Excluded from avg');
+
+const row1 = dom.get('gradebook-tbody').children[0];
+assert.equal(row1.children[0].children[0].textContent, 'mark1@school.edu', 'Duplicate student names show email');
+const doneBtn = row1.children[1].children[0];
+assert(doneBtn.className.includes('is-completed'));
+assert.equal(doneBtn.textContent, '70.5%');
+assert(!doneBtn.textContent.includes('In Progress'));
+const liveExamBtn = row1.children[2].children[0];
+assert(liveExamBtn.className.includes('is-inprogress'));
+assert.equal(liveExamBtn.textContent, '…');
+assert(!liveExamBtn.textContent.includes('In Progress'));
+const liveCorrBtn = row1.children[3].children[0];
+assert(liveCorrBtn.className.includes('is-inprogress'));
+assert.equal(liveCorrBtn.textContent, '36%');
+assert(!liveCorrBtn.textContent.includes('In Progress'));
+
+const row3 = dom.get('gradebook-tbody').children[2];
+assert.equal(row3.children[0].children.length, 0, 'Unique student name stays clean');
+
+const renderAssessmentsList = new Function(
+    'document', 'currentAssessments', 'sortAssessmentsArray', 'showArchivedAssessments',
+    'escapeHtml', 'editAssessment', 'duplicateAssessment', 'createTestCorrections',
+    'archiveAssessment', 'restoreAssessment',
+    {json.dumps(assess_code)} + '; return renderAssessmentsList;'
+)(
+    document,
+    [{{ id: 'a1', title: 'Unit 4 Quiz', type: 'test', due_date: null, config: {{ access_code: '1234', time_limit_minutes: 45 }}, assessment_submissions: [{{ count: 3 }}] }}],
+    items => items,
+    false,
+    s => String(s),
+    () => {{}}, () => {{}}, () => {{}}, () => {{}}, () => {{}}
+);
+renderAssessmentsList();
+const aRow = dom.get('assess-tbody').children[0];
+const actionButtons = aRow._slots['actions-cell'].children[0].children;
+assert.equal(actionButtons[0].textContent, '✎', 'Edit button must be icon-only');
+assert.equal(actionButtons[0].dataset.tooltip, 'Edit assignment');
+assert.equal(actionButtons[0].title, 'Edit assignment');
+assert.equal(actionButtons[1].dataset.tooltip, 'Duplicate');
+assert.equal(actionButtons[2].dataset.tooltip, 'Create test corrections');
+assert.equal(actionButtons[3].dataset.tooltip, 'Move to Trash');
+assert.equal(aRow._slots['results-cell'].children[0].target, '_blank');
+
+const getVariants = new Function(
+    'FRQ_TOPIC_MAP', 'supportsAdvancedReading',
+    {json.dumps(preview_variants_code)} + '; return getSkillPreviewVariants;'
+)({{ ci_prop_z: 'frq_ci_prop_1samp' }}, id => id === 'ci_prop_z' || id === 'prob_tree');
+assert.deepEqual(
+    getVariants({{ id: 'ci_prop_z' }}).map(v => v.label),
+    ['Compute', 'Apply', 'Challenge', 'FRQ Compute', 'FRQ Apply', 'FRQ Challenge']
+);
+assert.deepEqual(
+    getVariants({{ id: 'prob_tree' }}).map(v => v.label),
+    ['Compute', 'Apply', 'Challenge']
+);
+"""
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"Node UI test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+
+
+
 
 
