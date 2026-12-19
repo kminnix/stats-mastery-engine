@@ -1758,11 +1758,16 @@ async function startAssignedTask(assignedTaskId) {
     await startStudentTask(await fetchAssignedTask(assignedTaskId));
 }
 
-function openTestPinModal(task, savedSession = null, retrySubmission = false) {
-    pendingTestUnlock = { task, savedSession, retrySubmission, userId: currentUser.id };
+function openTestPinModal(task, savedSession = null, retrySubmission = false, options = {}) {
+    const lockScreen = Boolean(options?.lockScreen);
+    pendingTestUnlock = { task, savedSession, retrySubmission, lockScreen, userId: currentUser.id };
     const dialog = document.getElementById('test-pin-modal');
+    const titleEl = document.getElementById('test-pin-title');
+    const cancelBtn = document.getElementById('test-pin-cancel');
     const input = document.getElementById('test-pin-input');
     const error = document.getElementById('test-pin-error');
+    if (titleEl) titleEl.textContent = lockScreen ? 'Test Locked — Re-enter Access Code' : 'Unlock Test';
+    if (cancelBtn) cancelBtn.hidden = lockScreen;
     input.value = '';
     error.textContent = '';
     error.hidden = true;
@@ -1806,6 +1811,11 @@ async function submitTestPin(event) {
         starting = true;
         if (pending.retrySubmission) {
             await completeStudentTask();
+        } else if (pending.lockScreen) {
+            if (typeof syncServerAssessmentDraft === 'function') {
+                await syncServerAssessmentDraft(false).catch(() => {});
+            }
+            window.showToast?.('Test unlocked — you may continue.', { type: 'success' });
         } else if (pending.savedSession &&
             (pending.savedSession.activeTaskState.resetVersion || null) === (task.config?._submission_reset_version || null)) {
             const restored = await restoreActiveSession(pending.savedSession);
@@ -2106,6 +2116,7 @@ async function startStudentTask(task) {
         taskTitle: task.title || 'Assigned Task',
         taskType,
         taskConfig: task.config || {},
+        requiresAccessCode: Boolean(task.requires_access_code),
         tabSwitches: 0,
         tabSwitchLog: [],
         frqRetryMode: 'revision',
@@ -2506,12 +2517,30 @@ async function applyTeacherAssessmentUpdate(serverDraftRow, timerInfo = null) {
         serverState.totalQuestions || activeTaskState.totalQuestions || 1
     );
     const currentTaskType = activeTaskState.taskType;
+    const prevTabLog = Array.isArray(activeTaskState.tabSwitchLog) ? activeTaskState.tabSwitchLog : [];
+    const serverTabLog = Array.isArray(serverState.tabSwitchLog) ? serverState.tabSwitchLog : [];
+    const mergedTabLog = [];
+    const seenTabTs = new Set();
+    [...serverTabLog, ...prevTabLog].forEach(ts => {
+        if (typeof ts === 'string' && ts && !seenTabTs.has(ts)) {
+            seenTabTs.add(ts);
+            mergedTabLog.push(ts);
+        }
+    });
+    const cappedTabLog = mergedTabLog.length > 100 ? mergedTabLog.slice(-100) : mergedTabLog;
+    const mergedTabSwitches = Math.max(
+        Number(activeTaskState.tabSwitches || 0),
+        Number(serverState.tabSwitches || 0),
+        cappedTabLog.length
+    );
     activeTaskState = {
         ...activeTaskState,
         ...serverState,
         active: true,
         taskType: currentTaskType,
         currentIndex: keepIndex,
+        tabSwitches: mergedTabSwitches,
+        tabSwitchLog: cappedTabLog,
         isSubmitting: false,
         isVerifying: false,
         examCompleted: false,
@@ -2613,6 +2642,19 @@ async function syncServerAssessmentDraft(manual = false) {
                 if (btn) btn.textContent = '↻ Check updates';
             }, 1500);
         }
+        return false;
+    } catch (error) {
+        if (
+            activeTaskState.active &&
+            activeTaskState.taskType === 'test' &&
+            activeTaskState.requiresAccessCode === true &&
+            !activeTaskState.examCompleted &&
+            /another tab|password/i.test(String(error?.message || ''))
+        ) {
+            openTestPinModal({ assessment_id: activeTaskState.taskId, type: 'test' }, null, false, { lockScreen: true });
+            return false;
+        }
+        console.warn('Could not sync server assessment draft:', error);
         return false;
     } finally {
         if (manual && syncBtn) syncBtn.disabled = false;
@@ -2794,7 +2836,10 @@ function openAssessmentSubmitConfirmModal() {
                 chip.textContent = `Go to Q${qNum}`;
                 chip.addEventListener('click', () => {
                     closeAssessmentSubmitConfirmModal();
-                    if (activeTaskState.blocks.length) {
+                    if (
+                        activeTaskState.blocks.length &&
+                        !(typeof usesPerQuestionTaskNavigation === 'function' && usesPerQuestionTaskNavigation())
+                    ) {
                         const targetBlockIdx = activeTaskState.questionQueue[qNum - 1]?.blockIndex;
                         if (Number.isInteger(targetBlockIdx)) {
                             jumpToTaskQuestion(targetBlockIdx);
@@ -2857,7 +2902,8 @@ async function saveTestDraftToServer() {
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${currentSession.access_token}`
+                Authorization: `Bearer ${currentSession.access_token}`,
+                'X-Exam-Launch-Token': (typeof window !== 'undefined' && window._activeExamLaunchTokens?.[String(activeTaskState.taskId)]) || ''
             },
             body: JSON.stringify({
                 state: activeTaskState,
@@ -2870,6 +2916,15 @@ async function saveTestDraftToServer() {
                 if (conflict?.code === 'teacher_updated' && conflict.draft?.state) {
                     await applyTeacherAssessmentUpdate(conflict.draft, conflict.timer || null);
                     return true;
+                }
+                if (
+                    activeTaskState.active &&
+                    activeTaskState.taskType === 'test' &&
+                    activeTaskState.requiresAccessCode === true &&
+                    !activeTaskState.examCompleted &&
+                    /another tab|password/i.test(String(conflict?.detail || ''))
+                ) {
+                    openTestPinModal({ assessment_id: activeTaskState.taskId, type: 'test' }, null, false, { lockScreen: true });
                 }
             } catch (_ignore) {}
             testDraftSyncStatus = 'local';
@@ -3004,6 +3059,7 @@ async function exitActiveTask() {
     };
     state.selectedTopic = previousTopic || 'random';
     applyStudentToolPermissions();
+    applyTestPromptCopyPolicy(null);
     updateCurrentTopicName();
     saveState();
     window.dispatchEvent(new Event('lsrl-notation-change'));
@@ -3293,6 +3349,7 @@ function finishStudentTask() {
         isPreview: false
     };
     applyStudentToolPermissions();
+    applyTestPromptCopyPolicy(null);
     window.dispatchEvent(new Event('lsrl-notation-change'));
     const nextBtn = document.getElementById('next-btn');
     nextBtn.innerText = 'Next Problem →';
@@ -3718,6 +3775,11 @@ async function restoreActiveSession(saved) {
     activeTaskState.isVerifying = false;
     activeTaskState.isLoadingQuestion = false;
     applyStudentToolPermissions(saved.activeStudentToolPolicy || activeTaskState.toolPolicy || {});
+    applyTestPromptCopyPolicy(
+        activeTaskState.active && activeTaskState.taskType === 'test' && !activeTaskState.examCompleted
+            ? activeTaskState.taskConfig
+            : null
+    );
     pendingActiveSessionRestore = saved;
     if (activeTaskState.active) {
         state.selectedTopic = getActiveTopicId();
@@ -7854,15 +7916,27 @@ async function initApp() {
     });
     let lastTestTabSwitchAt = 0;
     function recordTestTabSwitch() {
+        if (!activeTaskState.active || activeTaskState.taskType !== 'test' || activeTaskState.examCompleted || activeTaskState.isPreview) {
+            return;
+        }
+        if (document.getElementById('test-pin-modal')?.open) return;
         const now = Date.now();
         if (now - lastTestTabSwitchAt < 800) return;
         lastTestTabSwitchAt = now;
         activeTaskState.tabSwitches = Number(activeTaskState.tabSwitches || 0) + 1;
         activeTaskState.tabSwitchLog = Array.isArray(activeTaskState.tabSwitchLog) ? activeTaskState.tabSwitchLog : [];
         activeTaskState.tabSwitchLog.push(new Date().toISOString());
+        if (activeTaskState.tabSwitchLog.length > 100) {
+            activeTaskState.tabSwitchLog = activeTaskState.tabSwitchLog.slice(-100);
+        }
         queuePersistActiveSession();
+        if (typeof queueSaveTestDraft === 'function') queueSaveTestDraft();
         if (activeTaskState.taskConfig?.tab_leave_action === 'lock_screen') {
-            openTestPinModal({ assessment_id: activeTaskState.taskId, type: 'test' });
+            if (activeTaskState.requiresAccessCode === true) {
+                openTestPinModal({ assessment_id: activeTaskState.taskId, type: 'test' }, null, false, { lockScreen: true });
+            } else {
+                window.showToast?.('Tab switch recorded for your teacher.', { type: 'warning' });
+            }
         }
     }
     window.addEventListener('blur', () => {
@@ -7881,7 +7955,16 @@ async function initApp() {
     const pinModal = document.getElementById('test-pin-modal');
     document.getElementById('test-pin-form').addEventListener('submit', submitTestPin);
     document.getElementById('test-pin-cancel').addEventListener('click', () => pinModal.close());
-    pinModal.addEventListener('close', () => { pendingTestUnlock = null; });
+    pinModal.addEventListener('cancel', event => {
+        if (pendingTestUnlock?.lockScreen) event.preventDefault();
+    });
+    pinModal.addEventListener('close', () => {
+        pendingTestUnlock = null;
+        const cancelBtn = document.getElementById('test-pin-cancel');
+        if (cancelBtn) cancelBtn.hidden = false;
+        const titleEl = document.getElementById('test-pin-title');
+        if (titleEl) titleEl.textContent = 'Unlock Test';
+    });
     if ((savedSession?.view === 'practice' || savedSession?.activeTaskState?.active) &&
         (!savedSession.activeTaskState?.active || currentUser)) {
         if (savedSession.activeTaskState?.active && savedSession.activeTaskState.taskType === 'test' &&

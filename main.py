@@ -1580,6 +1580,15 @@ def submit_student_assessment(
         **sanitized_client_details,
         "question_breakdown": normalized_breakdown,
     }
+    if task.get("type") == "test" and isinstance(draft_state, dict):
+        ts_count, ts_log = _merge_tab_switch_telemetry(
+            draft_state.get("tabSwitches"),
+            draft_state.get("tabSwitchLog"),
+            details.get("tab_switches"),
+            details.get("tab_switch_log"),
+        )
+        details["tab_switches"] = ts_count
+        details["tab_switch_log"] = ts_log
     if question_snapshots:
         details["question_snapshots"] = question_snapshots
     if server_graded:
@@ -1827,6 +1836,36 @@ def _extract_locked_problems(state: Optional[Dict[str, Any]]) -> Dict[str, Dict[
     return locked
 
 
+def _merge_tab_switch_telemetry(
+    existing_count: Any,
+    existing_log: Any,
+    incoming_count: Any,
+    incoming_log: Any,
+) -> tuple[int, List[str]]:
+    def _clean_int(val: Any) -> int:
+        try:
+            return max(0, int(val or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    combined_log: List[str] = []
+    seen: set[str] = set()
+    for src in (existing_log, incoming_log):
+        if not isinstance(src, list):
+            continue
+        for item in src:
+            if not isinstance(item, str):
+                continue
+            ts = item.strip()
+            if ts and ts not in seen:
+                seen.add(ts)
+                combined_log.append(ts)
+    if len(combined_log) > 100:
+        combined_log = combined_log[-100:]
+    merged_count = max(_clean_int(existing_count), _clean_int(incoming_count), len(combined_log))
+    return merged_count, combined_log
+
+
 def _merge_locked_draft_state(
     existing_state: Optional[Dict[str, Any]],
     incoming_state: Dict[str, Any],
@@ -1890,6 +1929,14 @@ def _merge_locked_draft_state(
             merged["_extra_time_minutes"] = int(existing_state["_extra_time_minutes"])
         else:
             merged.pop("_extra_time_minutes", None)
+        ts_count, ts_log = _merge_tab_switch_telemetry(
+            existing_state.get("tabSwitches"),
+            existing_state.get("tabSwitchLog"),
+            merged.get("tabSwitches"),
+            merged.get("tabSwitchLog"),
+        )
+        merged["tabSwitches"] = ts_count
+        merged["tabSwitchLog"] = ts_log
     else:
         merged["teacher_revision"] = int(merged.get("teacher_revision") or 0)
         merged["teacher_question_overrides"] = (
@@ -1900,6 +1947,11 @@ def _merge_locked_draft_state(
         merged.pop("_server_grades", None)
         merged.pop("_started_at", None)
         merged.pop("_extra_time_minutes", None)
+        ts_count, ts_log = _merge_tab_switch_telemetry(
+            0, [], merged.get("tabSwitches"), merged.get("tabSwitchLog")
+        )
+        merged["tabSwitches"] = ts_count
+        merged["tabSwitchLog"] = ts_log
     return merged
 
 
@@ -2720,9 +2772,11 @@ def save_student_assessment_draft(
     assessment_id: str,
     req: AssessmentDraftRequest,
     authorization: Optional[str] = Header(None),
+    launch_token: Optional[str] = Header(None, alias="X-Exam-Launch-Token"),
 ):
     db, user = verify_student_session(authorization)
     task = _verify_student_draft_access(db, user, assessment_id)
+    _verify_test_launch_token(db, user, task, assessment_id, launch_token)
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     if current_reset_version != req.reset_version:
         raise HTTPException(status_code=409, detail="This assessment was reset. Reload it before continuing.")
@@ -3375,6 +3429,8 @@ def get_teacher_assessment_in_progress(assessment_id: str, authorization: Option
             "total_blocks": progress["total_blocks"],
             "block_summaries": progress["block_summaries"],
             "timer": compute_assessment_timer(task, state),
+            "tab_switches": int(state.get("tabSwitches") or 0),
+            "tab_switch_log": state.get("tabSwitchLog") if isinstance(state.get("tabSwitchLog"), list) else [],
             "questions": questions,
         })
     return {
@@ -4517,20 +4573,129 @@ def teacher_regenerate_student_unanswered_questions(
         }).execute()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not regenerate unanswered questions: {exc}") from exc
+
+    current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
+    regenerated_questions: List[int] = []
+    new_rev: Optional[int] = None
     try:
-        draft_res = db.table("assessment_drafts").select("state").eq("assessment_id", assessment_id).eq("student_id", student_id).execute()
-        if draft_res.data:
-            state = deepcopy(draft_res.data[0].get("state") or {})
+        draft_res = (
+            db.table("assessment_drafts")
+            .select("assessment_id, student_id, reset_version, state, updated_at")
+            .eq("assessment_id", assessment_id)
+            .eq("student_id", student_id)
+            .execute()
+        )
+        draft_row = draft_res.data[0] if draft_res.data else None
+        if draft_row and draft_row.get("reset_version") == current_reset_version:
+            state = deepcopy(draft_row.get("state") or {})
+            default_notation = _get_class_default_notation(db, task.get("class_id"))
+            specs = _extract_assessment_question_specs(assessment_id, task, default_notation)
+            locked = _extract_locked_problems(state)
+            q_states = state.get("questionsState")
+            if not isinstance(q_states, list):
+                q_states = [None] * len(specs)
+            while len(q_states) < len(specs):
+                q_states.append(None)
+            sg_map = state.get("_server_grades") if isinstance(state.get("_server_grades"), dict) else {}
+
+            def _is_question_answered(sg_q: Any, q_st: Any) -> bool:
+                if isinstance(sg_q, dict):
+                    if sg_q.get("completed") or int(sg_q.get("frq_attempts") or 0) > 0:
+                        return True
+                    if sg_q.get("user_answer") not in (None, ""):
+                        return True
+                    sg_steps = sg_q.get("steps")
+                    if isinstance(sg_steps, dict):
+                        for st_entry in sg_steps.values():
+                            if isinstance(st_entry, dict) and (
+                                int(st_entry.get("attempts_used") or 0) > 0
+                                or st_entry.get("resolved")
+                                or st_entry.get("teacher_override")
+                            ):
+                                return True
+                if isinstance(q_st, dict):
+                    if q_st.get("attempted") or q_st.get("completed"):
+                        return True
+                    if str(q_st.get("answer") or "").strip() or str(q_st.get("frqResponseText") or "").strip():
+                        return True
+                    st_attempts = q_st.get("stepAttemptStates")
+                    if isinstance(st_attempts, list):
+                        for st_a in st_attempts:
+                            if isinstance(st_a, dict) and (
+                                int(st_a.get("attemptsUsed") or 0) > 0 or st_a.get("resolved")
+                            ):
+                                return True
+                    st_dom = q_st.get("stageStates")
+                    if isinstance(st_dom, list):
+                        for dom_entry in st_dom:
+                            if not isinstance(dom_entry, dict):
+                                continue
+                            vals = dom_entry.get("values")
+                            if isinstance(vals, list) and any(str(v or "").strip() for v in vals):
+                                return True
+                            if str(dom_entry.get("value") or "").strip():
+                                return True
+                return False
+
+            for spec in specs:
+                q_num = spec["questionIndex"]
+                q_idx = q_num - 1
+                q_key = str(q_num)
+                if _is_question_answered(sg_map.get(q_key), q_states[q_idx]):
+                    continue
+                try:
+                    new_problem = _generate_problem_for_topic(
+                        spec["topic"],
+                        spec["reading_difficulty"],
+                        spec["notation"],
+                    )
+                except Exception as exc:
+                    logger.warning("Could not regenerate unanswered Q%s (%s): %s", q_num, spec["topic"], exc)
+                    continue
+                locked[q_key] = {
+                    "problem": deepcopy(new_problem),
+                    "problemContext": deepcopy(spec["problemContext"]),
+                }
+                q_states[q_idx] = {
+                    "problem": deepcopy(new_problem),
+                    "problemContext": deepcopy(spec["problemContext"]),
+                    "attempted": False,
+                    "completed": False,
+                    "correct": None,
+                    "score": None,
+                    "answer": "",
+                    "answerDisabled": False,
+                    "stageInputs": [],
+                    "stepAttemptStates": [],
+                    "stageStates": [],
+                }
+                regenerated_questions.append(q_num)
+
+            state["locked_problems"] = locked
+            state["questionsState"] = q_states
             state["regen_nonce"] = int(state.get("regen_nonce") or 0) + 1
-            db.table("assessment_drafts").update({"state": state}).eq("assessment_id", assessment_id).eq("student_id", student_id).execute()
+            state["teacher_revision"] = int(state.get("teacher_revision") or 0) + 1
+            new_rev = state["teacher_revision"]
+            updated_at = datetime.now(timezone.utc).isoformat()
+            state["draftUpdatedAt"] = updated_at
+            db.table("assessment_drafts").update({
+                "state": state,
+                "updated_at": updated_at,
+            }).eq("assessment_id", assessment_id).eq("student_id", student_id).execute()
     except Exception as exc:
         if not _is_missing_draft_table_error(exc):
-            logger.warning("Could not mark unanswered question regeneration in draft: %s", exc)
-    return result.data if isinstance(result.data, dict) else {
+            logger.warning("Could not regenerate unanswered questions in draft: %s", exc)
+
+    out: Dict[str, Any] = dict(result.data) if isinstance(result.data, dict) else {
         "status": "regenerated",
         "assessment_id": assessment_id,
         "student_id": student_id,
     }
+    out["regenerated_questions"] = regenerated_questions
+    out["regenerated_count"] = len(regenerated_questions)
+    if new_rev is not None:
+        out["teacher_revision"] = new_rev
+    return out
 
 def correction_step_topic(topic: str, step: Any) -> Optional[str]:
     if topic in SINGLE_STEP_TOPICS:

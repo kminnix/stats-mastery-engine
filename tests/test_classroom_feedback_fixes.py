@@ -785,3 +785,312 @@ def test_supabase_migrations_handle_unlock_return_type_and_teacher_rls():
     assert "test_access_unlocks_student_select_own" in mig_18
     assert "s.status IN ('submitted', 'completed')" in mig_18
 
+
+def test_put_draft_enforces_launch_token_and_preserves_monotonic_tab_switches(monkeypatch):
+    class LockdownFakeDB(MultiAssessmentFakeDB):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.unlocks = [
+                {
+                    "assessment_id": "assess-1",
+                    "student_id": "student-1",
+                    "active_launch_token": "tok-valid",
+                }
+            ]
+
+        def table(self, name):
+            if name == "test_access_unlocks":
+                return FakeDraftTable(self.unlocks)
+            return super().table(name)
+
+    cfg = {
+        "access_code": "LOCK1",
+        "blocks": [{"id": "b1", "topic": "ht_prop_one", "count": 2, "mode": "no_hints"}],
+    }
+    db = LockdownFakeDB(config=cfg, assessment_type="test")
+    monkeypatch.setattr(main, "verify_student_session", lambda _auth: (db, SimpleNamespace(id="student-1")))
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": SimpleNamespace(id="teacher-1")})
+    monkeypatch.setattr(main, "get_scoped_supabase", lambda _auth: db)
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_args: db.class_row)
+    monkeypatch.setattr(main, "_generate_problem_for_topic", lambda *_args, **_kwargs: _sample_multistep_problem())
+
+    client = TestClient(main.app)
+    s_bad = {"Authorization": "Bearer student-tok"}
+    s_wrong = {"Authorization": "Bearer student-tok", "X-Exam-Launch-Token": "tok-old"}
+    s_good = {"Authorization": "Bearer student-tok", "X-Exam-Launch-Token": "tok-valid"}
+    t_headers = {"Authorization": "Bearer teacher-tok"}
+
+    # Missing or stale X-Exam-Launch-Token is rejected with 409
+    assert client.put("/api/student/assessments/assess-1/draft", headers=s_bad, json={"state": {"totalQuestions": 2}}).status_code == 409
+    assert client.put("/api/student/assessments/assess-1/draft", headers=s_wrong, json={"state": {"totalQuestions": 2}}).status_code == 409
+
+    # Valid token locks & saves initial tab switch count=2
+    assert client.post(
+        "/api/student/assessments/assess-1/lock-questions",
+        headers=s_good,
+        json={"reset_version": None, "initial_state": {"totalQuestions": 2}},
+    ).status_code == 200
+    put1 = client.put(
+        "/api/student/assessments/assess-1/draft",
+        headers=s_good,
+        json={
+            "reset_version": None,
+            "state": {
+                "totalQuestions": 2,
+                "tabSwitches": 2,
+                "tabSwitchLog": ["2026-12-18T18:00:00Z", "2026-12-18T18:01:00Z"],
+            },
+        },
+    )
+    assert put1.status_code == 200
+
+    # Student attempts to spoof tabSwitches down to 0 -> server keeps monotonic count=2 and unioned log
+    put2 = client.put(
+        "/api/student/assessments/assess-1/draft",
+        headers=s_good,
+        json={
+            "reset_version": None,
+            "state": {
+                "totalQuestions": 2,
+                "tabSwitches": 0,
+                "tabSwitchLog": ["2026-12-18T18:02:00Z"],
+            },
+        },
+    )
+    assert put2.status_code == 200
+    in_prog = client.get("/api/teacher/assessments/assess-1/in-progress", headers=t_headers)
+    assert in_prog.status_code == 200
+    draft_info = in_prog.json()["drafts"][0]
+    assert draft_info["tab_switches"] == 3
+    assert draft_info["tab_switch_log"] == [
+        "2026-12-18T18:00:00Z",
+        "2026-12-18T18:01:00Z",
+        "2026-12-18T18:02:00Z",
+    ]
+
+    # Submit with spoofed tab_switches=0 -> server merges with draft telemetry monotonically
+    sub_res = client.post(
+        "/api/student/submissions",
+        headers=s_good,
+        json={
+            "assessment_id": "assess-1",
+            "score": 0,
+            "responses": [],
+            "details": {"tab_switches": 0, "tab_switch_log": [], "question_breakdown": []},
+        },
+    )
+    assert sub_res.status_code == 200
+    assert db.submissions[0]["details"]["tab_switches"] == 3
+    assert len(db.submissions[0]["details"]["tab_switch_log"]) == 3
+
+
+def test_regenerate_unanswered_replaces_only_unanswered_locked_questions(monkeypatch):
+    class RegenFakeDB(MultiAssessmentFakeDB):
+        def rpc(self, name, params):
+            if name == "regenerate_student_unanswered_questions":
+                self.rpc_calls.append((name, dict(params)))
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"status": "regenerated", "regen_nonce": 1}))
+            return super().rpc(name, params)
+
+    cfg = {"blocks": [{"id": "b1", "topic": "ht_prop_one", "count": 2, "mode": "no_hints"}]}
+    db = RegenFakeDB(config=cfg, assessment_type="test")
+    counter = {"n": 0}
+
+    def fake_gen(*_args, **_kwargs):
+        counter["n"] += 1
+        prob = _sample_multistep_problem()
+        prob["prompt"] = f"<p>Generated version {counter['n']}</p>"
+        prob["title"] = f"Version {counter['n']}"
+        return prob
+
+    monkeypatch.setattr(main, "verify_student_session", lambda _auth: (db, SimpleNamespace(id="student-1")))
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": SimpleNamespace(id="teacher-1")})
+    monkeypatch.setattr(main, "get_scoped_supabase", lambda _auth: db)
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_args: db.class_row)
+    monkeypatch.setattr(main, "_generate_problem_for_topic", fake_gen)
+
+    client = TestClient(main.app)
+    s_headers = {"Authorization": "Bearer student-tok"}
+    t_headers = {"Authorization": "Bearer teacher-tok"}
+
+    assert client.post(
+        "/api/student/assessments/assess-1/lock-questions",
+        headers=s_headers,
+        json={"reset_version": None, "initial_state": {"totalQuestions": 2}},
+    ).status_code == 200
+    orig_q1_prompt = db.drafts[0]["state"]["locked_problems"]["1"]["problem"]["prompt"]
+    orig_q2_prompt = db.drafts[0]["state"]["locked_problems"]["2"]["problem"]["prompt"]
+
+    # Student answers Q1, leaves Q2 unanswered
+    assert client.post(
+        "/api/student/assessments/assess-1/grade",
+        headers=s_headers,
+        json={
+            "question_index": 1,
+            "mode": "whole_question",
+            "step_answers": {"0": ["2.4"], "1": ["0.0082"], "2": ["Reject H0"]},
+        },
+    ).status_code == 200
+
+    regen = client.post(
+        "/api/teacher/assessments/assess-1/students/student-1/regenerate-unanswered",
+        headers=t_headers,
+    )
+    assert regen.status_code == 200
+    body = regen.json()
+    assert body["regenerated_questions"] == [2]
+    assert body["regenerated_count"] == 1
+    assert body["teacher_revision"] == 1
+
+    new_state = db.drafts[0]["state"]
+    assert new_state["regen_nonce"] == 1
+    assert new_state["locked_problems"]["1"]["problem"]["prompt"] == orig_q1_prompt
+    assert new_state["locked_problems"]["2"]["problem"]["prompt"] != orig_q2_prompt
+    assert new_state["questionsState"][1]["problem"]["prompt"] == new_state["locked_problems"]["2"]["problem"]["prompt"]
+
+
+def test_frontend_lockscreen_pin_prompt_copy_reset_and_submit_jump_chips():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to test app.js exam-lockdown handlers")
+
+    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const src = fs.readFileSync(0, 'utf8');
+
+function sliceFn(startMarker, endMarker) {
+    const start = src.indexOf(startMarker);
+    assert(start >= 0, 'Missing ' + startMarker);
+    const end = src.indexOf(endMarker, start);
+    assert(end > start, 'Missing ' + endMarker);
+    return src.slice(start, end);
+}
+
+const pinCode = sliceFn('function openTestPinModal(', 'function computeGuidedCreditPct(');
+const copyCode = sliceFn('function applyTestPromptCopyPolicy(', 'function computeAssignmentProgress(');
+const modalCode = sliceFn('function openAssessmentSubmitConfirmModal(', 'function closeAssessmentSubmitConfirmModal(');
+
+class FakeEl {
+    constructor(id = '') {
+        this.id = id;
+        this.value = '';
+        this.textContent = '';
+        this.hidden = false;
+        this.disabled = false;
+        this.open = false;
+        this.style = {};
+        this.dataset = {};
+        this.children = [];
+        this.listeners = {};
+    }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
+    focus() {}
+    replaceChildren(...items) { this.children = items; }
+    appendChild(c) { this.children.push(c); return c; }
+    addEventListener(ev, fn) { this.listeners[ev] = fn; }
+}
+
+const dom = new Map();
+const getEl = id => {
+    if (!dom.has(id)) dom.set(id, new FakeEl(id));
+    return dom.get(id);
+};
+getEl('test-pin-input').value = 'LOCK1';
+
+const calls = { start: 0, sync: 0, jumped: [], toasts: [] };
+const windowObj = {
+    _activeExamLaunchTokens: {},
+    showToast: (msg) => calls.toasts.push(msg),
+};
+const activeTaskState = {
+    active: true,
+    taskId: 'assess-1',
+    taskType: 'test',
+    isSubmitting: false,
+    submitted: false,
+    totalQuestions: 4,
+    blocks: [{ title: 'A', count: 2 }, { title: 'B', count: 2 }],
+    questionQueue: [
+        { blockIndex: 0 },
+        { blockIndex: 0 },
+        { blockIndex: 1 },
+        { blockIndex: 1 },
+    ],
+    questionsState: [
+        { completed: true, attempted: true },
+        { completed: false, attempted: true },
+        { completed: false, attempted: false },
+        { completed: false, attempted: false },
+    ],
+};
+
+const sandbox = new Function(
+    'document', 'window', 'currentUser', 'currentSession', 'unlockedTestIds', 'activeTaskState',
+    'fetch', 'fetchAssignedTask', 'syncServerAssessmentDraft', 'startStudentTask', 'restoreActiveSession',
+    'completeStudentTask', 'captureTaskQuestionState', 'closeAssessmentSubmitConfirmModal',
+    'usesPerQuestionTaskNavigation', 'jumpToTaskQuestion', 'getIncompleteAssessmentQuestions',
+    `
+    let pendingTestUnlock = null;
+    ${pinCode}
+    ${copyCode}
+    ${modalCode}
+    return { openTestPinModal, submitTestPin, applyTestPromptCopyPolicy, openAssessmentSubmitConfirmModal };
+    `
+)(
+    { getElementById: getEl, createElement: tag => new FakeEl(tag) },
+    windowObj,
+    { id: 'student-1' },
+    { access_token: 'tok' },
+    new Set(),
+    activeTaskState,
+    async () => ({ ok: true, json: async () => ({ unlocked: true, launch_token: 'tok-reunlocked' }) }),
+    async () => ({ assessment_id: 'assess-1', requires_access_code: true, access_unlocked: true, config: {} }),
+    async () => { calls.sync += 1; },
+    async () => { calls.start += 1; },
+    async () => false,
+    async () => {},
+    () => {},
+    () => {},
+    () => true,
+    (q) => { calls.jumped.push(q); },
+    () => ({ total: 4, completedCount: 1, inProgress: [2], unanswered: [3, 4] })
+);
+
+(async () => {
+    // 1. lockScreen modal hides Cancel, sets locked title, and submitTestPin syncs instead of restarting test
+    sandbox.openTestPinModal({ assessment_id: 'assess-1', type: 'test' }, null, false, { lockScreen: true });
+    assert.equal(getEl('test-pin-modal').open, true);
+    assert.equal(getEl('test-pin-cancel').hidden, true);
+    assert.equal(getEl('test-pin-title').textContent, 'Test Locked — Re-enter Access Code');
+
+    await sandbox.submitTestPin({ preventDefault() {} });
+    assert.equal(getEl('test-pin-modal').open, false);
+    assert.equal(windowObj._activeExamLaunchTokens['assess-1'], 'tok-reunlocked');
+    assert.equal(calls.start, 0);
+    assert.equal(calls.sync, 1);
+
+    // 2. applyTestPromptCopyPolicy turns on and resets cleanly without binding duplicate listeners
+    sandbox.applyTestPromptCopyPolicy({ disable_prompt_copy: true });
+    assert.equal(getEl('problem-prompt').style.userSelect, 'none');
+    sandbox.applyTestPromptCopyPolicy(null);
+    assert.equal(getEl('problem-prompt').style.userSelect, '');
+
+    // 3. Multi-block test submit confirmation "Go to Q3" jumps to 1-based qNum (3), NOT blockIndex (1)
+    sandbox.openAssessmentSubmitConfirmModal();
+    const chips = getEl('submit-confirm-jump-chips').children;
+    assert.equal(chips.length, 3);
+    assert.equal(chips[1].textContent, 'Go to Q3');
+    chips[1].listeners.click();
+    assert.deepEqual(calls.jumped, [3]);
+})().catch(err => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    res = subprocess.run([node, "-e", script], input=app_js, capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+
+

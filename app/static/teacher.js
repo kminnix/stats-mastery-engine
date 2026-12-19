@@ -2584,9 +2584,14 @@ async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = 
             const currentPill = draft.total_questions > 0
                 ? ` <span style="background:#e0f2fe;color:#0369a1;padding:2px 7px;border-radius:999px;font-size:0.75rem;font-weight:700;margin-left:6px;white-space:nowrap;">On Q${currentQNum}</span>`
                 : '';
+            const tabCount = Number(draft.tab_switches || 0);
+            const tabTitle = formatTabSwitchLog(draft.tab_switch_log);
+            const tabSwitchPill = effectiveType === 'test' && tabCount > 0
+                ? ` <span title="${escapeHtml(tabTitle ? `Tab switches at: ${tabTitle}` : `${tabCount} tab switch(es)`)}" style="background:#fef3c7;color:#92400e;padding:2px 7px;border-radius:999px;font-size:0.75rem;font-weight:700;margin-left:6px;white-space:nowrap;">⚠️ ${tabCount} tab switch${tabCount === 1 ? '' : 'es'}</span>`
+                : '';
             row.innerHTML = `
                 <td class="col-left"><strong>${escapeHtml(draft.student_name || 'Unknown Student')}</strong></td>
-                <td>${draft.completed_count} / ${draft.total_questions} completed${currentPill}</td>
+                <td>${draft.completed_count} / ${draft.total_questions} completed${currentPill}${tabSwitchPill}</td>
                 <td>${escapeHtml(updatedText)}</td>
                 <td class="live-actions-cell" style="white-space: nowrap;"></td>
             `;
@@ -2743,6 +2748,30 @@ async function loadInProgressAssessmentDrafts(assessmentId, expandedStudentId = 
                     }
                 });
                 actionsCell.appendChild(quickViewBtn);
+            }
+
+            if (effectiveType === 'test') {
+                const regenBtn = document.createElement('button');
+                regenBtn.type = 'button';
+                regenBtn.className = 'btn-secondary btn-sm';
+                regenBtn.style.marginRight = '6px';
+                regenBtn.textContent = '🎲 New Numbers';
+                regenBtn.title = `Rotate fresh numbers for unanswered questions for ${draft.student_name}`;
+                regenBtn.addEventListener('click', () => regenerateStudentUnanswered(
+                    assessmentId, draft.student_id, draft.student_name, activeResultsModalContext?.title || '', regenBtn
+                ));
+                actionsCell.appendChild(regenBtn);
+
+                const resetBtn = document.createElement('button');
+                resetBtn.type = 'button';
+                resetBtn.className = 'btn-danger-subtle btn-sm';
+                resetBtn.style.marginRight = '6px';
+                resetBtn.textContent = '🔄 Reset Attempt';
+                resetBtn.title = `Reset ${draft.student_name}'s entire test attempt`;
+                resetBtn.addEventListener('click', () => resetStudentTestAttempt(
+                    assessmentId, draft.student_id, draft.student_name, activeResultsModalContext?.title || '', resetBtn
+                ));
+                actionsCell.appendChild(resetBtn);
             }
 
             actionsCell.appendChild(toggle);
@@ -3046,6 +3075,16 @@ async function toggleStudentQuestionPreview(assessmentId, studentId, qNum, previ
     }
 }
 
+function formatTabSwitchLog(log) {
+    if (!Array.isArray(log) || !log.length) return '';
+    return log.map(ts => {
+        const d = new Date(ts);
+        return Number.isNaN(d.getTime())
+            ? String(ts)
+            : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    }).join(', ');
+}
+
 async function resetStudentTestAttempt(assessmentId, studentId, studentName, title, buttonEl) {
     const confirmed = await window.showConfirm(
         `Reset the submitted test attempt for ${studentName}?`,
@@ -3085,7 +3124,12 @@ async function regenerateStudentUnanswered(assessmentId, studentId, studentName,
         );
         const result = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(result.detail || `Could not regenerate questions (${res.status}).`);
-        setLiveManageStatus(`${studentName}'s unanswered questions will use fresh numbers.`);
+        const count = Number(result.regenerated_count || 0);
+        setLiveManageStatus(
+            count > 0
+                ? `Rotated fresh numbers for ${count} unanswered question${count === 1 ? '' : 's'} for ${studentName}.`
+                : `${studentName}'s unanswered questions will use fresh numbers.`
+        );
         if (activeResultsModalContext?.assessmentId === assessmentId) {
             viewAssessmentResults(assessmentId, title, 'test');
         }
@@ -3302,9 +3346,10 @@ async function viewAssessmentResults(assessmentId, title, itemType = 'assignment
                 const tabLog = Array.isArray(submission.details?.tab_switch_log)
                     ? submission.details.tab_switch_log
                     : [];
+                const formattedLog = formatTabSwitchLog(tabLog);
                 const tabInfo = document.createElement('p');
                 tabInfo.style.cssText = 'margin: 0 0 10px; font-size: 0.84rem; color: #475569;';
-                tabInfo.textContent = `Tab switches: ${tabCount}${tabLog.length ? ` — ${tabLog.join(', ')}` : ''}`;
+                tabInfo.textContent = `Tab switches: ${tabCount}${formattedLog ? ` — ${formattedLog}` : ''}`;
                 cell.appendChild(tabInfo);
             }
 
@@ -3457,17 +3502,6 @@ async function viewAssessmentResults(assessmentId, title, itemType = 'assignment
                         submission.student_name || 'this student', title, resetBtn
                     ));
                     row.children[2].append(' ', resetBtn);
-
-                    const regenBtn = document.createElement('button');
-                    regenBtn.type = 'button';
-                    regenBtn.className = 'btn-secondary btn-sm';
-                    regenBtn.style.marginLeft = '6px';
-                    regenBtn.textContent = '🎲 New Numbers (Unanswered)';
-                    regenBtn.addEventListener('click', () => regenerateStudentUnanswered(
-                        assessmentId, submission.student_id,
-                        submission.student_name || 'this student', title, regenBtn
-                    ));
-                    row.children[2].append(' ', regenBtn);
                 }
             }
             tbody.appendChild(row);
