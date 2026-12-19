@@ -1094,3 +1094,147 @@ const sandbox = new Function(
     assert res.returncode == 0, res.stderr
 
 
+def test_teacher_routes_sync_offloading_auth_cache_and_light_projections(monkeypatch):
+    from app.routes import feedback as feedback_routes
+    from app.routes import gradebook as gradebook_routes
+
+    # 1. All blocking teacher/gradebook/feedback routes must be sync def for threadpool concurrency
+    for route_fn in (
+        main.create_class,
+        main.join_class,
+        main.list_teacher_classes,
+        main.rename_teacher_class,
+        main.update_teacher_class_settings,
+        main.regenerate_teacher_class_join_code,
+        main.archive_teacher_class,
+        main.restore_teacher_class,
+        main.delete_teacher_class,
+        main.get_teacher_class_tasks,
+        main.get_class_roster,
+        main.remove_student_from_class,
+        main.create_assessment,
+        main.create_test_corrections,
+        main.get_teacher_class_item_analysis,
+        main.get_class_assessments,
+        main.get_assessment_details,
+        main.update_assessment,
+        main.archive_assessment,
+        main.restore_assessment,
+        gradebook_routes.get_class_gradebook,
+        gradebook_routes.export_gradebook_csv,
+        gradebook_routes.preview_canvas_gradebook,
+        gradebook_routes.export_canvas_gradebook,
+        feedback_routes.submit_feedback,
+        feedback_routes.list_teacher_feedback,
+        feedback_routes.get_teacher_feedback,
+        feedback_routes.resolve_teacher_feedback,
+        feedback_routes.escalate_teacher_feedback,
+        feedback_routes.reply_to_frq_review,
+        feedback_routes.admin_check,
+        feedback_routes.admin_overview,
+        feedback_routes.list_admin_feedback,
+        feedback_routes.get_admin_feedback,
+        feedback_routes.update_admin_feedback,
+    ):
+        assert not inspect.iscoroutinefunction(route_fn), f"{route_fn.__name__} must be sync def"
+
+    # 2. Verify verify_teacher_access and verify_teacher_class_access cache hits and invalidation
+    auth_calls = []
+    profile_calls = []
+    class_calls = []
+
+    class FakeTeacherDB:
+        class _Auth:
+            @staticmethod
+            def get_user(token):
+                auth_calls.append(token)
+                return SimpleNamespace(user=SimpleNamespace(id="teacher-cached"))
+
+        auth = _Auth()
+        postgrest = SimpleNamespace(auth=lambda _tok: None)
+
+        def table(self, name):
+            class _Q:
+                def select(self, *_a, **_kw): return self
+                def eq(self, *_a, **_kw): return self
+                def single(self): return self
+                def execute(self):
+                    if name == "profiles":
+                        profile_calls.append(name)
+                        return SimpleNamespace(data={"role": "teacher"})
+                    if name == "classes":
+                        class_calls.append(name)
+                        return SimpleNamespace(data=[{"id": "cls-cached"}])
+                    return SimpleNamespace(data=[])
+            return _Q()
+
+    fake_db = FakeTeacherDB()
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_KEY", "test-anon-key")
+    monkeypatch.setattr(main, "supabase_client", fake_db)
+    monkeypatch.setattr(main, "create_client", lambda _url, _key: fake_db)
+    monkeypatch.setattr(main, "get_scoped_supabase", main._DEFAULT_GET_SCOPED_SUPABASE)
+    with main._TEACHER_AUTH_CACHE_LOCK:
+        main._TEACHER_AUTH_CACHE.clear()
+    with main._TEACHER_CLASS_ACCESS_CACHE_LOCK:
+        main._TEACHER_CLASS_ACCESS_CACHE.clear()
+
+    tok = "Bearer header.eyJleHAiOjk5OTk5OTk5OTl9.sig"
+    a1 = main.verify_teacher_access(tok)
+    a2 = main.verify_teacher_access(tok)
+    assert a1["user"].id == "teacher-cached" and a2["user"].id == "teacher-cached"
+    assert a1["db"] is fake_db and a2["db"] is fake_db
+    assert len(auth_calls) == 1
+    assert len(profile_calls) == 1
+
+    # Class access check hits cache on second call and misses after invalidation
+    main.verify_teacher_class_access(fake_db, "cls-cached", "teacher-cached")
+    main.verify_teacher_class_access(fake_db, "cls-cached", "teacher-cached")
+    assert len(class_calls) == 1
+    main._invalidate_teacher_class_access_cache("teacher-cached", "cls-cached")
+    main.verify_teacher_class_access(fake_db, "cls-cached", "teacher-cached")
+    assert len(class_calls) == 2
+
+    with main._TEACHER_AUTH_CACHE_LOCK:
+        main._TEACHER_AUTH_CACHE.clear()
+    with main._TEACHER_CLASS_ACCESS_CACHE_LOCK:
+        main._TEACHER_CLASS_ACCESS_CACHE.clear()
+
+    # 3. Verify gradebook handles projected `auto_exempt` string without full `details` blob
+    class ProjectedGradebookDB:
+        def table(self, name):
+            class _Q:
+                def select(self, *_a, **_kw): return self
+                def eq(self, *_a, **_kw): return self
+                def in_(self, *_a, **_kw): return self
+                def order(self, *_a, **_kw): return self
+                def execute(self):
+                    if name == "enrollments":
+                        return SimpleNamespace(data=[{
+                            "student_id": "s1",
+                            "profiles": {"id": "s1", "full_name": "Ada", "email": "ada@example.edu"},
+                        }])
+                    if name == "assessments":
+                        return SimpleNamespace(data=[{
+                            "id": "a1", "title": "Corr", "type": "test_correction",
+                            "created_at": "2026-12-18T00:00:00Z", "parent_assessment_id": None, "config": {},
+                        }])
+                    if name == "assessment_submissions":
+                        return SimpleNamespace(data=[{
+                            "assessment_id": "a1", "student_id": "s1",
+                            "score": 100, "status": "completed", "auto_exempt": "true",
+                        }])
+                    return SimpleNamespace(data=[])
+            return _Q()
+
+    gb = gradebook_routes._gradebook_data(ProjectedGradebookDB(), "cls-1")
+    assert gb["grades"]["s1"]["a1"]["auto_exempt"] is True
+    assert gb["grades"]["s1"]["a1"]["score"] == 100.0
+
+    # 4. Verify teacher.js boots on DOMContentLoaded instead of window load
+    teacher_js = (ROOT / "app" / "static" / "teacher.js").read_text(encoding="utf-8")
+    assert "document.addEventListener('DOMContentLoaded', initTeacherAuth" in teacher_js
+    assert "window.addEventListener('load', initTeacherAuth)" not in teacher_js
+
+
+

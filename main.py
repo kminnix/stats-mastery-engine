@@ -172,6 +172,11 @@ _STUDENT_AUTH_CACHE_LOCK = threading.Lock()
 _STUDENT_AUTH_CACHE_TTL_SECONDS = 20.0
 _STUDENT_AUTH_CACHE_MAX_ENTRIES = 512
 
+_TEACHER_AUTH_CACHE: Dict[str, tuple[float, Any, Dict[str, Any]]] = {}
+_TEACHER_AUTH_CACHE_LOCK = threading.Lock()
+_TEACHER_CLASS_ACCESS_CACHE: Dict[tuple[str, str], float] = {}
+_TEACHER_CLASS_ACCESS_CACHE_LOCK = threading.Lock()
+
 
 def _decode_jwt_exp(token: str) -> Optional[float]:
     parts = token.split(".")
@@ -189,6 +194,33 @@ def _decode_jwt_exp(token: str) -> Optional[float]:
         return float(exp)
     return None
 
+
+def _can_use_auth_cache() -> bool:
+    return get_scoped_supabase is _DEFAULT_GET_SCOPED_SUPABASE and bool(SUPABASE_URL)
+
+
+def _warm_teacher_class_access_cache(teacher_id: str, class_ids: List[str]) -> None:
+    if not _can_use_auth_cache() or not teacher_id or not class_ids:
+        return
+    now_mono = time.monotonic()
+    expires_at = now_mono + _STUDENT_AUTH_CACHE_TTL_SECONDS
+    with _TEACHER_CLASS_ACCESS_CACHE_LOCK:
+        if len(_TEACHER_CLASS_ACCESS_CACHE) >= _STUDENT_AUTH_CACHE_MAX_ENTRIES:
+            expired = [k for k, exp_ts in _TEACHER_CLASS_ACCESS_CACHE.items() if exp_ts <= now_mono]
+            for k in expired:
+                _TEACHER_CLASS_ACCESS_CACHE.pop(k, None)
+            if len(_TEACHER_CLASS_ACCESS_CACHE) >= _STUDENT_AUTH_CACHE_MAX_ENTRIES:
+                _TEACHER_CLASS_ACCESS_CACHE.clear()
+        for cid in class_ids:
+            if cid:
+                _TEACHER_CLASS_ACCESS_CACHE[(str(teacher_id), str(cid))] = expires_at
+
+
+def _invalidate_teacher_class_access_cache(teacher_id: str, class_id: str) -> None:
+    with _TEACHER_CLASS_ACCESS_CACHE_LOCK:
+        _TEACHER_CLASS_ACCESS_CACHE.pop((str(teacher_id), str(class_id)), None)
+
+
 def verify_teacher_access(authorization: Optional[str] = None) -> Dict[str, Any]:
     """Require a valid Supabase user session with an approved teacher profile."""
     if not authorization or not authorization.startswith("Bearer "):
@@ -199,6 +231,18 @@ def verify_teacher_access(authorization: Optional[str] = None) -> Dict[str, Any]
         raise HTTPException(status_code=401, detail="Authentication required")
 
     db = get_scoped_supabase(authorization)
+    can_cache = _can_use_auth_cache()
+    cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest() if can_cache else ""
+    now_mono = time.monotonic()
+    if can_cache:
+        with _TEACHER_AUTH_CACHE_LOCK:
+            cached = _TEACHER_AUTH_CACHE.get(cache_key)
+            if cached is not None:
+                cached_until, cached_user, cached_profile = cached
+                if now_mono < cached_until:
+                    return {"user": cached_user, "profile": cached_profile, "db": db}
+                _TEACHER_AUTH_CACHE.pop(cache_key, None)
+
     try:
         user_res = db.auth.get_user(token)
     except Exception as exc:
@@ -223,10 +267,38 @@ def verify_teacher_access(authorization: Optional[str] = None) -> Dict[str, Any]
     if not profile or profile.get("role") != "teacher":
         raise HTTPException(status_code=403, detail="Forbidden: Teacher approval required")
 
-    return {"user": user, "profile": profile}
+    if can_cache:
+        ttl = _STUDENT_AUTH_CACHE_TTL_SECONDS
+        jwt_exp = _decode_jwt_exp(token)
+        if jwt_exp is not None:
+            ttl = min(ttl, max(0.0, jwt_exp - time.time()))
+        if ttl > 0.0:
+            with _TEACHER_AUTH_CACHE_LOCK:
+                if len(_TEACHER_AUTH_CACHE) >= _STUDENT_AUTH_CACHE_MAX_ENTRIES:
+                    expired_keys = [
+                        k for k, (exp_ts, _, _) in _TEACHER_AUTH_CACHE.items() if exp_ts <= now_mono
+                    ]
+                    for k in expired_keys:
+                        _TEACHER_AUTH_CACHE.pop(k, None)
+                    if len(_TEACHER_AUTH_CACHE) >= _STUDENT_AUTH_CACHE_MAX_ENTRIES:
+                        _TEACHER_AUTH_CACHE.clear()
+                _TEACHER_AUTH_CACHE[cache_key] = (now_mono + ttl, user, profile)
+
+    return {"user": user, "profile": profile, "db": db}
 
 def verify_teacher_class_access(db: Client, class_id: str, teacher_id: str) -> None:
     """Ensure a class belongs to the authenticated teacher."""
+    can_cache = _can_use_auth_cache()
+    key = (str(teacher_id), str(class_id))
+    now_mono = time.monotonic()
+    if can_cache:
+        with _TEACHER_CLASS_ACCESS_CACHE_LOCK:
+            cached_until = _TEACHER_CLASS_ACCESS_CACHE.get(key)
+            if cached_until is not None:
+                if now_mono < cached_until:
+                    return
+                _TEACHER_CLASS_ACCESS_CACHE.pop(key, None)
+
     result = (
         db.table("classes")
         .select("id")
@@ -236,6 +308,9 @@ def verify_teacher_class_access(db: Client, class_id: str, teacher_id: str) -> N
     )
     if not result.data:
         raise HTTPException(status_code=403, detail="Forbidden: Class access denied")
+
+    if can_cache:
+        _warm_teacher_class_access_cache(teacher_id, [class_id])
 
 
 def _verify_test_submission_lock(db: Client, user: Any, task: Dict[str, Any], assessment_id: str) -> None:
@@ -593,11 +668,11 @@ async def health_check():
 # --- ROSTER & CLASSROOM ENDPOINTS ---
 
 @app.post("/api/classes/create")
-async def create_class(payload: CreateClassPayload, authorization: Optional[str] = Header(None)):
+def create_class(payload: CreateClassPayload, authorization: Optional[str] = Header(None)):
     access = verify_teacher_access(authorization)
     if payload.teacher_id != access["user"].id:
         raise HTTPException(status_code=403, detail="Forbidden: Teacher ID mismatch")
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     code = generate_join_code()
 
     res = db.table("classes").insert({
@@ -608,7 +683,10 @@ async def create_class(payload: CreateClassPayload, authorization: Optional[str]
 
     if not res.data:
         raise HTTPException(status_code=400, detail="Could not create class")
-    return res.data[0]
+    created = res.data[0]
+    if created.get("id"):
+        _warm_teacher_class_access_cache(payload.teacher_id, [created["id"]])
+    return created
 
 def _is_missing_class_archive_column_error(exc: Exception) -> bool:
     msg = str(exc).lower()
@@ -685,7 +763,7 @@ def _set_class_archive_state(db: Client, class_id: str, teacher_id: str, archive
 
 
 @app.post("/api/classes/join")
-async def join_class(payload: JoinClassPayload, authorization: Optional[str] = Header(None)):
+def join_class(payload: JoinClassPayload, authorization: Optional[str] = Header(None)):
     db = get_scoped_supabase(authorization)
     clean_code = payload.join_code.strip().upper()
 
@@ -706,7 +784,7 @@ async def join_class(payload: JoinClassPayload, authorization: Optional[str] = H
     return {"message": f"Successfully enrolled in {class_data['name']}", "class_name": class_data["name"]}
 
 @app.get("/api/teacher/classes/{teacher_id}")
-async def list_teacher_classes(
+def list_teacher_classes(
     teacher_id: str,
     include_archived: bool = False,
     authorization: Optional[str] = Header(None),
@@ -714,21 +792,22 @@ async def list_teacher_classes(
     access = verify_teacher_access(authorization)
     if teacher_id != access["user"].id:
         raise HTTPException(status_code=403, detail="Forbidden: Teacher ID mismatch")
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     classes_res = db.table("classes").select("*").eq("teacher_id", teacher_id).order("created_at").execute()
     rows = [_normalize_class_row(row) for row in (classes_res.data or [])]
+    _warm_teacher_class_access_cache(teacher_id, [row["id"] for row in rows if row.get("id")])
     if not include_archived:
         rows = [row for row in rows if not row["is_archived"]]
     return rows
 
 @app.patch("/api/teacher/classes/{class_id}")
-async def rename_teacher_class(
+def rename_teacher_class(
     class_id: str,
     payload: RenameClassPayload,
     authorization: Optional[str] = Header(None)
 ):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
     name = payload.name.strip()
     if not name:
@@ -746,13 +825,13 @@ async def rename_teacher_class(
     return _normalize_class_row(result.data[0])
 
 @app.patch("/api/teacher/classes/{class_id}/settings")
-async def update_teacher_class_settings(
+def update_teacher_class_settings(
     class_id: str,
     payload: ClassSettingsPayload,
     authorization: Optional[str] = Header(None)
 ):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
     updates = {}
     if payload.default_notation is not None:
@@ -784,12 +863,12 @@ async def update_teacher_class_settings(
     return _normalize_class_row(result.data[0])
 
 @app.post("/api/teacher/classes/{class_id}/join-code")
-async def regenerate_teacher_class_join_code(
+def regenerate_teacher_class_join_code(
     class_id: str,
     authorization: Optional[str] = Header(None)
 ):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
     join_code = generate_join_code()
     result = (
@@ -804,44 +883,45 @@ async def regenerate_teacher_class_join_code(
     return {"join_code": result.data[0]["join_code"]}
 
 @app.patch("/api/teacher/classes/{class_id}/archive")
-async def archive_teacher_class(
+def archive_teacher_class(
     class_id: str,
     authorization: Optional[str] = Header(None),
 ):
     """Archives a class section so it leaves the active working list while remaining accessible later."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
     updated = _set_class_archive_state(db, class_id, access["user"].id, archived=True)
     return {"status": "archived", "is_archived": True, "archived_at": updated.get("archived_at"), "class": updated}
 
 
 @app.patch("/api/teacher/classes/{class_id}/restore")
-async def restore_teacher_class(
+def restore_teacher_class(
     class_id: str,
     authorization: Optional[str] = Header(None),
 ):
     """Unarchives a class section back into the teacher's active working classes."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
     updated = _set_class_archive_state(db, class_id, access["user"].id, archived=False)
     return {"status": "restored", "is_archived": False, "archived_at": None, "class": updated}
 
 
 @app.delete("/api/teacher/classes/{class_id}")
-async def delete_teacher_class(
+def delete_teacher_class(
     class_id: str,
     authorization: Optional[str] = Header(None)
 ):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
     db.table("classes").delete().eq("id", class_id).eq("teacher_id", access["user"].id).execute()
+    _invalidate_teacher_class_access_cache(access["user"].id, class_id)
     return {"status": "deleted"}
 
 @app.get("/api/teacher/classes/{teacher_id}/tasks")
-async def get_teacher_class_tasks(
+def get_teacher_class_tasks(
     teacher_id: str,
     class_id: Optional[str] = None,
     include_archived: bool = False,
@@ -851,7 +931,7 @@ async def get_teacher_class_tasks(
     access = verify_teacher_access(authorization)
     if teacher_id != access["user"].id:
         raise HTTPException(status_code=403, detail="Forbidden: Teacher ID mismatch")
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     classes_res = (
         db.table("classes")
         .select("*")
@@ -859,6 +939,7 @@ async def get_teacher_class_tasks(
         .execute()
     )
     all_classes = [_normalize_class_row(item) for item in (classes_res.data or [])]
+    _warm_teacher_class_access_cache(teacher_id, [item["id"] for item in all_classes if item.get("id")])
     all_ids = {item["id"] for item in all_classes}
     if class_id and class_id not in all_ids:
         raise HTTPException(status_code=403, detail="Forbidden: Class access denied")
@@ -898,9 +979,9 @@ async def get_teacher_class_tasks(
     return {"classes": teacher_classes, "tasks": tasks}
 
 @app.get("/api/teacher/roster/{class_id}")
-async def get_class_roster(class_id: str, authorization: Optional[str] = Header(None)):
+def get_class_roster(class_id: str, authorization: Optional[str] = Header(None)):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
 
     res = (
@@ -921,13 +1002,13 @@ async def get_class_roster(class_id: str, authorization: Optional[str] = Header(
     return roster
 
 @app.delete("/api/teacher/classes/{class_id}/students/{student_id}")
-async def remove_student_from_class(
+def remove_student_from_class(
     class_id: str,
     student_id: str,
     authorization: Optional[str] = Header(None)
 ):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
     db.table("enrollments").delete().eq("class_id", class_id).eq("student_id", student_id).execute()
     return {"status": "removed"}
@@ -989,10 +1070,10 @@ def _prepare_access_code(config: Dict[str, Any], assessment_type: str) -> Dict[s
 
 
 @app.post("/api/teacher/assessments/create")
-async def create_assessment(req: AssessmentCreateRequest, authorization: Optional[str] = Header(None)):
+def create_assessment(req: AssessmentCreateRequest, authorization: Optional[str] = Header(None)):
     """Creates a new assignment, test, or correction block for a section."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, req.class_id, access["user"].id)
     assessment_config = _prepare_correction_config(
         db, req.class_id, req.type, req.parent_assessment_id,
@@ -1020,9 +1101,9 @@ async def create_assessment(req: AssessmentCreateRequest, authorization: Optiona
     raise HTTPException(status_code=400, detail="Could not create assessment")
 
 @app.post("/api/teacher/assessments/{assessment_id}/corrections")
-async def create_test_corrections(assessment_id: str, authorization: Optional[str] = Header(None)):
+def create_test_corrections(assessment_id: str, authorization: Optional[str] = Header(None)):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     result = db.table("assessments").select("title, class_id, type, config").eq("id", assessment_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Assessment not found")
@@ -1089,13 +1170,13 @@ async def create_test_corrections(assessment_id: str, authorization: Optional[st
     return {"status": "ok", "correction_assessment": created.data[0]}
 
 @app.get("/api/teacher/classes/{class_id}/item-analysis")
-async def get_teacher_class_item_analysis(
+def get_teacher_class_item_analysis(
     class_id: str,
     authorization: Optional[str] = Header(None)
 ):
     """Aggregate topic scores and missed steps across active section assessments."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
 
     assessments_res = (
@@ -1111,7 +1192,7 @@ async def get_teacher_class_item_analysis(
 
     submissions_res = (
         db.table("assessment_submissions")
-        .select("assessment_id, details")
+        .select("assessment_id, question_breakdown:details->question_breakdown")
         .in_("assessment_id", assessment_ids)
         .execute()
     )
@@ -1119,8 +1200,10 @@ async def get_teacher_class_item_analysis(
     topic_totals: Dict[str, Dict[str, Any]] = {}
     step_totals: Dict[str, Dict[str, Any]] = {}
     for submission in (submissions_res.data or []):
-        details = submission.get("details")
-        breakdown = details.get("question_breakdown") if isinstance(details, dict) else None
+        breakdown = submission.get("question_breakdown")
+        if not isinstance(breakdown, list):
+            details = submission.get("details")
+            breakdown = details.get("question_breakdown") if isinstance(details, dict) else None
         if not isinstance(breakdown, list):
             continue
 
@@ -1247,14 +1330,14 @@ async def get_teacher_class_item_analysis(
 
 
 @app.get("/api/teacher/assessments/{class_id}")
-async def get_class_assessments(
+def get_class_assessments(
     class_id: str,
     include_archived: bool = False,
     authorization: Optional[str] = Header(None)
 ):
     """Retrieves all assessments and student submission counts for a section."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     verify_teacher_class_access(db, class_id, access["user"].id)
     
     try:
@@ -1288,9 +1371,9 @@ async def get_class_assessments(
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/api/teacher/assessments/{assessment_id}/details")
-async def get_assessment_details(assessment_id: str, authorization: Optional[str] = Header(None)):
+def get_assessment_details(assessment_id: str, authorization: Optional[str] = Header(None)):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     res = db.table("assessments").select("*").eq("id", assessment_id).execute()
     if not res.data:
         raise HTTPException(status_code=404, detail="Assessment not found")
@@ -1299,9 +1382,9 @@ async def get_assessment_details(assessment_id: str, authorization: Optional[str
     return {**res.data[0], "section_id": res.data[0]["class_id"], "submission_count": len(submission_res.data or [])}
 
 @app.put("/api/teacher/assessments/{assessment_id}")
-async def update_assessment(assessment_id: str, req: AssessmentUpdateRequest, authorization: Optional[str] = Header(None)):
+def update_assessment(assessment_id: str, req: AssessmentUpdateRequest, authorization: Optional[str] = Header(None)):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     existing = db.table("assessments").select("*").eq("id", assessment_id).execute()
     if not existing.data:
         raise HTTPException(status_code=404, detail="Assessment not found")
@@ -1349,9 +1432,9 @@ async def update_assessment(assessment_id: str, req: AssessmentUpdateRequest, au
     return {"status": "success", "assessment": updated}
 
 @app.patch("/api/teacher/assessments/{assessment_id}/archive")
-async def archive_assessment(assessment_id: str, authorization: Optional[str] = Header(None)):
+def archive_assessment(assessment_id: str, authorization: Optional[str] = Header(None)):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     assessment_res = (
         db.table("assessments")
         .select("id, class_id")
@@ -1376,9 +1459,9 @@ async def archive_assessment(assessment_id: str, authorization: Optional[str] = 
     return {"status": "archived"}
 
 @app.patch("/api/teacher/assessments/{assessment_id}/restore")
-async def restore_assessment(assessment_id: str, authorization: Optional[str] = Header(None)):
+def restore_assessment(assessment_id: str, authorization: Optional[str] = Header(None)):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     assessment_res = (
         db.table("assessments")
         .select("id, class_id")
@@ -1407,7 +1490,7 @@ async def restore_assessment(assessment_id: str, authorization: Optional[str] = 
 def get_assessment_submissions(assessment_id: str, authorization: Optional[str] = Header(None)):
     """Fetches all student submissions, scores, and names for a specific assessment."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     assessment_res = (
         db.table("assessments")
         .select("class_id")
@@ -3360,7 +3443,7 @@ def _verify_teacher_assessment_access(db: Client, teacher_id: str, assessment_id
 def get_teacher_assessment_in_progress(assessment_id: str, authorization: Optional[str] = Header(None)):
     """Returns in-progress student drafts and per-question statuses for live teacher intervention."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     default_notation = _get_class_default_notation(db, task.get("class_id"))
@@ -3451,7 +3534,7 @@ def teacher_reset_student_question(
 ):
     """Resets a single question for an in-progress student and locks a fresh replacement problem."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     default_notation = _get_class_default_notation(db, task.get("class_id"))
@@ -3591,7 +3674,7 @@ def teacher_grant_extra_attempt(
 ):
     """Grants extra attempt(s) on a specific question without changing the locked problem or losing earned credit."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     default_notation = _get_class_default_notation(db, task.get("class_id"))
@@ -3724,7 +3807,7 @@ def teacher_grant_extra_time(
 ):
     """Grants additional minutes to a specific in-progress student on a timed Assessment (e.g., IEP/504 accommodations)."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
     if task.get("type") != "test" or not (task.get("config") or {}).get("time_limit_minutes"):
         raise HTTPException(status_code=400, detail="This assessment does not have a time limit configured.")
@@ -3776,7 +3859,7 @@ def get_teacher_student_question_preview(
 ):
     """Returns the exact locked/submitted problem prompt, table/visuals, student answers, and teacher key."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     default_notation = _get_class_default_notation(db, task.get("class_id"))
@@ -3975,7 +4058,7 @@ def teacher_override_live_step(
 ):
     """Toggles earned credit for a single step or whole question in an active student draft."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
     current_reset_version = (task.get("config") or {}).get("_submission_reset_version")
     default_notation = _get_class_default_notation(db, task.get("class_id"))
@@ -4226,7 +4309,7 @@ def teacher_override_submission(
 ):
     """Overrides a step or whole-question grade on an already-submitted assessment and recalculates score/corrections."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
     default_notation = _get_class_default_notation(db, task.get("class_id"))
 
@@ -4491,7 +4574,7 @@ def teacher_reopen_student_assessment(
 ):
     """Deletes a single student's submission (and any stale draft) so that student can retake the assessment."""
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
 
     sub_res = (
@@ -4537,7 +4620,7 @@ def teacher_reset_student_assessment_attempt(
     authorization: Optional[str] = Header(None),
 ):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
     if task.get("type") != "test":
         raise HTTPException(status_code=400, detail="Student attempt reset is available for tests only.")
@@ -4562,7 +4645,7 @@ def teacher_regenerate_student_unanswered_questions(
     authorization: Optional[str] = Header(None),
 ):
     access = verify_teacher_access(authorization)
-    db = get_scoped_supabase(authorization)
+    db = access.get("db") or get_scoped_supabase(authorization)
     task = _verify_teacher_assessment_access(db, access["user"].id, assessment_id)
     if task.get("type") != "test":
         raise HTTPException(status_code=400, detail="Question regeneration is available for tests only.")

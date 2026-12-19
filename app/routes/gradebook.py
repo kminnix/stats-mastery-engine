@@ -63,7 +63,7 @@ def _gradebook_data(db: Client, class_id: str) -> Dict[str, Any]:
     if student_ids and assessment_ids:
         sub_res = (
             db.table("assessment_submissions")
-            .select("assessment_id, student_id, score, status, details")
+            .select("assessment_id, student_id, score, status, auto_exempt:details->>auto_exempt")
             .in_("assessment_id", assessment_ids)
             .in_("student_id", student_ids)
             .execute()
@@ -78,11 +78,17 @@ def _gradebook_data(db: Client, class_id: str) -> Dict[str, Any]:
                     raise HTTPException(status_code=500, detail="A gradebook score is invalid.") from exc
                 if not math.isfinite(score) or not 0 <= score <= 100:
                     raise HTTPException(status_code=500, detail="A gradebook score is outside 0–100.")
+            raw_auto_exempt = submission.get("auto_exempt")
+            is_auto_exempt = (
+                raw_auto_exempt is True
+                or str(raw_auto_exempt).lower() == "true"
+                or (isinstance(submission.get("details"), dict) and submission["details"].get("auto_exempt") is True)
+            )
             grades.setdefault(submission["student_id"], {})[submission["assessment_id"]] = {
                 "score": score,
                 "status": status,
                 "in_progress": False,
-                "auto_exempt": isinstance(submission.get("details"), dict) and submission["details"].get("auto_exempt") is True,
+                "auto_exempt": is_auto_exempt,
             }
 
         # Merge live in-progress drafts so teachers see real-time assignment scores & test status
@@ -160,18 +166,18 @@ def _gradebook_data(db: Client, class_id: str) -> Dict[str, Any]:
 
 
 @router.get("/api/teacher/gradebook/{class_id}")
-async def get_class_gradebook(class_id: str, authorization: Optional[str] = Header(None)):
+def get_class_gradebook(class_id: str, authorization: Optional[str] = Header(None)):
     """Fetches all enrolled students, section assessments, and effective scores."""
     access = _main().verify_teacher_access(authorization)
-    db = _main().get_scoped_supabase(authorization)
+    db = access.get("db") or _main().get_scoped_supabase(authorization)
     _main().verify_teacher_class_access(db, class_id, access["user"].id)
     return _gradebook_data(db, class_id)
 
 @router.get("/api/teacher/gradebook/{class_id}/export-csv")
-async def export_gradebook_csv(class_id: str, authorization: Optional[str] = Header(None)):
+def export_gradebook_csv(class_id: str, authorization: Optional[str] = Header(None)):
     """Exports enrolled students' active assessment scores as a CSV gradebook."""
     access = _main().verify_teacher_access(authorization)
-    db = _main().get_scoped_supabase(authorization)
+    db = access.get("db") or _main().get_scoped_supabase(authorization)
     _main().verify_teacher_class_access(db, class_id, access["user"].id)
 
     data = _gradebook_data(db, class_id)
@@ -298,9 +304,9 @@ def _canvas_match_suggestions(items: List[Dict[str, Any]], candidates: List[Dict
 
 
 @router.post("/api/teacher/gradebook/{class_id}/canvas-preview")
-async def preview_canvas_gradebook(class_id: str, req: CanvasGradebookRequest, authorization: Optional[str] = Header(None)):
+def preview_canvas_gradebook(class_id: str, req: CanvasGradebookRequest, authorization: Optional[str] = Header(None)):
     access = _main().verify_teacher_access(authorization)
-    db = _main().get_scoped_supabase(authorization)
+    db = access.get("db") or _main().get_scoped_supabase(authorization)
     _main().verify_teacher_class_access(db, class_id, access["user"].id)
     gradebook = _gradebook_data(db, class_id)
     template = _parse_canvas_template(req.canvas_csv)
@@ -317,9 +323,9 @@ async def preview_canvas_gradebook(class_id: str, req: CanvasGradebookRequest, a
 
 
 @router.post("/api/teacher/gradebook/{class_id}/export-canvas")
-async def export_canvas_gradebook(class_id: str, req: CanvasGradebookRequest, authorization: Optional[str] = Header(None)):
+def export_canvas_gradebook(class_id: str, req: CanvasGradebookRequest, authorization: Optional[str] = Header(None)):
     access = _main().verify_teacher_access(authorization)
-    db = _main().get_scoped_supabase(authorization)
+    db = access.get("db") or _main().get_scoped_supabase(authorization)
     _main().verify_teacher_class_access(db, class_id, access["user"].id)
     gradebook = _gradebook_data(db, class_id)
     template = _parse_canvas_template(req.canvas_csv)

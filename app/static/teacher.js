@@ -439,8 +439,8 @@ async function handleSession(session, event = '') {
         statusEl.innerText = `Signed in as ${name}`;
         content.style.display = "block";
         unauth.style.display = "none";
-        await loadTeacherClasses();
         refreshReportsBadge();
+        await loadTeacherClasses();
     } else {
         content.style.display = "none";
         window.location.replace('/');
@@ -3559,7 +3559,11 @@ async function promptCreateClass() {
     }
 }
 
-window.addEventListener('load', initTeacherAuth);
+if (document.readyState === 'complete') {
+    initTeacherAuth();
+} else {
+    document.addEventListener('DOMContentLoaded', initTeacherAuth, { once: true });
+}
 window.addEventListener('pageshow', event => {
     if (event.persisted && currentUser) {
         invalidateTeacherCache('roster', 'assessments', 'gradebook');

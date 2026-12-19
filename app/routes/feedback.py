@@ -280,7 +280,7 @@ def _resolve_student_teacher(db: Client, student_id: str, preferred_class_id: Op
     return chosen["teacher_id"], chosen["id"]
 
 @router.post("/api/feedback")
-async def submit_feedback(payload: FeedbackPayload, request: Request, authorization: Optional[str] = Header(None)):
+def submit_feedback(payload: FeedbackPayload, request: Request, authorization: Optional[str] = Header(None)):
     if payload.website:
         return {"ok": True}  # honeypot tripped: pretend success, store nothing
 
@@ -370,7 +370,7 @@ def _feedback_summary(row: Dict[str, Any], include_screenshot: bool = False) -> 
     return item
 
 @router.get("/api/teacher/feedback")
-async def list_teacher_feedback(status: str = "pending_teacher", authorization: Optional[str] = Header(None)):
+def list_teacher_feedback(status: str = "pending_teacher", authorization: Optional[str] = Header(None)):
     access = _main().verify_teacher_access(authorization)
     db = _main().get_service_supabase()
     query = db.table("feedback_reports").select(FEEDBACK_LIST_COLUMNS).eq("teacher_id", access["user"].id)
@@ -390,7 +390,7 @@ def _get_teacher_feedback_row(db: Client, report_id: str, teacher_id: str) -> Di
     return rows[0]
 
 @router.get("/api/teacher/feedback/{report_id}")
-async def get_teacher_feedback(report_id: str, authorization: Optional[str] = Header(None)):
+def get_teacher_feedback(report_id: str, authorization: Optional[str] = Header(None)):
     access = _main().verify_teacher_access(authorization)
     row = _get_teacher_feedback_row(_main().get_service_supabase(), report_id, access["user"].id)
     return _feedback_summary(row, include_screenshot=True)
@@ -415,16 +415,16 @@ def _teacher_feedback_transition(report_id: str, new_status: str, payload: Teach
     return {"ok": True, "status": new_status}
 
 @router.post("/api/teacher/feedback/{report_id}/resolve")
-async def resolve_teacher_feedback(report_id: str, payload: TeacherFeedbackActionPayload, authorization: Optional[str] = Header(None)):
+def resolve_teacher_feedback(report_id: str, payload: TeacherFeedbackActionPayload, authorization: Optional[str] = Header(None)):
     return _teacher_feedback_transition(report_id, "teacher_resolved", payload, authorization)
 
 @router.post("/api/teacher/feedback/{report_id}/escalate")
-async def escalate_teacher_feedback(report_id: str, payload: TeacherFeedbackActionPayload, authorization: Optional[str] = Header(None)):
+def escalate_teacher_feedback(report_id: str, payload: TeacherFeedbackActionPayload, authorization: Optional[str] = Header(None)):
     return _teacher_feedback_transition(report_id, "escalated", payload, authorization)
 
 
 @router.post("/api/teacher/feedback/{report_id}/reply")
-async def reply_to_frq_review(
+def reply_to_frq_review(
     report_id: str,
     payload: TeacherFrqReviewReplyPayload,
     authorization: Optional[str] = Header(None),
@@ -475,12 +475,12 @@ async def reply_to_frq_review(
 
 
 @router.get("/api/admin/check")
-async def admin_check(authorization: Optional[str] = Header(None)):
+def admin_check(authorization: Optional[str] = Header(None)):
     _main().verify_creator_access(authorization)
     return {"is_creator": True}
 
 @router.get("/api/admin/overview")
-async def admin_overview(authorization: Optional[str] = Header(None)):
+def admin_overview(authorization: Optional[str] = Header(None)):
     _main().verify_creator_access(authorization)
     overview: Dict[str, Any] = {
         "has_supabase_url": bool(_main().SUPABASE_URL),
@@ -520,7 +520,7 @@ async def admin_overview(authorization: Optional[str] = Header(None)):
     return overview
 
 @router.get("/api/admin/feedback")
-async def list_admin_feedback(
+def list_admin_feedback(
     status: str = "active",
     priority: Optional[str] = None,
     source_role: Optional[str] = None,
@@ -559,7 +559,7 @@ async def list_admin_feedback(
     return {"reports": reports, "topics": sorted(topic_counts)}
 
 @router.get("/api/admin/feedback/{report_id}")
-async def get_admin_feedback(report_id: str, authorization: Optional[str] = Header(None)):
+def get_admin_feedback(report_id: str, authorization: Optional[str] = Header(None)):
     _main().verify_creator_access(authorization)
     rows = _main().get_service_supabase().table("feedback_reports").select(FEEDBACK_DETAIL_COLUMNS).eq("id", report_id).execute().data or []
     if not rows:
@@ -567,7 +567,7 @@ async def get_admin_feedback(report_id: str, authorization: Optional[str] = Head
     return _feedback_summary(rows[0], include_screenshot=True)
 
 @router.patch("/api/admin/feedback/{report_id}")
-async def update_admin_feedback(report_id: str, payload: AdminFeedbackUpdatePayload, authorization: Optional[str] = Header(None)):
+def update_admin_feedback(report_id: str, payload: AdminFeedbackUpdatePayload, authorization: Optional[str] = Header(None)):
     _main().verify_creator_access(authorization)
     update: Dict[str, Any] = {"updated_at": datetime.now(timezone.utc).isoformat()}
     if payload.status is not None:
