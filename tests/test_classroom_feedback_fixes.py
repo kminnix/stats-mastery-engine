@@ -1966,6 +1966,319 @@ assert.deepEqual(
     assert res.returncode == 0, f"Node UI test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
 
 
+def test_teacher_check_preview_interactive_grading_across_modes(monkeypatch):
+    from fastapi import HTTPException
+    from app.engine.assessment_grading import get_step_input_definitions, is_select_definition
+
+    assert not inspect.iscoroutinefunction(main.check_teacher_preview_answer)
+
+    client = TestClient(main.app)
+
+    def deny(_auth):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    monkeypatch.setattr(main, "verify_teacher_access", deny)
+    assert client.post(
+        "/api/teacher/check-preview",
+        json={"mode": "single", "problem": {"expected_answers": [1.0]}, "user_answer": "1"},
+    ).status_code == 401
+
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": SimpleNamespace(id="t1")})
+    headers = {"Authorization": "Bearer tok"}
+
+    preview_res = client.get("/api/teacher/preview-problem?topic=ci_prop_z&reading_difficulty=standard", headers=headers)
+    assert preview_res.status_code == 200, preview_res.text
+    preview_data = preview_res.json()
+    assert isinstance(preview_data.get("problem"), dict)
+    problem = preview_data["problem"]
+
+    # Find a multi-input step containing at least one numeric field
+    step_idx = None
+    defs = []
+    for idx, step in enumerate(problem.get("steps") or []):
+        cand = get_step_input_definitions(problem, step)
+        if len(cand) >= 2 and any(not is_select_definition(d) for d in cand):
+            step_idx, defs = idx, cand
+            break
+    assert step_idx is not None, "Expected ci_prop_z to expose a multi-field step with numeric input"
+
+    def correct_value(d):
+        raw = d.get("expected")
+        first = raw[0] if isinstance(raw, list) and raw else raw
+        return str(first)
+
+    correct_answers = [correct_value(d) for d in defs]
+    numeric_idx = next(i for i, d in enumerate(defs) if not is_select_definition(d))
+    num_val = float(correct_answers[numeric_idx])
+    expr_answers = list(correct_answers)
+    expr_answers[numeric_idx] = f"sqrt(({num_val})^2)" if num_val >= 0 else f"({num_val}*2)/2"
+
+    all_ok = client.post(
+        "/api/teacher/check-preview",
+        headers=headers,
+        json={"mode": "step", "problem": problem, "step_index": step_idx, "answers": expr_answers},
+    )
+    assert all_ok.status_code == 200, all_ok.text
+    ok_body = all_ok.json()
+    assert ok_body["correct"] is True
+    assert all(item["correct"] is True for item in ok_body["field_results"])
+    assert ok_body["field_results"][numeric_idx]["evaluated"] is not None
+
+    partial_answers = list(correct_answers)
+    partial_answers[numeric_idx] = str(num_val + 999)
+    partial_res = client.post(
+        "/api/teacher/check-preview",
+        headers=headers,
+        json={"mode": "step", "problem": problem, "step_index": step_idx, "answers": partial_answers},
+    )
+    assert partial_res.status_code == 200, partial_res.text
+    partial_body = partial_res.json()
+    assert partial_body["correct"] is False
+    assert partial_body["field_results"][numeric_idx]["correct"] is False
+    assert any(item["correct"] is True for i, item in enumerate(partial_body["field_results"]) if i != numeric_idx)
+
+    bad_expr_answers = list(correct_answers)
+    bad_expr_answers[numeric_idx] = "abc"
+    bad_res = client.post(
+        "/api/teacher/check-preview",
+        headers=headers,
+        json={"mode": "step", "problem": problem, "step_index": step_idx, "answers": bad_expr_answers},
+    )
+    assert bad_res.status_code == 200, bad_res.text
+    bad_body = bad_res.json()
+    assert bad_body["correct"] is False
+    assert bad_body["invalid_expression"] is True
+    assert bad_body["invalid_index"] == numeric_idx
+
+    # Single mode on left_tail
+    single_prev = client.get("/api/teacher/preview-problem?topic=left_tail&reading_difficulty=standard", headers=headers)
+    assert single_prev.status_code == 200, single_prev.text
+    single_prob = single_prev.json()["problem"]
+    expected_single = float((single_prob.get("expected_answers") or single_prob.get("expected"))[0])
+    s_ok = client.post(
+        "/api/teacher/check-preview",
+        headers=headers,
+        json={"mode": "single", "problem": single_prob, "user_answer": f"({expected_single}*4)/4"},
+    )
+    assert s_ok.status_code == 200, s_ok.text
+    assert s_ok.json()["correct"] is True
+    assert s_ok.json()["evaluated"] == pytest.approx(round(expected_single, 4), abs=1e-4)
+
+    s_wrong = client.post(
+        "/api/teacher/check-preview",
+        headers=headers,
+        json={"mode": "single", "problem": single_prob, "user_answer": str(expected_single + 0.5)},
+    )
+    assert s_wrong.status_code == 200, s_wrong.text
+    assert s_wrong.json()["correct"] is False
+
+    # Full FRQ mode on frq_ht_prop_1samp
+    frq_prev = client.get("/api/teacher/preview-problem?topic=frq_ht_prop_1samp&reading_difficulty=standard", headers=headers)
+    assert frq_prev.status_code == 200, frq_prev.text
+    frq_json = frq_prev.json()
+    frq_prob = frq_json["problem"]
+    exemplar = frq_json["exemplar"]
+    combined = "\n\n".join(exemplar[k] for k in ("state", "plan", "do", "conclude") if exemplar.get(k))
+    frq_ok = client.post(
+        "/api/teacher/check-preview",
+        headers=headers,
+        json={"mode": "full_frq", "problem": frq_prob, "response_text": combined, "reading_difficulty": "standard"},
+    )
+    assert frq_ok.status_code == 200, frq_ok.text
+    frq_ok_body = frq_ok.json()
+    assert frq_ok_body["correct"] is True
+    assert frq_ok_body["frq_result"]["score_code"] == "E"
+
+    frq_bad = client.post(
+        "/api/teacher/check-preview",
+        headers=headers,
+        json={"mode": "full_frq", "problem": frq_prob, "response_text": "p is probably different.", "reading_difficulty": "standard"},
+    )
+    assert frq_bad.status_code == 200, frq_bad.text
+    frq_bad_body = frq_bad.json()
+    assert frq_bad_body["correct"] is False
+    assert isinstance(frq_bad_body["frq_result"].get("sections"), dict) and frq_bad_body["frq_result"]["sections"]
+
+
+def test_interactive_question_preview_dom_and_key_toggle():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for interactive Question Preview DOM test")
+
+    builder_html = (ROOT / "app" / "templates" / "create_assessment.html").read_text(encoding="utf-8")
+    builder_js = (ROOT / "app" / "static" / "create_assessment.js").read_text(encoding="utf-8")
+
+    assert 'id="question-preview-reset-btn"' in builder_html
+    assert "↺ Clear Inputs" in builder_html
+    assert 'id="question-preview-key-btn" class="btn-subtle" aria-pressed="false">🔑 Show Answer Key</button>' in builder_html
+
+    start = builder_js.index("function buildPreviewVennSvg(")
+    end = builder_js.index("window.addEventListener('load',", start)
+    preview_code = builder_js[start:end]
+
+    script = (
+        "const assert = require('assert');\n"
+        "class FakeClassList {\n"
+        "    constructor(el) { this._el = el; this._set = new Set(); }\n"
+        "    _sync(str) { this._set = new Set(String(str || '').split(/\\s+/).filter(Boolean)); }\n"
+        "    add(...ns) { ns.forEach(n => n && this._set.add(n)); this._el._className = [...this._set].join(' '); }\n"
+        "    remove(...ns) { ns.forEach(n => this._set.delete(n)); this._el._className = [...this._set].join(' '); }\n"
+        "    contains(n) { return this._set.has(n); }\n"
+        "}\n"
+        "function matchesSel(node, sel) {\n"
+        "    if (sel.startsWith('.')) return Boolean(node.classList && node.classList.contains(sel.slice(1)));\n"
+        "    if (sel === '[data-qprev-answer-key=\"true\"]') return node.getAttribute && node.getAttribute('data-qprev-answer-key') === 'true';\n"
+        "    if (sel === '[data-venn-value]') return node.getAttribute && node.getAttribute('data-venn-value') !== null;\n"
+        "    const vm = sel.match(/^\\[data-venn-value=\"([^\"]+)\"\\]$/);\n"
+        "    if (vm) return node.getAttribute && node.getAttribute('data-venn-value') === vm[1];\n"
+        "    return node.tagName === sel.toUpperCase();\n"
+        "}\n"
+        "class FakeEl {\n"
+        "    constructor(tag, id = '') {\n"
+        "        this.tagName = String(tag).toUpperCase();\n"
+        "        this.id = id; this.value = ''; this.hidden = false; this.disabled = false;\n"
+        "        this.style = {}; this.dataset = {}; this.attrs = {}; this._className = '';\n"
+        "        this.classList = new FakeClassList(this); this.children = []; this.parentNode = null;\n"
+        "        this.listeners = {}; this.innerHTML = ''; this._text = '';\n"
+        "    }\n"
+        "    get className() { return this._className; }\n"
+        "    set className(v) { this._className = String(v || ''); this.classList._sync(this._className); }\n"
+        "    get textContent() {\n"
+        "        if (this.children.length) return this.children.map(c => typeof c === 'string' ? c : c.textContent).join('');\n"
+        "        return this._text;\n"
+        "    }\n"
+        "    set textContent(v) { this._text = String(v ?? ''); this.children = []; }\n"
+        "    setAttribute(k, v) { this.attrs[k] = String(v); }\n"
+        "    getAttribute(k) { return this.attrs[k] ?? null; }\n"
+        "    removeAttribute(k) { delete this.attrs[k]; }\n"
+        "    appendChild(c) {\n"
+        "        const node = typeof c === 'string' ? { tagName: '#TEXT', textContent: c, classList: { contains: () => false }, getAttribute: () => null, children: [] } : c;\n"
+        "        if (node.parentNode && node.remove) node.remove();\n"
+        "        node.parentNode = this; this.children.push(node); return node;\n"
+        "    }\n"
+        "    append(...cs) { cs.forEach(c => this.appendChild(c)); }\n"
+        "    replaceChildren(...cs) { this.children = []; cs.forEach(c => this.appendChild(c)); }\n"
+        "    remove() {\n"
+        "        if (!this.parentNode) return;\n"
+        "        const i = this.parentNode.children.indexOf(this);\n"
+        "        if (i >= 0) this.parentNode.children.splice(i, 1);\n"
+        "        this.parentNode = null;\n"
+        "    }\n"
+        "    addEventListener(k, fn) { this.listeners[k] = fn; }\n"
+        "    querySelectorAll(sel) {\n"
+        "        const parts = sel.split(',').map(s => s.trim());\n"
+        "        const out = [];\n"
+        "        const walk = n => {\n"
+        "            for (const c of (n.children || [])) {\n"
+        "                if (parts.some(p => matchesSel(c, p))) out.push(c);\n"
+        "                walk(c);\n"
+        "            }\n"
+        "        };\n"
+        "        walk(this); return out;\n"
+        "    }\n"
+        "    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }\n"
+        "}\n"
+        "const dom = new Map();\n"
+        "const reg = (tag, id) => { const el = new FakeEl(tag, id); dom.set(id, el); return el; };\n"
+        "const body = reg('div', 'question-preview-body');\n"
+        "const keyBtn = reg('button', 'question-preview-key-btn');\n"
+        "const document = {\n"
+        "    getElementById: id => dom.get(id) || null,\n"
+        "    createElement: tag => new FakeEl(tag),\n"
+        "    createElementNS: (_ns, tag) => new FakeEl(tag),\n"
+        "    createTextNode: txt => String(txt),\n"
+        "};\n"
+        f"const previewCode = {json.dumps(preview_code)};\n"
+        "const api = new Function('document', 'triggerKaTeX', 'getAuthHeaders', 'fetch',\n"
+        "    'let activePreviewState = { skill: { id: \"demo\", title: \"Demo\" }, variants: [], activeVariant: { difficulty: \"standard\", label: \"Compute\", topicId: \"demo\" }, showAnswerKey: false, notation: \"ab\", requestVersion: 0, lastData: null };\\n' +\n"
+        "    previewCode +\n"
+        "    '\\nreturn { renderSkillPreviewPayload, syncPreviewAnswerKeyVisibility, resetPreviewInputs, setShowKey: v => { activePreviewState.showAnswerKey = v; } };'\n"
+        ")(document, () => {}, () => ({}), async () => ({ ok: true, json: async () => ({}) }));\n"
+        "\n"
+        "// 1. Multi-step cloze + Venn payload\n"
+        "api.renderSkillPreviewPayload({\n"
+        "    topic: 'venn_prob',\n"
+        "    prompt: '<p>Find Venn probabilities.</p>',\n"
+        "    venn_diagram: { label_a: 'Cats', label_b: 'Dogs' },\n"
+        "    steps: [\n"
+        "        { step_num: 1, label: 'Decision', expected: ['Reject'] },\n"
+        "        { step_num: 2, label: 'Regions', expected: ['0.2', '0.3', '0.1', '0.4'] },\n"
+        "    ],\n"
+        "    solution: '<p>Worked steps</p>',\n"
+        "    problem: {\n"
+        "        steps: [\n"
+        "            { input_type: 'cloze', parts: ['We ', { component: 'dec' }, ' H0.'], components: [{ id: 'dec', type: 'select', options: [{ value: 'Reject', label: 'Reject' }, { value: 'Fail', label: 'Fail to reject' }], expected: ['Reject'] }] },\n"
+        "            { venn_regions: true, input_type: 'compound', inputs: [\n"
+        "                { id: 'r1', venn_region: 'p_a_only', expected: [0.2] },\n"
+        "                { id: 'r2', venn_region: 'p_both', expected: [0.3] },\n"
+        "                { id: 'r3', venn_region: 'p_b_only', expected: [0.1] },\n"
+        "                { id: 'r4', venn_region: 'p_neither', expected: [0.4] },\n"
+        "            ] },\n"
+        "        ],\n"
+        "    },\n"
+        "});\n"
+        "const selects = body.querySelectorAll('select');\n"
+        "const inputs = body.querySelectorAll('input');\n"
+        "const checkBtns = body.querySelectorAll('.qprev-check-btn');\n"
+        "assert.equal(selects.length, 1);\n"
+        "assert.equal(inputs.length, 4);\n"
+        "assert.equal(checkBtns.length, 2);\n"
+        "assert.equal(checkBtns[0].textContent, 'Check Step');\n"
+        "const keys = body.querySelectorAll('[data-qprev-answer-key=\"true\"]');\n"
+        "assert.equal(keys.length, 3);\n"
+        "assert(keys.every(k => k.hidden === true), 'Keys must default hidden');\n"
+        "\n"
+        "selects[0].value = 'Reject';\n"
+        "inputs[0].value = '0.2';\n"
+        "inputs[0].listeners.input();\n"
+        "assert.equal(body.querySelector('[data-venn-value=\"p_a_only\"]').textContent, '0.2');\n"
+        "api.setShowKey(true);\n"
+        "api.syncPreviewAnswerKeyVisibility();\n"
+        "assert(keys.every(k => k.hidden === false), 'Keys reveal in place');\n"
+        "assert.equal(keyBtn.getAttribute('aria-pressed'), 'true');\n"
+        "assert.equal(selects[0].value, 'Reject', 'Select value preserved when revealing key');\n"
+        "assert.equal(inputs[0].value, '0.2', 'Input value preserved when revealing key');\n"
+        "api.resetPreviewInputs();\n"
+        "assert.equal(selects[0].value, '');\n"
+        "assert.equal(inputs[0].value, '');\n"
+        "assert.equal(body.querySelector('[data-venn-value=\"p_a_only\"]').textContent, '');\n"
+        "\n"
+        "// 2. Single-answer payload\n"
+        "api.setShowKey(false);\n"
+        "api.renderSkillPreviewPayload({\n"
+        "    topic: 'left_tail', prompt: '<p>Find area.</p>', input_label: 'Area',\n"
+        "    expected_answer: '0.1587', problem: { input_type: 'math', expected_answers: [0.1587] },\n"
+        "});\n"
+        "assert.equal(body.querySelectorAll('input').length, 1);\n"
+        "assert.equal(body.querySelectorAll('.qprev-check-btn')[0].textContent, 'Check Answer');\n"
+        "assert.equal(body.querySelectorAll('.qprev-math-btn').length, 3);\n"
+        "assert.equal(body.querySelector('[data-qprev-answer-key=\"true\"]').hidden, true);\n"
+        "\n"
+        "// 3. Full FRQ payload\n"
+        "api.renderSkillPreviewPayload({\n"
+        "    topic: 'frq_ht_prop_1samp', problem_mode: 'full_frq', prompt: '<p>Test p.</p>',\n"
+        "    exemplar: { state: 'S', plan: 'P', do: 'D', conclude: 'C' },\n"
+        "    problem: { type: 'frq_ht_prop_1samp', data: { is_test: true } },\n"
+        "});\n"
+        "const ta = body.querySelector('textarea');\n"
+        "assert(ta, 'FRQ textarea must render');\n"
+        "assert.equal(body.querySelectorAll('.qprev-check-btn')[0].textContent, 'Grade Free Response');\n"
+        "assert(body.querySelectorAll('.qprev-symbol-pill').length >= 10);\n"
+        "assert.equal(body.querySelector('[data-qprev-answer-key=\"true\"]').hidden, true);\n"
+        "ta.value = 'phat = 0.5 and h0: p = 0.4';\n"
+        "ta.listeners.input();\n"
+        "assert(ta.value.includes('p̂') && ta.value.includes('H₀'), 'FRQ shorthand converts');\n"
+        "api.setShowKey(true);\n"
+        "api.syncPreviewAnswerKeyVisibility();\n"
+        "assert.equal(body.querySelector('[data-qprev-answer-key=\"true\"]').hidden, false);\n"
+        "assert(ta.value.includes('p̂'), 'FRQ text survives toggling exemplar key');\n"
+        "api.resetPreviewInputs();\n"
+        "assert.equal(ta.value, '');\n"
+    )
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"Interactive preview DOM test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+
+
 
 
 

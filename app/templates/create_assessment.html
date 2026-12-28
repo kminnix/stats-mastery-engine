@@ -440,6 +440,251 @@
             font-size: 0.95rem;
         }
         .qprev-status.is-error { color: #b91c1c; }
+        .qprev-prompt-card .probability-tree-builder:empty { display: none; }
+        .qprev-step-card.is-correct {
+            border-color: #0f766e;
+            border-left: 4px solid #0f766e;
+            background: #f0fdfa;
+        }
+        .qprev-step-card.is-incorrect {
+            border-color: #b91c1c;
+            border-left: 4px dashed #b91c1c;
+            background: #fffdfb;
+        }
+        .qprev-step-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .qprev-status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 9px;
+            border-radius: 999px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+        .qprev-status-pill.is-correct {
+            background: #e6f7f5;
+            color: #0f524c;
+            border: 1.5px solid #0f766e;
+        }
+        .qprev-status-pill.is-incorrect {
+            background: #b91c1c;
+            color: #ffffff;
+            border: 1.5px solid #991b1b;
+        }
+        .qprev-step-inputs {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-top: 2px;
+        }
+        .qprev-control-host {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            max-width: 100%;
+            vertical-align: middle;
+        }
+        .qprev-control {
+            box-sizing: border-box;
+            min-width: 0;
+            max-width: 100%;
+            padding: 7px 10px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 6px;
+            background: #ffffff;
+            color: #0f172a;
+            font: inherit;
+            font-size: 0.88rem;
+        }
+        .qprev-control:focus {
+            border-color: #2563eb;
+            outline: 2px solid rgba(37, 99, 235, 0.18);
+        }
+        .qprev-control.is-correct {
+            border: 2px solid #0f766e !important;
+            background-color: #ecfdf5 !important;
+        }
+        .qprev-control.is-incorrect {
+            border: 2px dashed #b91c1c !important;
+            background-color: #fef2f2 !important;
+        }
+        .qprev-control.is-missing {
+            border: 2px dotted #c2410c !important;
+            background-color: #fff7ed !important;
+        }
+        .qprev-select-wrap {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            width: 100%;
+            max-width: 100%;
+        }
+        .qprev-select-wrap select.qprev-control {
+            width: 100%;
+        }
+        .qprev-select-text {
+            font-size: 0.8rem;
+            color: #475569;
+            overflow-wrap: anywhere;
+        }
+        .qprev-select-text:empty { display: none; }
+        .qprev-math-tools {
+            display: inline-flex;
+            gap: 3px;
+        }
+        .qprev-math-btn {
+            padding: 3px 6px;
+            border: 1px solid #cbd5e1;
+            border-radius: 4px;
+            background: #f1f5f9;
+            color: #334155;
+            font-size: 0.78rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .qprev-math-btn:hover { background: #e2e8f0; color: #0f172a; }
+        .qprev-eval-readout {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: #475569;
+            white-space: nowrap;
+        }
+        .qprev-field-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+        .qprev-field-badge.is-correct {
+            background: #e6f7f5;
+            color: #0f524c;
+            border: 1.5px solid #0f766e;
+        }
+        .qprev-field-badge.is-incorrect {
+            background: #b91c1c;
+            color: #ffffff;
+            border: 1.5px solid #991b1b;
+        }
+        .qprev-compound-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+            gap: 10px;
+        }
+        .qprev-compound-field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: #334155;
+        }
+        .qprev-line-row {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            font-size: 0.88rem;
+            color: #1e293b;
+        }
+        .qprev-cloze-text {
+            margin: 0;
+            line-height: 2;
+            font-size: 0.9rem;
+            color: #1e293b;
+        }
+        .qprev-cloze-control {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 4px;
+            margin: 0 3px;
+            vertical-align: middle;
+        }
+        .qprev-step-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-top: 2px;
+        }
+        .qprev-check-btn {
+            padding: 6px 13px;
+            border: none;
+            border-radius: 6px;
+            background: #2563eb;
+            color: #ffffff;
+            font-size: 0.84rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .qprev-check-btn:hover:not(:disabled) { background: #1d4ed8; }
+        .qprev-check-btn:disabled { opacity: 0.6; cursor: wait; }
+        .qprev-step-warning {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: #9a3412;
+        }
+        .qprev-frq-symbol-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+        .qprev-symbol-pill {
+            padding: 3px 8px;
+            border: 1px solid #cbd5e1;
+            border-radius: 999px;
+            background: #f8fafc;
+            color: #1e293b;
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .qprev-symbol-pill:hover { background: #e2e8f0; border-color: #94a3b8; }
+        .qprev-frq-textarea {
+            box-sizing: border-box;
+            width: 100%;
+            min-height: 150px;
+            padding: 10px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 8px;
+            font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+            font-size: 0.88rem;
+            line-height: 1.5;
+            resize: vertical;
+        }
+        .qprev-frq-textarea:focus {
+            border-color: #2563eb;
+            outline: 2px solid rgba(37, 99, 235, 0.18);
+        }
+        .qprev-frq-rubric {
+            display: grid;
+            gap: 8px;
+            margin-top: 6px;
+        }
+        .qprev-frq-section {
+            padding: 8px 10px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            background: #f8fafc;
+            font-size: 0.84rem;
+        }
+        .qprev-frq-section p {
+            margin: 5px 0 0;
+            color: #334155;
+            line-height: 1.45;
+        }
         @media (max-width: 860px) {
             #question-preview-dialog {
                 width: 96vw;
@@ -643,7 +888,8 @@
     <div class="qprev-toolbar">
         <div class="qprev-toolbar-left">
             <button type="button" id="question-preview-resample-btn" class="btn-subtle">↻ New Sample</button>
-            <button type="button" id="question-preview-key-btn" class="btn-subtle" aria-pressed="true">🙈 Hide Answer Key</button>
+            <button type="button" id="question-preview-reset-btn" class="btn-subtle">↺ Clear Inputs</button>
+            <button type="button" id="question-preview-key-btn" class="btn-subtle" aria-pressed="false">🔑 Show Answer Key</button>
         </div>
         <button type="button" id="question-preview-add-btn" class="btn-primary btn-sm">+ Add to Assignment</button>
     </div>

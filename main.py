@@ -67,6 +67,7 @@ from app.engine.assessment_grading import (
     get_allowed_step_attempts,
     get_step_input_definitions,
     grade_step_answers,
+    is_select_definition,
     sanitize_draft_for_student_test,
     sanitize_problem_for_student_test,
 )
@@ -1426,7 +1427,173 @@ def preview_teacher_problem(
         "expected_answer": _extract_problem_expected_answer(problem),
         "solution": _extract_problem_solution_html(problem),
         "exemplar": problem.get("exemplar"),
+        "problem": problem,
     }
+
+
+class TeacherPreviewCheckRequest(BaseModel):
+    mode: Literal["step", "single", "full_frq"]
+    problem: Dict[str, Any]
+    step_index: Optional[int] = None
+    answers: Optional[List[str]] = None
+    user_answer: Optional[str] = None
+    response_text: Optional[str] = None
+    reading_difficulty: str = "standard"
+
+
+def _is_expression_input(raw_text: str) -> bool:
+    text = raw_text.strip()
+    if not text:
+        return False
+    if any(ch in text for ch in ("/", "*", "^", "%", "√", "\\")):
+        return True
+    if "sqrt" in text.lower():
+        return True
+    # Check for '+' or '-' operators beyond a leading sign
+    tail = text[1:] if text[0] in ("+", "-") else text
+    return "+" in tail or "-" in tail
+
+
+@app.post("/api/teacher/check-preview")
+def check_teacher_preview_answer(
+    req: TeacherPreviewCheckRequest,
+    authorization: Optional[str] = Header(None),
+):
+    """Grades a teacher's trial answer inside the Question Preview dialog without persisting anything."""
+    verify_teacher_access(authorization)
+    problem = req.problem if isinstance(req.problem, dict) else {}
+
+    if req.mode == "step":
+        steps = problem.get("steps")
+        if not isinstance(steps, list) or req.step_index is None or not (0 <= req.step_index < len(steps)):
+            raise HTTPException(status_code=422, detail="A valid step_index is required.")
+        step = steps[req.step_index]
+        if not isinstance(step, dict):
+            raise HTTPException(status_code=422, detail="Invalid step definition.")
+        definitions = get_step_input_definitions(problem, step)
+        if not definitions:
+            raise HTTPException(status_code=422, detail="This step has no gradable inputs.")
+
+        supplied = req.answers or []
+        field_results: List[Dict[str, Any]] = []
+        for idx, definition in enumerate(definitions):
+            ans = str(supplied[idx] if idx < len(supplied) else "").strip()
+            raw_expected = definition.get("expected")
+            if isinstance(raw_expected, list):
+                expected_list = raw_expected
+            elif raw_expected is not None:
+                expected_list = [raw_expected]
+            else:
+                expected_list = []
+
+            if is_select_definition(definition):
+                item_correct = any(str(exp) == ans for exp in expected_list)
+                field_results.append({
+                    "index": idx,
+                    "correct": item_correct,
+                    "evaluated": None,
+                })
+            else:
+                val = evaluate_student_numeric_input(ans)
+                if val is None:
+                    return {
+                        "correct": False,
+                        "invalid_expression": True,
+                        "invalid_index": idx,
+                        "detail": "Enter a valid number or arithmetic expression, such as 12/sqrt(16).",
+                    }
+                tol = definition.get("tolerance")
+                if tol is None:
+                    tol = step.get("tolerance")
+                if tol is None:
+                    tol = 0.005
+                try:
+                    tol_f = float(tol)
+                except (TypeError, ValueError):
+                    tol_f = 0.005
+
+                matched = False
+                for exp in expected_list:
+                    try:
+                        exp_f = float(exp)
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isfinite(exp_f) and abs(val - exp_f) <= tol_f:
+                        matched = True
+                        break
+                field_results.append({
+                    "index": idx,
+                    "correct": matched,
+                    "evaluated": round(val, 4) if _is_expression_input(ans) else None,
+                })
+
+        return {
+            "correct": all(item["correct"] for item in field_results),
+            "field_results": field_results,
+        }
+
+    if req.mode == "single":
+        raw_ans = str(req.user_answer or "").strip()
+        val = evaluate_student_numeric_input(raw_ans)
+        if val is None:
+            return {
+                "correct": False,
+                "invalid_expression": True,
+                "detail": "Enter a valid number or arithmetic expression, such as 12/sqrt(16).",
+            }
+        raw_exp = problem.get("expected_answers")
+        if raw_exp is None:
+            raw_exp = problem.get("expected")
+        if raw_exp is None:
+            raw_exp = problem.get("answer")
+        if isinstance(raw_exp, list):
+            exp_items = raw_exp
+        elif raw_exp is not None:
+            exp_items = [raw_exp]
+        else:
+            exp_items = []
+        expected_floats: List[float] = []
+        for item in exp_items:
+            try:
+                f_val = float(item)
+                if math.isfinite(f_val):
+                    expected_floats.append(f_val)
+            except (TypeError, ValueError):
+                continue
+        raw_tol = problem.get("tolerance")
+        try:
+            tol = float(raw_tol) if raw_tol is not None else 0.005
+        except (TypeError, ValueError):
+            tol = 0.005
+        is_correct = any(math.isfinite(exp_f) and abs(val - exp_f) <= tol for exp_f in expected_floats)
+        return {"correct": is_correct, "evaluated": round(val, 4)}
+
+    # full_frq
+    text = str(req.response_text or "")
+    if not text.strip():
+        raise HTTPException(status_code=422, detail="Enter a sample response before grading.")
+    diff = req.reading_difficulty if req.reading_difficulty in ("standard", "advanced", "challenge") else "standard"
+    topic = (
+        (problem.get("data") or {}).get("topic")
+        if isinstance(problem.get("data"), dict)
+        else None
+    ) or problem.get("type") or ""
+    try:
+        result = evaluate_full_frq({
+            "topic": topic,
+            "problem": problem,
+            "attempt": 1,
+            "retry_mode": "revision",
+            "reading_difficulty": diff,
+            "response_text": text,
+            "state_text": text,
+            "plan_text": text,
+            "do_text": text,
+            "conclude_text": text,
+        })
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"correct": bool(result.get("passed")), "frq_result": result}
 
 
 @app.get("/api/teacher/assessments/{class_id}")

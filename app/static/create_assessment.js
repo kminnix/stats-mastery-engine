@@ -1652,7 +1652,7 @@ let activePreviewState = {
     skill: null,
     variants: [],
     activeVariant: null,
-    showAnswerKey: true,
+    showAnswerKey: false,
     notation: 'ab',
     requestVersion: 0,
     lastData: null
@@ -1730,6 +1730,7 @@ function renderPreviewTabs() {
 }
 
 function buildPreviewVennSvg(metadata) {
+    const meta = metadata || {};
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 600 320');
@@ -1739,13 +1740,19 @@ function buildPreviewVennSvg(metadata) {
         Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
         if (text) el.textContent = text;
         svg.appendChild(el);
+        return el;
     };
     add('rect', { x: 10, y: 10, width: 580, height: 300, rx: 12, fill: '#f8fafc', stroke: '#94a3b8', 'stroke-width': 2.5 });
     add('circle', { cx: 240, cy: 165, r: 112, fill: '#93c5fd', 'fill-opacity': 0.55, stroke: '#2563eb', 'stroke-width': 3 });
     add('circle', { cx: 360, cy: 165, r: 112, fill: '#86efac', 'fill-opacity': 0.5, stroke: '#15803d', 'stroke-width': 3 });
     add('text', { x: 185, y: 66, 'text-anchor': 'middle', 'font-size': 24, 'font-weight': 800, fill: '#0f172a' }, 'A');
     add('text', { x: 415, y: 66, 'text-anchor': 'middle', 'font-size': 24, 'font-weight': 800, fill: '#0f172a' }, 'B');
-    const caption = `A: ${metadata.label_a || 'Event A'}   |   B: ${metadata.label_b || 'Event B'}`;
+    const valStyle = { 'text-anchor': 'middle', 'font-size': 20, 'font-weight': 800, fill: '#0f172a' };
+    add('text', { x: 185, y: 170, 'data-venn-value': 'p_a_only', ...valStyle });
+    add('text', { x: 300, y: 170, 'data-venn-value': 'p_both', ...valStyle });
+    add('text', { x: 415, y: 170, 'data-venn-value': 'p_b_only', ...valStyle });
+    add('text', { x: 520, y: 54, 'data-venn-value': 'p_neither', ...valStyle });
+    const caption = `A: ${meta.label_a || 'Event A'}   |   B: ${meta.label_b || 'Event B'}`;
     add('text', { x: 300, y: 294, 'text-anchor': 'middle', 'font-size': 13, fill: '#475569' }, caption);
     return svg;
 }
@@ -1789,6 +1796,603 @@ function buildPreviewNormalSvg(plotData) {
     return svg;
 }
 
+function isPreviewSelectDefinition(definition) {
+    return Boolean(definition && (definition.type === 'select' || definition.input_type === 'select'));
+}
+
+function getPreviewStepDefinitions(problem, step, fallbackStepMeta = null) {
+    if (step && Array.isArray(step.components) && step.components.length) {
+        return step.components.map(definition => definition.id === 'stage-pval'
+            ? {
+                ...definition,
+                input_type: definition.input_type || (definition.type === 'select' ? 'select' : 'number'),
+                ...(problem?.metadata?.expected_pval !== undefined
+                    ? { expected: [problem.metadata.expected_pval] }
+                    : {})
+            }
+            : {
+                ...definition,
+                input_type: definition.input_type || (definition.type === 'select' ? 'select' : 'number')
+            });
+    }
+    if (step && (step.input_type === 'compound' || step.venn_regions)) {
+        const items = step.inputs || step.fields || [];
+        if (Array.isArray(items) && items.length) {
+            return items.map(definition => ({
+                ...definition,
+                input_type: definition.input_type || (definition.type === 'select' ? 'select' : 'number')
+            }));
+        }
+    }
+    if (step && (step.expected !== undefined || step.input_type || step.options || step.placeholder)) {
+        const inputType = step.input_type === 'math'
+            ? 'math'
+            : (step.input_type === 'select' ? 'select' : 'number');
+        return [{
+            id: step.id || null,
+            type: inputType === 'select' ? 'select' : 'number',
+            input_type: inputType,
+            options: step.options,
+            placeholder: step.placeholder,
+            label: step.input_label || '',
+            expected: step.expected,
+            tolerance: step.tolerance
+        }];
+    }
+    if (fallbackStepMeta && Array.isArray(fallbackStepMeta.fields) && fallbackStepMeta.fields.length) {
+        return fallbackStepMeta.fields.map(field => ({
+            ...field,
+            input_type: field.input_type || (field.type === 'select' ? 'select' : 'number')
+        }));
+    }
+    return [];
+}
+
+function getPreviewVennRegionLabel(definition) {
+    const map = {
+        p_a_only: 'A only',
+        p_both: 'A ∩ B',
+        p_b_only: 'B only',
+        p_neither: '(A ∪ B)ᶜ'
+    };
+    const key = definition?.venn_region;
+    return map[key] || definition?.label || definition?.placeholder || key || 'Value';
+}
+
+function replacePreviewFrqShorthand(input) {
+    if (!input) return;
+    const raw = String(input.value || '');
+    const isB0B1 = (typeof activePreviewState !== 'undefined' && activePreviewState?.notation === 'b0b1');
+    const popIntercept = isB0B1 ? 'b₀' : 'β₀';
+    const popSlope = isB0B1 ? 'b₁' : 'β₁';
+    const replacements = [
+        [/\bmudiff(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, 'μ_diff'],
+        [/\bxbardiff(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, 'x̄_diff'],
+        [/\b(?:chi2|chisq)(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, 'χ²'],
+        [/\bbeta0(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, popIntercept],
+        [/\bbeta1(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, popSlope],
+        [/\bh0(?=[\s:=.,;)])/gi, 'H₀'],
+        [/\bho(?=\s*[:=])/gi, 'H₀'],
+        [/\bha(?=\s*[:=])/gi, 'Hₐ'],
+        [/\bphat(?=[\s:=<>!≠≤≥.,;)\d_\-+*/])/gi, 'p̂'],
+        [/\bxbar(?=[\s:=<>!≠≤≥.,;)\d_\-+*/])/gi, 'x̄'],
+        [/\bmu(?=[\s:=<>!≠≤≥.,;)\d_\-+*/])/gi, 'μ'],
+        [/\balpha(?=[\s:=<>!≠≤≥.,;)\-+*/])/gi, 'α'],
+        [/\bsqrt\s*\(/gi, '√('],
+        [/\+\-/g, '±'],
+        [/\^2(?!\d)/g, '²'],
+        [/\^3(?!\d)/g, '³'],
+        [/!=/g, '≠'],
+        [/\s*<=\s*/g, '≤'],
+        [/\s*>=\s*/g, '≥'],
+        [/~=/g, '≈']
+    ];
+    let value = raw;
+    let caretPrefix = raw.slice(0, input.selectionStart || 0);
+    replacements.forEach(([pattern, replacement]) => {
+        value = value.replace(pattern, replacement);
+        caretPrefix = caretPrefix.replace(pattern, replacement);
+    });
+    if (value !== raw) {
+        input.value = value;
+        if (typeof input.setSelectionRange === 'function') {
+            input.setSelectionRange(caretPrefix.length, caretPrefix.length);
+        }
+    }
+}
+
+function clearPreviewControlFeedback(host, control) {
+    if (control?.classList) {
+        control.classList.remove('is-correct', 'is-incorrect', 'is-missing');
+    }
+    if (control?.removeAttribute) {
+        control.removeAttribute('aria-invalid');
+    }
+    if (host?.querySelectorAll) {
+        host.querySelectorAll('.qprev-field-badge, .qprev-eval-readout').forEach(el => el.remove());
+    }
+}
+
+function applyPreviewControlFeedback(host, control, isCorrect, evaluated, isMissing = false) {
+    clearPreviewControlFeedback(host, control);
+    if (!control) return;
+    if (isMissing) {
+        control.classList?.add('is-missing');
+        control.setAttribute?.('aria-invalid', 'true');
+        return;
+    }
+    control.classList?.add(isCorrect ? 'is-correct' : 'is-incorrect');
+    if (!isCorrect) control.setAttribute?.('aria-invalid', 'true');
+    if (!host) return;
+    if (evaluated !== null && evaluated !== undefined && evaluated !== '' && Number.isFinite(Number(evaluated))) {
+        const readout = document.createElement('span');
+        readout.className = 'qprev-eval-readout';
+        readout.textContent = `≈ ${evaluated}`;
+        host.appendChild(readout);
+    }
+    const badge = document.createElement('span');
+    badge.className = `qprev-field-badge ${isCorrect ? 'is-correct' : 'is-incorrect'}`;
+    badge.textContent = isCorrect ? '✔ Correct' : '✘ Incorrect';
+    host.appendChild(badge);
+}
+
+function setPreviewStepStatus(card, statusPill, state, text) {
+    if (card?.classList) {
+        card.classList.remove('is-correct', 'is-incorrect');
+        if (state === 'correct') card.classList.add('is-correct');
+        else if (state === 'incorrect') card.classList.add('is-incorrect');
+    }
+    if (!statusPill) return;
+    statusPill.classList?.remove('is-correct', 'is-incorrect');
+    if (!text) {
+        statusPill.textContent = '';
+        statusPill.hidden = true;
+        return;
+    }
+    if (state === 'correct') statusPill.classList?.add('is-correct');
+    else if (state === 'incorrect') statusPill.classList?.add('is-incorrect');
+    statusPill.textContent = text;
+    statusPill.hidden = false;
+}
+
+function syncPreviewAnswerKeyVisibility() {
+    const show = Boolean(activePreviewState.showAnswerKey);
+    const keyBtn = document.getElementById('question-preview-key-btn');
+    if (keyBtn) {
+        keyBtn.setAttribute?.('aria-pressed', String(show));
+        keyBtn.textContent = show ? '🙈 Hide Answer Key' : '🔑 Show Answer Key';
+    }
+    const body = document.getElementById('question-preview-body');
+    if (!body) return;
+    if (typeof body.querySelectorAll === 'function') {
+        body.querySelectorAll('[data-qprev-answer-key="true"]').forEach(el => {
+            el.hidden = !show;
+        });
+    }
+    if (show && typeof triggerKaTeX === 'function') {
+        triggerKaTeX(body);
+    }
+}
+
+function resetPreviewInputs() {
+    const body = document.getElementById('question-preview-body');
+    if (!body || typeof body.querySelectorAll !== 'function') return;
+    body.querySelectorAll('.qprev-control').forEach(el => {
+        el.value = '';
+        el.classList?.remove('is-correct', 'is-incorrect', 'is-missing');
+        el.removeAttribute?.('aria-invalid');
+    });
+    body.querySelectorAll('.qprev-frq-textarea').forEach(el => {
+        el.value = '';
+        el.classList?.remove('is-missing');
+        el.removeAttribute?.('aria-invalid');
+    });
+    body.querySelectorAll('.qprev-select-text').forEach(el => {
+        el.textContent = '';
+    });
+    body.querySelectorAll('[data-venn-value]').forEach(el => {
+        el.textContent = '';
+    });
+    body.querySelectorAll('.qprev-step-card').forEach(el => {
+        el.classList?.remove('is-correct', 'is-incorrect');
+    });
+    body.querySelectorAll('.qprev-status-pill').forEach(el => {
+        el.textContent = '';
+        el.classList?.remove('is-correct', 'is-incorrect');
+        el.hidden = true;
+    });
+    body.querySelectorAll('.qprev-field-badge, .qprev-eval-readout').forEach(el => el.remove());
+    body.querySelectorAll('.qprev-step-warning').forEach(el => {
+        el.textContent = '';
+        el.hidden = true;
+    });
+    body.querySelectorAll('.qprev-frq-rubric').forEach(el => {
+        if (typeof el.replaceChildren === 'function') el.replaceChildren();
+        else el.innerHTML = '';
+    });
+}
+
+function insertTextAtCursor(input, text) {
+    if (!input) return;
+    const current = String(input.value || '');
+    const start = typeof input.selectionStart === 'number' ? input.selectionStart : current.length;
+    const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : start;
+    input.value = current.slice(0, start) + text + current.slice(end);
+    const nextPos = start + text.length;
+    input.focus?.();
+    if (typeof input.setSelectionRange === 'function') {
+        input.setSelectionRange(nextPos, nextPos);
+    }
+}
+
+function getPreviewSelectOptions(definition) {
+    if (definition?.id === 'chi-p-alpha') {
+        return [
+            { value: 'less than or equal to', label: 'less than or equal to' },
+            { value: 'greater than', label: 'greater than' }
+        ];
+    }
+    return Array.isArray(definition?.options) ? definition.options : [];
+}
+
+function createPreviewFieldControl(definition, step, topicId, onEnterCheck, vennSvg) {
+    const host = document.createElement('span');
+    host.className = 'qprev-control-host';
+    const topic = String(topicId || '');
+    const isSelect = isPreviewSelectDefinition(definition);
+    const isMath = !isSelect && (definition?.input_type === 'math' || step?.input_type === 'math');
+
+    let control;
+    if (isSelect) {
+        control = document.createElement('select');
+        control.className = 'qprev-control';
+        control.dataset.previewSelect = 'true';
+        const defaultOpt = document.createElement('option');
+        defaultOpt.value = '';
+        defaultOpt.textContent = 'Choose an answer...';
+        control.appendChild(defaultOpt);
+
+        const options = getPreviewSelectOptions(definition);
+        const symbolLabels = {
+            p: 'p',
+            'p̂': 'p̂',
+            μ: 'μ',
+            'x̄': 'x̄',
+            'μ_diff': 'μ_diff',
+            'x̄_diff': 'x̄_diff'
+        };
+        options.forEach(opt => {
+            const val = typeof opt === 'object' && opt !== null ? String(opt.value ?? '') : String(opt);
+            const rawLabel = typeof opt === 'object' && opt !== null ? String(opt.label ?? val) : String(opt);
+            const label = ['parameter-symbol', 'h0-symbol', 'ha-symbol'].includes(definition?.id)
+                ? (symbolLabels[val] || rawLabel)
+                : rawLabel;
+            const optionEl = document.createElement('option');
+            optionEl.value = val;
+            optionEl.textContent = label;
+            control.appendChild(optionEl);
+        });
+        if (definition?.id === 'param-context' || definition?.id === 'parameter-context') {
+            control.style.maxWidth = 'min(440px, 100%)';
+        }
+        const longSelect = (topic.startsWith('chi_') && ['chi-null', 'chi-alternative'].includes(definition?.id))
+            || options.some(opt => {
+                const lbl = typeof opt === 'object' && opt !== null ? (opt.label ?? opt.value) : opt;
+                return String(lbl || '').length > 35;
+            });
+        if (longSelect) {
+            const wrap = document.createElement('span');
+            wrap.className = 'qprev-select-wrap';
+            const caption = document.createElement('span');
+            caption.className = 'qprev-select-text';
+            caption.setAttribute?.('aria-hidden', 'true');
+            const syncCaption = () => {
+                if (!control.value) {
+                    caption.textContent = '';
+                    return;
+                }
+                const match = Array.isArray(control.children)
+                    ? control.children.find(child => child.value === control.value)
+                    : null;
+                caption.textContent = control.selectedOptions?.[0]?.textContent || match?.textContent || '';
+            };
+            control.addEventListener('change', syncCaption);
+            wrap.append(control, caption);
+            host.appendChild(wrap);
+        } else {
+            host.appendChild(control);
+        }
+        control.addEventListener('change', () => clearPreviewControlFeedback(host, control));
+    } else {
+        control = document.createElement('input');
+        control.type = 'text';
+        control.className = 'qprev-control';
+        control.inputMode = isMath ? 'text' : 'decimal';
+        control.placeholder = definition?.venn_region
+            ? '0.00'
+            : (definition?.placeholder || step?.placeholder || 'Enter answer');
+        if (definition?.id === 'stage-pval' || definition?.venn_region) {
+            control.style.width = '110px';
+            control.style.textAlign = 'center';
+        } else if (isMath) {
+            control.style.width = 'min(260px, 100%)';
+        } else {
+            control.style.width = 'min(180px, 100%)';
+        }
+        host.appendChild(control);
+        if (isMath) {
+            const tools = document.createElement('span');
+            tools.className = 'qprev-math-tools';
+            [
+                { label: '√(', title: 'Insert square root', insert: 'sqrt(' },
+                { label: '/', title: 'Insert division', insert: '/' },
+                { label: '^2', title: 'Insert square', insert: '^2' }
+            ].forEach(spec => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'qprev-math-btn';
+                btn.textContent = spec.label;
+                btn.title = spec.title;
+                btn.addEventListener('click', () => {
+                    insertTextAtCursor(control, spec.insert);
+                    clearPreviewControlFeedback(host, control);
+                });
+                tools.appendChild(btn);
+            });
+            host.appendChild(tools);
+        }
+        const onInput = () => {
+            clearPreviewControlFeedback(host, control);
+            if (definition?.venn_region && vennSvg && typeof vennSvg.querySelector === 'function') {
+                const target = vennSvg.querySelector(`[data-venn-value="${definition.venn_region}"]`);
+                if (target) target.textContent = String(control.value || '').trim();
+            }
+        };
+        control.addEventListener('input', onInput);
+        control.addEventListener('keydown', event => {
+            if (event.key === 'Enter' && typeof onEnterCheck === 'function') {
+                event.preventDefault();
+                onEnterCheck();
+            }
+        });
+        if (definition?.venn_region) {
+            control.dataset.vennRegion = definition.venn_region;
+        }
+    }
+
+    return { host, control, definition };
+}
+
+async function checkPreviewStep(stepIndex, card, statusPill, warningEl, checkBtn, fieldEntries) {
+    const problem = activePreviewState.lastData?.problem;
+    if (!problem || !fieldEntries.length) return;
+    if (warningEl) {
+        warningEl.textContent = '';
+        warningEl.hidden = true;
+    }
+    const missing = fieldEntries.filter(entry => !String(entry.control.value || '').trim());
+    if (missing.length) {
+        missing.forEach(entry => applyPreviewControlFeedback(entry.host, entry.control, false, null, true));
+        if (warningEl) {
+            warningEl.textContent = 'Fill in every highlighted field before checking.';
+            warningEl.hidden = false;
+        }
+        return;
+    }
+    const prevLabel = checkBtn?.textContent || 'Check Step';
+    if (checkBtn) {
+        checkBtn.disabled = true;
+        checkBtn.textContent = 'Checking…';
+    }
+    try {
+        const response = await fetch('/api/teacher/check-preview', {
+            method: 'POST',
+            headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                mode: 'step',
+                problem,
+                step_index: stepIndex,
+                answers: fieldEntries.map(entry => String(entry.control.value || '').trim()),
+                reading_difficulty: activePreviewState.activeVariant?.difficulty || 'standard'
+            })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.detail || `Could not check step (${response.status}).`);
+        if (result.invalid_expression) {
+            const invalidIdx = Number.isInteger(result.invalid_index) ? result.invalid_index : 0;
+            const entry = fieldEntries[invalidIdx];
+            if (entry) applyPreviewControlFeedback(entry.host, entry.control, false, null, false);
+            if (warningEl) {
+                warningEl.textContent = result.detail || 'Enter a valid number or arithmetic expression.';
+                warningEl.hidden = false;
+            }
+            setPreviewStepStatus(card, statusPill, 'incorrect', '✘ Check Expression');
+            return;
+        }
+        const results = Array.isArray(result.field_results) ? result.field_results : [];
+        results.forEach(item => {
+            const entry = fieldEntries[item.index];
+            if (!entry) return;
+            applyPreviewControlFeedback(entry.host, entry.control, Boolean(item.correct), item.evaluated, false);
+        });
+        setPreviewStepStatus(
+            card,
+            statusPill,
+            result.correct ? 'correct' : 'incorrect',
+            result.correct ? '✔ Correct' : '✘ Try Again'
+        );
+    } catch (error) {
+        if (warningEl) {
+            warningEl.textContent = error.message || 'Could not check step.';
+            warningEl.hidden = false;
+        }
+    } finally {
+        if (checkBtn) {
+            checkBtn.disabled = false;
+            checkBtn.textContent = prevLabel;
+        }
+    }
+}
+
+async function checkPreviewSingleAnswer(card, statusPill, warningEl, checkBtn, entry) {
+    const problem = activePreviewState.lastData?.problem;
+    if (!problem || !entry) return;
+    if (warningEl) {
+        warningEl.textContent = '';
+        warningEl.hidden = true;
+    }
+    const raw = String(entry.control.value || '').trim();
+    if (!raw) {
+        applyPreviewControlFeedback(entry.host, entry.control, false, null, true);
+        if (warningEl) {
+            warningEl.textContent = 'Enter an answer before checking.';
+            warningEl.hidden = false;
+        }
+        return;
+    }
+    const prevLabel = checkBtn?.textContent || 'Check Answer';
+    if (checkBtn) {
+        checkBtn.disabled = true;
+        checkBtn.textContent = 'Checking…';
+    }
+    try {
+        const response = await fetch('/api/teacher/check-preview', {
+            method: 'POST',
+            headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                mode: 'single',
+                problem,
+                user_answer: raw,
+                reading_difficulty: activePreviewState.activeVariant?.difficulty || 'standard'
+            })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.detail || `Could not check answer (${response.status}).`);
+        if (result.invalid_expression) {
+            applyPreviewControlFeedback(entry.host, entry.control, false, null, false);
+            if (warningEl) {
+                warningEl.textContent = result.detail || 'Enter a valid number or arithmetic expression.';
+                warningEl.hidden = false;
+            }
+            setPreviewStepStatus(card, statusPill, 'incorrect', '✘ Check Expression');
+            return;
+        }
+        const showEval = result.evaluated !== null && result.evaluated !== undefined
+            && Number(raw) !== Number(result.evaluated);
+        applyPreviewControlFeedback(entry.host, entry.control, Boolean(result.correct), showEval ? result.evaluated : null, false);
+        setPreviewStepStatus(
+            card,
+            statusPill,
+            result.correct ? 'correct' : 'incorrect',
+            result.correct ? '✔ Correct' : '✘ Try Again'
+        );
+    } catch (error) {
+        if (warningEl) {
+            warningEl.textContent = error.message || 'Could not check answer.';
+            warningEl.hidden = false;
+        }
+    } finally {
+        if (checkBtn) {
+            checkBtn.disabled = false;
+            checkBtn.textContent = prevLabel;
+        }
+    }
+}
+
+async function checkPreviewFullFrq(card, statusPill, warningEl, checkBtn, textarea, rubricContainer) {
+    const problem = activePreviewState.lastData?.problem;
+    if (!problem || !textarea) return;
+    if (warningEl) {
+        warningEl.textContent = '';
+        warningEl.hidden = true;
+    }
+    const text = String(textarea.value || '').trim();
+    if (!text) {
+        textarea.classList?.add('is-missing');
+        textarea.setAttribute?.('aria-invalid', 'true');
+        if (warningEl) {
+            warningEl.textContent = 'Enter a sample free-response answer before grading.';
+            warningEl.hidden = false;
+        }
+        return;
+    }
+    const prevLabel = checkBtn?.textContent || 'Grade Free Response';
+    if (checkBtn) {
+        checkBtn.disabled = true;
+        checkBtn.textContent = 'Grading…';
+    }
+    try {
+        const response = await fetch('/api/teacher/check-preview', {
+            method: 'POST',
+            headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                mode: 'full_frq',
+                problem,
+                response_text: textarea.value,
+                reading_difficulty: activePreviewState.activeVariant?.difficulty || 'standard'
+            })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.detail || `Could not grade FRQ (${response.status}).`);
+        const frqResult = result.frq_result || {};
+        if (rubricContainer) {
+            if (typeof rubricContainer.replaceChildren === 'function') rubricContainer.replaceChildren();
+            const isEda = (activePreviewState.lastData?.topic || problem.type) === 'frq_eda_graphs';
+            const sectionTitles = isEda ? {
+                shape: 'Shape & Outliers',
+                center: 'Center Comparison / Value',
+                spread: 'Spread Comparison / Value',
+                context: 'Contextual Integration'
+            } : {
+                state: problem.data?.is_test ? 'Parameter & Hypotheses' : 'Parameter & Confidence Level',
+                plan: 'Procedure & Conditions',
+                do: 'Calculations & Results',
+                conclude: 'Conclusion in Context'
+            };
+            Object.entries(frqResult.sections || {}).forEach(([key, item]) => {
+                const row = document.createElement('section');
+                row.className = 'qprev-frq-section';
+                const badge = document.createElement('strong');
+                const code = String(item?.score_code || 'I').toUpperCase();
+                const symbol = code === 'E' ? '✔' : (code === 'P' ? '◐' : '✘');
+                badge.className = `frq-score frq-score-${code.toLowerCase()}`;
+                badge.textContent = `${symbol} ${sectionTitles[key] || key}: ${item?.score_label || code}`;
+                const note = document.createElement('p');
+                note.textContent = String(item?.feedback || '');
+                row.append(badge, note);
+                rubricContainer.appendChild(row);
+            });
+        }
+        const scoreCode = String(frqResult.score_code || (result.correct ? 'E' : 'P')).toUpperCase();
+        setPreviewStepStatus(
+            card,
+            statusPill,
+            result.correct ? 'correct' : 'incorrect',
+            result.correct ? `✔ Score: ${scoreCode}` : `✘ Score: ${scoreCode}`
+        );
+    } catch (error) {
+        if (warningEl) {
+            warningEl.textContent = error.message || 'Could not grade response.';
+            warningEl.hidden = false;
+        }
+    } finally {
+        if (checkBtn) {
+            checkBtn.disabled = false;
+            checkBtn.textContent = prevLabel;
+        }
+    }
+}
+
+function buildPreviewAnswerKeyBox(text) {
+    const keyBox = document.createElement('div');
+    keyBox.className = 'qprev-key-box';
+    keyBox.setAttribute?.('data-qprev-answer-key', 'true');
+    if (keyBox.dataset) keyBox.dataset.qprevAnswerKey = 'true';
+    keyBox.textContent = text;
+    keyBox.hidden = !activePreviewState.showAnswerKey;
+    return keyBox;
+}
+
 function renderSkillPreviewPayload(data) {
     const body = document.getElementById('question-preview-body');
     if (!body) return;
@@ -1812,8 +2416,10 @@ function renderSkillPreviewPayload(data) {
     promptCard.className = 'qprev-prompt-card';
     promptCard.innerHTML = data.prompt || '<em>No prompt text returned.</em>';
 
+    let vennSvg = null;
     if (data.venn_diagram) {
-        promptCard.appendChild(buildPreviewVennSvg(data.venn_diagram));
+        vennSvg = buildPreviewVennSvg(data.venn_diagram);
+        promptCard.appendChild(vennSvg);
     }
     if (data.table_data && Array.isArray(data.table_data.headers) && Array.isArray(data.table_data.rows)) {
         const table = document.createElement('table');
@@ -1841,91 +2447,351 @@ function renderSkillPreviewPayload(data) {
         promptCard.appendChild(table);
     }
     const normalSvg = buildPreviewNormalSvg(data.plot_data);
-    if (normalSvg && !promptCard.querySelector('svg')) {
+    if (normalSvg && !promptCard.querySelector?.('svg')) {
         promptCard.appendChild(normalSvg);
     }
     promptCol.appendChild(promptCard);
 
-    if (Array.isArray(data.steps) && data.steps.length) {
-        data.steps.forEach(step => {
+    const problem = data.problem && typeof data.problem === 'object' ? data.problem : null;
+    const topicId = String(data.topic || problem?.data?.topic || problem?.type || '');
+    const rawSteps = Array.isArray(problem?.steps) && problem.steps.length
+        ? problem.steps
+        : (Array.isArray(data.steps) ? data.steps : []);
+
+    if (rawSteps.length) {
+        rawSteps.forEach((step, stepIdx) => {
+            const meta = (Array.isArray(data.steps) ? data.steps[stepIdx] : null) || step || {};
             const card = document.createElement('div');
             card.className = 'qprev-step-card';
+            const header = document.createElement('div');
+            header.className = 'qprev-step-header';
             const head = document.createElement('div');
             head.className = 'qprev-step-head';
-            head.textContent = `Step ${step.step_num}: ${step.label || ''}`;
-            card.appendChild(head);
+            head.textContent = `Step ${meta.step_num || step.step_num || stepIdx + 1}: ${meta.label || step.label || ''}`;
+            const statusPill = document.createElement('span');
+            statusPill.className = 'qprev-status-pill';
+            statusPill.hidden = true;
+            header.append(head, statusPill);
+            card.appendChild(header);
 
-            if (Array.isArray(step.fields) && step.fields.length) {
-                const fieldWrap = document.createElement('div');
-                fieldWrap.className = 'qprev-field-list';
-                const optionNotes = [];
-                step.fields.forEach(field => {
-                    const pill = document.createElement('span');
-                    pill.className = 'qprev-field-pill';
-                    const kind = field.type === 'select' ? 'Dropdown' : 'Input';
-                    const name = field.label || field.placeholder || field.id || 'Response';
-                    pill.textContent = `${kind}: ${name}`;
-                    fieldWrap.appendChild(pill);
-                    if (Array.isArray(field.options) && field.options.length) {
-                        const shown = field.options.slice(0, 6).join(' · ');
-                        const suffix = field.options.length > 6 ? ` (+${field.options.length - 6} more)` : '';
-                        optionNotes.push(`${name}: ${shown}${suffix}`);
+            const definitions = getPreviewStepDefinitions(problem, step, meta);
+            const entriesByIndex = new Map();
+            const entriesById = new Map();
+            let triggerCheck = null;
+            const onEnterCheck = () => {
+                if (typeof triggerCheck === 'function') triggerCheck();
+            };
+            definitions.forEach((def, defIdx) => {
+                const entry = createPreviewFieldControl(def, step, topicId, onEnterCheck, vennSvg);
+                entriesByIndex.set(defIdx, entry);
+                if (def.id) entriesById.set(def.id, entry);
+            });
+            const orderedEntries = definitions.map((_, defIdx) => entriesByIndex.get(defIdx));
+            const appendComponent = (parent, componentId) => {
+                const entry = entriesById.get(componentId);
+                if (entry) parent.appendChild(entry.host);
+                return entry || null;
+            };
+
+            if (orderedEntries.length) {
+                const inputsWrap = document.createElement('div');
+                inputsWrap.className = 'qprev-step-inputs';
+                const components = Array.isArray(step.components) ? step.components : [];
+                const hasVennRegions = Boolean(step.venn_regions)
+                    || definitions.some(def => Boolean(def.venn_region));
+
+                if (step.input_type === 'parameter_definition' && components.length) {
+                    const line = document.createElement('p');
+                    line.className = 'qprev-cloze-text';
+                    if (topicId === 'reg_slope_test') {
+                        line.append('Choose the parameter definition for ');
+                        appendComponent(line, 'parameter-symbol');
+                        line.append(': ');
+                        appendComponent(line, 'parameter-context');
+                    } else {
+                        line.append('Let ');
+                        appendComponent(line, 'parameter-symbol');
+                        line.append(' represent ');
+                        appendComponent(line, 'parameter-context');
+                        line.append('.');
                     }
-                });
-                card.appendChild(fieldWrap);
-                if (optionNotes.length) {
-                    const note = document.createElement('p');
-                    note.className = 'qprev-options-note';
-                    note.textContent = `Options — ${optionNotes.join(' | ')}`;
-                    card.appendChild(note);
+                    if (components.some(c => c.id === 'procedure-name')) {
+                        line.append(' Procedure: ');
+                        appendComponent(line, 'procedure-name');
+                        line.append('.');
+                    }
+                    inputsWrap.appendChild(line);
+                } else if (step.input_type === 'hypotheses' && Array.isArray(step.rows)) {
+                    step.rows.forEach(row => {
+                        const line = document.createElement('div');
+                        line.className = 'qprev-line-row';
+                        const label = document.createElement('strong');
+                        label.textContent = row.label || '';
+                        line.append(label, ' ');
+                        appendComponent(line, row.symbol);
+                        if (row.operator) line.append(` ${row.operator}`);
+                        if (row.operator_component) appendComponent(line, row.operator_component);
+                        line.append(' ');
+                        appendComponent(line, row.value);
+                        inputsWrap.appendChild(line);
+                    });
+                } else if (step.input_type === 'statistic_se' && components.length) {
+                    const statLine = document.createElement('div');
+                    statLine.className = 'qprev-line-row';
+                    statLine.append('Sample statistic: ');
+                    appendComponent(statLine, 'sample-statistic-symbol');
+                    appendComponent(statLine, 'sample-statistic-value');
+                    const seLine = document.createElement('div');
+                    seLine.className = 'qprev-line-row';
+                    seLine.append('Standard error: ');
+                    appendComponent(seLine, 'standard-error');
+                    inputsWrap.append(statLine, seLine);
+                } else if (step.input_type === 'regression_conditions' && Array.isArray(step.rows)) {
+                    step.rows.forEach(row => {
+                        const line = document.createElement('div');
+                        line.className = 'qprev-line-row';
+                        const span = document.createElement('span');
+                        span.textContent = row.label || '';
+                        line.appendChild(span);
+                        appendComponent(line, row.component);
+                        inputsWrap.appendChild(line);
+                    });
+                } else if (step.input_type === 'slope_test_statistic' && Array.isArray(step.rows)) {
+                    step.rows.forEach(row => {
+                        const line = document.createElement('div');
+                        line.className = 'qprev-line-row';
+                        const formula = document.createElement('span');
+                        formula.innerHTML = row.formula || '';
+                        line.appendChild(formula);
+                        appendComponent(line, row.component);
+                        inputsWrap.appendChild(line);
+                    });
+                } else if (step.input_type === 'cloze' && components.length) {
+                    const chiHypotheses = topicId.startsWith('chi_')
+                        && components.some(c => c.id === 'chi-null')
+                        && components.some(c => c.id === 'chi-alternative');
+                    if (chiHypotheses) {
+                        [['chi-null', 'H₀:'], ['chi-alternative', 'Hₐ:']].forEach(([id, label]) => {
+                            const line = document.createElement('div');
+                            line.className = 'qprev-line-row';
+                            const caption = document.createElement('strong');
+                            caption.textContent = label;
+                            line.appendChild(caption);
+                            appendComponent(line, id);
+                            inputsWrap.appendChild(line);
+                        });
+                    } else {
+                        const paragraph = document.createElement('p');
+                        paragraph.className = 'qprev-cloze-text';
+                        let lastInline = null;
+                        (step.parts || []).forEach(part => {
+                            if (part === '<br>') {
+                                paragraph.appendChild(document.createElement('br'));
+                                lastInline = null;
+                            } else if (typeof part === 'string') {
+                                const punct = part.match(/^(\s*[.,;:!?]+)/);
+                                if (lastInline && punct) {
+                                    lastInline.append(punct[1]);
+                                    part = part.slice(punct[1].length);
+                                }
+                                if (part) paragraph.append(part);
+                            } else if (part && part.component) {
+                                const slot = document.createElement('span');
+                                slot.className = 'qprev-cloze-control';
+                                appendComponent(slot, part.component);
+                                paragraph.appendChild(slot);
+                                lastInline = slot;
+                            }
+                        });
+                        inputsWrap.appendChild(paragraph);
+                    }
+                } else if (hasVennRegions) {
+                    const grid = document.createElement('div');
+                    grid.className = 'qprev-compound-grid';
+                    orderedEntries.forEach(entry => {
+                        const field = document.createElement('label');
+                        field.className = 'qprev-compound-field';
+                        const lbl = document.createElement('span');
+                        lbl.textContent = getPreviewVennRegionLabel(entry.definition);
+                        field.append(lbl, entry.host);
+                        grid.appendChild(field);
+                    });
+                    inputsWrap.appendChild(grid);
+                } else if (step.input_type === 'compound' || orderedEntries.length > 1) {
+                    const grid = document.createElement('div');
+                    grid.className = 'qprev-compound-grid';
+                    orderedEntries.forEach(entry => {
+                        const field = document.createElement('label');
+                        field.className = 'qprev-compound-field';
+                        const lblText = entry.definition.label || entry.definition.placeholder || entry.definition.id || 'Response';
+                        const lbl = document.createElement('span');
+                        lbl.textContent = lblText;
+                        field.append(lbl, entry.host);
+                        grid.appendChild(field);
+                    });
+                    inputsWrap.appendChild(grid);
+                } else {
+                    inputsWrap.appendChild(orderedEntries[0].host);
+                }
+
+                card.appendChild(inputsWrap);
+
+                if (problem) {
+                    const actions = document.createElement('div');
+                    actions.className = 'qprev-step-actions';
+                    const checkBtn = document.createElement('button');
+                    checkBtn.type = 'button';
+                    checkBtn.className = 'qprev-check-btn';
+                    checkBtn.textContent = 'Check Step';
+                    const warningEl = document.createElement('span');
+                    warningEl.className = 'qprev-step-warning';
+                    warningEl.hidden = true;
+                    triggerCheck = () => checkPreviewStep(stepIdx, card, statusPill, warningEl, checkBtn, orderedEntries);
+                    checkBtn.addEventListener('click', triggerCheck);
+                    actions.append(checkBtn, warningEl);
+                    card.appendChild(actions);
                 }
             }
 
-            if (activePreviewState.showAnswerKey && Array.isArray(step.expected) && step.expected.length) {
-                const keyBox = document.createElement('div');
-                keyBox.className = 'qprev-key-box';
-                keyBox.textContent = `Answer Key: ${step.expected.join(' | ')}`;
-                card.appendChild(keyBox);
+            if (Array.isArray(meta.expected) && meta.expected.length) {
+                card.appendChild(buildPreviewAnswerKeyBox(`Answer Key: ${meta.expected.join(' | ')}`));
             }
             stepsCol.appendChild(card);
         });
     } else if (data.problem_mode === 'full_frq') {
         const card = document.createElement('div');
         card.className = 'qprev-step-card';
+        const header = document.createElement('div');
+        header.className = 'qprev-step-header';
         const head = document.createElement('div');
         head.className = 'qprev-step-head';
         head.textContent = 'Full Free-Response Prompt';
+        const statusPill = document.createElement('span');
+        statusPill.className = 'qprev-status-pill';
+        statusPill.hidden = true;
+        header.append(head, statusPill);
+
         const desc = document.createElement('p');
         desc.className = 'qprev-options-note';
-        desc.textContent = data.topic === 'frq_eda_graphs'
-            ? 'Students write a full SOCS distribution response in context.'
-            : 'Students write a full State, Plan, Do, Conclude response graded on the AP E/P/I rubric.';
-        card.append(head, desc);
+        desc.textContent = topicId === 'frq_eda_graphs'
+            ? 'Enter a SOCS distribution response in context to test rubric grading.'
+            : 'Enter a State, Plan, Do, Conclude response to test the AP E/P/I rubric.';
+
+        const isB0B1 = activePreviewState.notation === 'b0b1';
+        const symbolBar = document.createElement('div');
+        symbolBar.className = 'qprev-frq-symbol-bar';
+        const textarea = document.createElement('textarea');
+        textarea.className = 'qprev-frq-textarea';
+        textarea.placeholder = topicId === 'frq_eda_graphs'
+            ? 'Describe shape, unusual features, center, and spread in context...'
+            : 'State:\nPlan:\nDo:\nConclude:';
+        textarea.addEventListener('input', () => {
+            replacePreviewFrqShorthand(textarea);
+            textarea.classList?.remove('is-missing');
+            textarea.removeAttribute?.('aria-invalid');
+        });
+        [
+            'p', 'p̂', 'μ', 'x̄', 'μ_diff', 'x̄_diff', 'p₁ - p₂', 'μ₁ - μ₂',
+            isB0B1 ? 'b₁' : 'β₁', isB0B1 ? 'b₀' : 'β₀',
+            'χ²', 'H₀', 'Hₐ', 'α', '≠', '≤', '≥', '≈'
+        ].forEach(symbol => {
+            const pill = document.createElement('button');
+            pill.type = 'button';
+            pill.className = 'qprev-symbol-pill';
+            pill.textContent = symbol;
+            pill.addEventListener('click', () => {
+                insertTextAtCursor(textarea, symbol);
+                textarea.classList?.remove('is-missing');
+            });
+            symbolBar.appendChild(pill);
+        });
+
+        const actions = document.createElement('div');
+        actions.className = 'qprev-step-actions';
+        const checkBtn = document.createElement('button');
+        checkBtn.type = 'button';
+        checkBtn.className = 'qprev-check-btn';
+        checkBtn.textContent = 'Grade Free Response';
+        const warningEl = document.createElement('span');
+        warningEl.className = 'qprev-step-warning';
+        warningEl.hidden = true;
+        const rubricContainer = document.createElement('div');
+        rubricContainer.className = 'qprev-frq-rubric';
+        if (problem) {
+            checkBtn.addEventListener('click', () =>
+                checkPreviewFullFrq(card, statusPill, warningEl, checkBtn, textarea, rubricContainer)
+            );
+        } else {
+            checkBtn.disabled = true;
+        }
+        actions.append(checkBtn, warningEl);
+        card.append(header, desc, symbolBar, textarea, actions, rubricContainer);
         stepsCol.appendChild(card);
     } else {
         const card = document.createElement('div');
         card.className = 'qprev-step-card';
+        const header = document.createElement('div');
+        header.className = 'qprev-step-header';
         const head = document.createElement('div');
         head.className = 'qprev-step-head';
         head.textContent = data.input_label || 'Single numeric response';
-        card.appendChild(head);
-        if (activePreviewState.showAnswerKey && data.expected_answer) {
-            const keyBox = document.createElement('div');
-            keyBox.className = 'qprev-key-box';
-            keyBox.textContent = `Answer Key: ${data.expected_answer}`;
-            card.appendChild(keyBox);
+        const statusPill = document.createElement('span');
+        statusPill.className = 'qprev-status-pill';
+        statusPill.hidden = true;
+        header.append(head, statusPill);
+        card.appendChild(header);
+
+        let triggerCheck = null;
+        const entry = createPreviewFieldControl(
+            {
+                id: 'preview-single-answer',
+                type: 'number',
+                input_type: problem?.input_type === 'math' ? 'math' : 'number',
+                placeholder: data.input_label || problem?.placeholder || 'Enter answer'
+            },
+            problem || {},
+            topicId,
+            () => { if (typeof triggerCheck === 'function') triggerCheck(); },
+            vennSvg
+        );
+        const inputsWrap = document.createElement('div');
+        inputsWrap.className = 'qprev-step-inputs';
+        inputsWrap.appendChild(entry.host);
+        card.appendChild(inputsWrap);
+
+        if (problem) {
+            const actions = document.createElement('div');
+            actions.className = 'qprev-step-actions';
+            const checkBtn = document.createElement('button');
+            checkBtn.type = 'button';
+            checkBtn.className = 'qprev-check-btn';
+            checkBtn.textContent = 'Check Answer';
+            const warningEl = document.createElement('span');
+            warningEl.className = 'qprev-step-warning';
+            warningEl.hidden = true;
+            triggerCheck = () => checkPreviewSingleAnswer(card, statusPill, warningEl, checkBtn, entry);
+            checkBtn.addEventListener('click', triggerCheck);
+            actions.append(checkBtn, warningEl);
+            card.appendChild(actions);
+        }
+
+        if (data.expected_answer) {
+            card.appendChild(buildPreviewAnswerKeyBox(`Answer Key: ${data.expected_answer}`));
         }
         stepsCol.appendChild(card);
     }
 
-    if (activePreviewState.showAnswerKey && (data.exemplar || data.solution)) {
+    if (data.exemplar || data.solution) {
         const solCard = document.createElement('div');
         solCard.className = 'qprev-solution-card';
+        solCard.setAttribute?.('data-qprev-answer-key', 'true');
+        if (solCard.dataset) solCard.dataset.qprevAnswerKey = 'true';
+        solCard.hidden = !activePreviewState.showAnswerKey;
         const h4 = document.createElement('h4');
         h4.textContent = data.exemplar ? '🔑 Sample Exemplar Response' : '🔑 Worked Solution';
         solCard.appendChild(h4);
         if (data.exemplar && typeof data.exemplar === 'object') {
-            const order = data.topic === 'frq_eda_graphs'
+            const order = topicId === 'frq_eda_graphs'
                 ? [['response', 'SOCS in Context']]
                 : [['state', 'State'], ['plan', 'Plan'], ['do', 'Do'], ['conclude', 'Conclude']];
             order.forEach(([k, label]) => {
@@ -1948,7 +2814,7 @@ function renderSkillPreviewPayload(data) {
     layout.append(promptCol, stepsCol);
     body.appendChild(layout);
 
-    triggerKaTeX(body);
+    if (typeof triggerKaTeX === 'function') triggerKaTeX(body);
 }
 
 async function loadSkillPreviewSample() {
@@ -2005,7 +2871,7 @@ function openSkillPreviewModal(topicId, options = {}) {
         skill,
         variants,
         activeVariant: initialVariant,
-        showAnswerKey: true,
+        showAnswerKey: false,
         notation: getPreviewNotation(options.notation),
         requestVersion: activePreviewState.requestVersion,
         lastData: null
@@ -2015,6 +2881,7 @@ function openSkillPreviewModal(topicId, options = {}) {
     const catEl = document.getElementById('question-preview-category');
     const notEl = document.getElementById('question-preview-notation');
     const keyBtn = document.getElementById('question-preview-key-btn');
+    const resetBtn = document.getElementById('question-preview-reset-btn');
     if (titleEl) titleEl.textContent = skill.title;
     if (catEl) catEl.textContent = skill.topic || '';
     if (notEl) {
@@ -2023,8 +2890,8 @@ function openSkillPreviewModal(topicId, options = {}) {
         triggerKaTeX(notEl);
     }
     if (keyBtn) {
-        keyBtn.setAttribute('aria-pressed', 'true');
-        keyBtn.textContent = '🙈 Hide Answer Key';
+        keyBtn.setAttribute('aria-pressed', 'false');
+        keyBtn.textContent = '🔑 Show Answer Key';
     }
     renderPreviewTabs();
 
@@ -2033,12 +2900,11 @@ function openSkillPreviewModal(topicId, options = {}) {
     const addBtn = document.getElementById('question-preview-add-btn');
     if (closeBtn) closeBtn.onclick = () => dialog.close();
     if (resampleBtn) resampleBtn.onclick = () => loadSkillPreviewSample();
+    if (resetBtn) resetBtn.onclick = () => resetPreviewInputs();
     if (keyBtn) {
         keyBtn.onclick = () => {
             activePreviewState.showAnswerKey = !activePreviewState.showAnswerKey;
-            keyBtn.setAttribute('aria-pressed', String(activePreviewState.showAnswerKey));
-            keyBtn.textContent = activePreviewState.showAnswerKey ? '🙈 Hide Answer Key' : '🔑 Show Answer Key';
-            if (activePreviewState.lastData) renderSkillPreviewPayload(activePreviewState.lastData);
+            syncPreviewAnswerKeyVisibility();
         };
     }
     if (addBtn) {
