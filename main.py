@@ -72,6 +72,13 @@ from app.engine.assessment_grading import (
     sanitize_problem_for_student_test,
 )
 from app.engine.assignment_progress import compute_draft_live_progress
+from app.engine.seeded_rng import (
+    derive_seed,
+    fresh_seed,
+    normalize_seed,
+    normalize_variation_mode,
+    seeded_generation,
+)
 from app.engine.step_slicer import (
     SINGLE_STEP_TOPICS,
     generate_single_step,
@@ -1356,6 +1363,9 @@ def preview_teacher_problem(
     topic: str,
     reading_difficulty: str = "standard",
     notation: str = "ab",
+    variation_mode: str = "same_prompt_same_numbers",
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
     authorization: Optional[str] = Header(None),
 ):
     """Generates an authenticated teacher-only sample problem (with answer key & exemplar) for preview."""
@@ -1365,11 +1375,18 @@ def preview_teacher_problem(
         raise HTTPException(status_code=400, detail="A topic is required to preview a problem.")
     diff = reading_difficulty if reading_difficulty in ("standard", "advanced", "challenge") else "standard"
     notation_style = "b0b1" if notation == "b0b1" else "ab"
+    p_seed = normalize_seed(problem_seed) or fresh_seed()
+    mode = normalize_variation_mode(variation_mode)
+    if mode == "same_prompt_diff_numbers" and normalize_seed(number_seed) is None:
+        n_seed = fresh_seed()
+    else:
+        n_seed = normalize_seed(number_seed) or p_seed
     try:
-        if selected.startswith("frq_"):
-            problem = generate_frq_problem(selected, diff)
-        else:
-            problem = _generate_problem_for_topic(selected, diff, notation_style)
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=p_seed, number_seed=n_seed):
+            if selected.startswith("frq_"):
+                problem = generate_frq_problem(selected, diff)
+            else:
+                problem = _generate_problem_for_topic(selected, diff, notation_style)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -1428,6 +1445,8 @@ def preview_teacher_problem(
         "solution": _extract_problem_solution_html(problem),
         "exemplar": problem.get("exemplar"),
         "problem": problem,
+        "problem_seed": p_seed,
+        "number_seed": n_seed,
     }
 
 
@@ -2080,7 +2099,12 @@ def _extract_assessment_question_specs(
             notation = block.get("notation_style") or default_notation
             raw_diff = block.get("reading_difficulty")
             diff = raw_diff if raw_diff in ("standard", "advanced", "challenge") else "standard"
-            for _ in range(count):
+            v_mode = normalize_variation_mode(block.get("variation_mode"))
+            p_seed = normalize_seed(block.get("problem_seed"))
+            n_seed = normalize_seed(block.get("number_seed"))
+            if v_mode != "random" and p_seed is None:
+                p_seed = derive_seed(104729, str(assessment_id), block_id)
+            for q_in_block in range(count):
                 q_num = len(specs) + 1
                 specs.append({
                     "questionIndex": q_num,
@@ -2090,6 +2114,10 @@ def _extract_assessment_question_specs(
                     "blockId": block_id,
                     "blockIndex": block_index,
                     "title": block.get("title") or str(block["topic"]),
+                    "qInBlock": q_in_block,
+                    "variation_mode": v_mode,
+                    "problem_seed": p_seed,
+                    "number_seed": n_seed,
                 })
     elif isinstance(config.get("questions"), list) and config["questions"]:
         for question in config["questions"]:
@@ -2098,6 +2126,15 @@ def _extract_assessment_question_specs(
             q_num = len(specs) + 1
             raw_diff = question.get("reading_difficulty")
             diff = raw_diff if raw_diff in ("standard", "advanced", "challenge") else "standard"
+            v_mode = normalize_variation_mode(question.get("variation_mode"))
+            p_seed = normalize_seed(question.get("problem_seed"))
+            n_seed = normalize_seed(question.get("number_seed"))
+            if v_mode != "random" and p_seed is None:
+                p_seed = derive_seed(104729, str(assessment_id), q_num)
+            try:
+                q_in_block = max(0, int(question.get("qInBlock") or 0))
+            except (TypeError, ValueError):
+                q_in_block = 0
             specs.append({
                 "questionIndex": q_num,
                 "topic": str(question["topic"]),
@@ -2106,6 +2143,10 @@ def _extract_assessment_question_specs(
                 "blockId": None,
                 "blockIndex": None,
                 "title": question.get("title") or str(question["topic"]),
+                "qInBlock": q_in_block,
+                "variation_mode": v_mode,
+                "problem_seed": p_seed,
+                "number_seed": n_seed,
             })
     elif isinstance(config.get("skills"), list) and config["skills"]:
         for skill in config["skills"]:
@@ -2127,6 +2168,10 @@ def _extract_assessment_question_specs(
                     "blockId": None,
                     "blockIndex": None,
                     "title": skill.get("title") or str(skill["topic"]),
+                    "qInBlock": 0,
+                    "variation_mode": "random",
+                    "problem_seed": None,
+                    "number_seed": None,
                 })
     else:
         topics = [t for t in (config.get("topics") or []) if isinstance(t, str) and t]
@@ -2149,6 +2194,10 @@ def _extract_assessment_question_specs(
                 "blockId": None,
                 "blockIndex": None,
                 "title": topic,
+                "qInBlock": 0,
+                "variation_mode": "random",
+                "problem_seed": None,
+                "number_seed": None,
             })
 
     for spec in specs:
@@ -2160,6 +2209,50 @@ def _extract_assessment_question_specs(
             "blockIndex": spec["blockIndex"],
         }
     return specs
+
+
+def _generate_problem_for_spec(
+    spec: Dict[str, Any],
+    assessment_id: str,
+    student_id: str,
+    attempt_nonce: int = 0,
+) -> Dict[str, Any]:
+    v_mode = normalize_variation_mode(spec.get("variation_mode"))
+    p_seed = normalize_seed(spec.get("problem_seed"))
+    n_seed = normalize_seed(spec.get("number_seed"))
+    if v_mode == "random" or p_seed is None:
+        return _generate_problem_for_topic(
+            spec["topic"],
+            spec["reading_difficulty"],
+            spec["notation"],
+        )
+    if v_mode == "same_prompt_same_numbers":
+        base_n = n_seed or p_seed
+        try:
+            q_in_block = max(0, int(spec.get("qInBlock") or 0))
+        except (TypeError, ValueError):
+            q_in_block = 0
+        eff_n = base_n if q_in_block == 0 else derive_seed(base_n, "same_numbers_slot", q_in_block)
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=p_seed, number_seed=eff_n):
+            return _generate_problem_for_topic(
+                spec["topic"],
+                spec["reading_difficulty"],
+                spec["notation"],
+            )
+    eff_n = derive_seed(
+        p_seed,
+        "student_diff_numbers",
+        str(assessment_id),
+        str(student_id),
+        int(spec.get("questionIndex") or 1),
+        int(attempt_nonce),
+    )
+    with seeded_generation("same_prompt_diff_numbers", prompt_seed=p_seed, number_seed=eff_n):
+        return _generate_problem_for_topic(
+            spec["topic"],
+            spec["reading_difficulty"],
+            spec["notation"],
+        )
 
 
 def _extract_locked_problems(state: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -3011,10 +3104,11 @@ def lock_student_assessment_questions(
         key = str(q_num)
         if key not in locked:
             try:
-                problem = _generate_problem_for_topic(
-                    spec["topic"],
-                    spec["reading_difficulty"],
-                    spec["notation"],
+                problem = _generate_problem_for_spec(
+                    spec,
+                    assessment_id,
+                    str(user.id),
+                    attempt_nonce=0,
                 )
             except Exception as exc:
                 logger.warning("Could not pre-generate locked question %s (%s): %s", q_num, spec["topic"], exc)
@@ -3844,11 +3938,33 @@ def teacher_reset_student_question(
 
     prev_problem = (q_states[q_idx] or {}).get("problem") if q_idx < len(q_states) and isinstance(q_states[q_idx], dict) else None
     prev_prompt = prev_problem.get("prompt") if isinstance(prev_problem, dict) else None
-    new_problem = _generate_problem_for_topic(topic, diff, notation)
-    for _ in range(3):
-        if not prev_prompt or new_problem.get("prompt") != prev_prompt:
-            break
+    eff_spec = {
+        **spec,
+        "questionIndex": req.question_index,
+        "topic": topic,
+        "reading_difficulty": diff,
+        "notation": notation,
+        "variation_mode": queued.get("variation_mode", spec.get("variation_mode")),
+        "problem_seed": queued.get("problem_seed", spec.get("problem_seed")),
+        "number_seed": queued.get("number_seed", spec.get("number_seed")),
+        "qInBlock": queued.get("qInBlock", spec.get("qInBlock", 0)),
+    }
+    prev_resets = int(
+        ((state.get("teacher_question_overrides") or {}).get(str(req.question_index)) or {}).get("reset_count") or 0
+    )
+    if normalize_variation_mode(eff_spec.get("variation_mode")) == "random":
         new_problem = _generate_problem_for_topic(topic, diff, notation)
+        for _ in range(3):
+            if not prev_prompt or new_problem.get("prompt") != prev_prompt:
+                break
+            new_problem = _generate_problem_for_topic(topic, diff, notation)
+    else:
+        new_problem = _generate_problem_for_spec(
+            eff_spec,
+            assessment_id,
+            str(student_id),
+            attempt_nonce=prev_resets + 1,
+        )
 
     if queued:
         problem_context = {
@@ -4987,21 +5103,37 @@ def teacher_regenerate_student_unanswered_questions(
                                 return True
                 return False
 
+            next_nonce = int(state.get("regen_nonce") or 0) + 1
             for spec in specs:
                 q_num = spec["questionIndex"]
                 q_idx = q_num - 1
                 q_key = str(q_num)
                 if _is_question_answered(sg_map.get(q_key), q_states[q_idx]):
                     continue
-                try:
-                    new_problem = _generate_problem_for_topic(
-                        spec["topic"],
-                        spec["reading_difficulty"],
-                        spec["notation"],
-                    )
-                except Exception as exc:
-                    logger.warning("Could not regenerate unanswered Q%s (%s): %s", q_num, spec["topic"], exc)
-                    continue
+                if normalize_variation_mode(spec.get("variation_mode")) == "same_prompt_same_numbers":
+                    if q_key in locked:
+                        continue
+                    try:
+                        new_problem = _generate_problem_for_spec(
+                            spec,
+                            assessment_id,
+                            str(student_id),
+                            attempt_nonce=0,
+                        )
+                    except Exception as exc:
+                        logger.warning("Could not regenerate unanswered Q%s (%s): %s", q_num, spec["topic"], exc)
+                        continue
+                else:
+                    try:
+                        new_problem = _generate_problem_for_spec(
+                            spec,
+                            assessment_id,
+                            str(student_id),
+                            attempt_nonce=next_nonce,
+                        )
+                    except Exception as exc:
+                        logger.warning("Could not regenerate unanswered Q%s (%s): %s", q_num, spec["topic"], exc)
+                        continue
                 locked[q_key] = {
                     "problem": deepcopy(new_problem),
                     "problemContext": deepcopy(spec["problemContext"]),

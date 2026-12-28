@@ -1,4 +1,5 @@
-import random
+from .seeded_rng import enter_prompt_phase, make_module_rng
+random = make_module_rng()
 import re
 from decimal import Decimal
 from typing import Any, Dict
@@ -330,6 +331,7 @@ def apply_reading_difficulty(
         raise ValueError(f"Unknown reading difficulty: {reading_difficulty}")
     if reading_difficulty == "standard":
         return problem
+    enter_prompt_phase("reading_difficulty")
 
     is_challenge = reading_difficulty == "challenge"
     prompt = problem["prompt"]

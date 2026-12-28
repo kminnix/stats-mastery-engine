@@ -331,6 +331,21 @@
             flex-wrap: wrap;
             gap: 8px;
         }
+        .qprev-toolbar-right {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        #question-preview-variation-select {
+            padding: 6px 10px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 6px;
+            background: #fff;
+            font-size: 0.84rem;
+            font-weight: 600;
+            color: #1e293b;
+        }
         .qprev-body {
             flex: 1 1 auto;
             min-height: 0;
@@ -888,10 +903,18 @@
     <div class="qprev-toolbar">
         <div class="qprev-toolbar-left">
             <button type="button" id="question-preview-resample-btn" class="btn-subtle">↻ New Sample</button>
+            <button type="button" id="question-preview-renumber-btn" class="btn-subtle" title="Keep this exact scenario prompt and generate a new set of numbers">🔢 New Numbers</button>
             <button type="button" id="question-preview-reset-btn" class="btn-subtle">↺ Clear Inputs</button>
             <button type="button" id="question-preview-key-btn" class="btn-subtle" aria-pressed="false">🔑 Show Answer Key</button>
         </div>
-        <button type="button" id="question-preview-add-btn" class="btn-primary btn-sm">+ Add to Assignment</button>
+        <div class="qprev-toolbar-right">
+            <select id="question-preview-variation-select" aria-label="Student variation mode">
+                <option value="random">🎲 Random Prompt &amp; Numbers</option>
+                <option value="same_prompt_diff_numbers">🎯 Same Prompt, Diff Numbers</option>
+                <option value="same_prompt_same_numbers">📌 Same Prompt &amp; Numbers</option>
+            </select>
+            <button type="button" id="question-preview-add-btn" class="btn-primary btn-sm">+ Add to Assignment</button>
+        </div>
     </div>
     <div id="question-preview-body" class="qprev-body" aria-live="polite">
         <p class="qprev-status">Select a question title to preview a sample problem.</p>

@@ -2,7 +2,8 @@
 
 from copy import deepcopy
 import html
-import random
+from .seeded_rng import make_module_rng
+random = make_module_rng()
 import re
 from typing import Any, Dict, List, Optional, Union
 

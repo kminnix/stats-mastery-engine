@@ -1,7 +1,8 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, Iterator, Optional, Sequence
-import random
+from .seeded_rng import make_module_rng
+random = make_module_rng()
 import re
 
 

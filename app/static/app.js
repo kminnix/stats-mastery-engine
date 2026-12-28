@@ -446,6 +446,20 @@ function getActiveReadingDifficulty() {
     return question?.reading_difficulty || activeTaskState.currentBlock?.reading_difficulty || 'standard';
 }
 
+function getActiveTaskSeedParams() {
+    if (!activeTaskState.active) return '';
+    const queued = activeTaskState.questionQueue?.[activeTaskState.currentIndex - 1];
+    if (!queued || !['same_prompt_diff_numbers', 'same_prompt_same_numbers'].includes(queued.variation_mode)) {
+        return '';
+    }
+    const pSeed = Number(queued.problem_seed);
+    if (!Number.isInteger(pSeed) || pSeed <= 0) return '';
+    const nSeed = Number(queued.number_seed);
+    const nSeedPart = Number.isInteger(nSeed) && nSeed > 0 ? `&number_seed=${encodeURIComponent(nSeed)}` : '';
+    const slot = Number.isInteger(Number(queued.seedSlot)) ? Number(queued.seedSlot) : (Number(queued.qInBlock) || 0);
+    return `&variation_mode=${encodeURIComponent(queued.variation_mode)}&problem_seed=${encodeURIComponent(pSeed)}${nSeedPart}&slot=${encodeURIComponent(slot)}`;
+}
+
 function getActiveGuidanceMode() {
     if (!activeTaskState.active) {
         return localStorage.getItem(GUIDED_BLUEPRINTS_KEY) === 'off' ? 'independent' : 'error_blueprint';
@@ -2074,7 +2088,17 @@ async function startStudentTask(task) {
                     test_submission_mode: block.test_submission_mode,
                     test_reveal_after_exhausted: Boolean(block.test_reveal_after_exhausted),
                     allow_frq_conclusion: Boolean(block.allow_frq_conclusion),
-                    frq_retry_mode: block.frq_retry_mode || 'revision'
+                    frq_retry_mode: block.frq_retry_mode || 'revision',
+                    variation_mode: ['same_prompt_diff_numbers', 'same_prompt_same_numbers'].includes(block.variation_mode)
+                        ? block.variation_mode
+                        : 'random',
+                    problem_seed: Number.isInteger(Number(block.problem_seed)) && Number(block.problem_seed) > 0
+                        ? Number(block.problem_seed)
+                        : null,
+                    number_seed: Number.isInteger(Number(block.number_seed)) && Number(block.number_seed) > 0
+                        ? Number(block.number_seed)
+                        : null,
+                    seedSlot: index
                 });
             }
         });
@@ -2103,7 +2127,17 @@ async function startStudentTask(task) {
                     ? question.allow_hints
                     : task.config?.allow_hints !== false && task.allow_hints !== false,
                 allow_frq_conclusion: Boolean(question.allow_frq_conclusion),
-                frq_retry_mode: question.frq_retry_mode || 'revision'
+                frq_retry_mode: question.frq_retry_mode || 'revision',
+                variation_mode: ['same_prompt_diff_numbers', 'same_prompt_same_numbers'].includes(question.variation_mode)
+                    ? question.variation_mode
+                    : 'random',
+                problem_seed: Number.isInteger(Number(question.problem_seed)) && Number(question.problem_seed) > 0
+                    ? Number(question.problem_seed)
+                    : null,
+                number_seed: Number.isInteger(Number(question.number_seed)) && Number(question.number_seed) > 0
+                    ? Number(question.number_seed)
+                    : null,
+                seedSlot: question.qInBlock ?? 0
             });
         });
     } else if (Array.isArray(task.config?.skills)) {
@@ -2205,6 +2239,7 @@ async function startStudentTask(task) {
                 consecutiveStepMisses: {},
                 optionalMissedStepTopic: null,
                 count: Math.max(1, parseInt(block.count, 10) || 1),
+                generatedSlotCount: Math.max(1, parseInt(block.count, 10) || 1),
                 correctCount: 0,
                 earnedPoints: 0,
                 completedCount: 0,
@@ -4777,7 +4812,8 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
             const notation = getActiveLsrlNotation();
             const notationParam = isRegression || topic.startsWith('step__') ? `&notation=${encodeURIComponent(notation)}` : '';
             const difficultyParam = `&reading_difficulty=${encodeURIComponent(getActiveReadingDifficulty())}`;
-            const res = await fetch(`${endpoint}?topic=${encodeURIComponent(problemTopic)}${notationParam}${difficultyParam}`);
+            const seedParams = getActiveTaskSeedParams();
+            const res = await fetch(`${endpoint}?topic=${encodeURIComponent(problemTopic)}${notationParam}${difficultyParam}${seedParams}`);
             if (!isCurrentLoad()) return;
             if (!res.ok) throw new Error(`Could not load problem (${res.status}).`);
             const fetchedProblem = await res.json();
@@ -4807,7 +4843,7 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
         input.value = '';
 
         if (!currentProblem) {
-            const res = await fetch(`/api/problem/normal?topic=${encodeURIComponent(topic)}&reading_difficulty=${encodeURIComponent(getActiveReadingDifficulty())}`);
+            const res = await fetch(`/api/problem/normal?topic=${encodeURIComponent(topic)}&reading_difficulty=${encodeURIComponent(getActiveReadingDifficulty())}${getActiveTaskSeedParams()}`);
             if (!isCurrentLoad()) return;
             if (!res.ok) throw new Error(`Could not load problem (${res.status}).`);
             const fetchedProblem = await res.json();
@@ -7878,24 +7914,46 @@ async function finalizeProblem(isSuccess, answer = null, questionScore = null) {
     if (completedQuestion?.blockId) {
         const blockIndex = completedQuestion.blockIndex;
         const blockState = activeTaskState.blockStates[blockIndex];
-        const makeQuestion = (phase, allowHints, drill = null) => ({
-            topic: drill?.topic || activeTaskState.blocks[blockIndex].topic,
-            allow_hints: allowHints,
-            blockId: completedQuestion.blockId,
-            blockIndex,
-            qInBlock: blockState.attemptsCount,
-            mode: blockState.mode,
-            phase,
-            source_q: completedQuestion.source_q,
-            step_label: completedQuestion.step_label,
-            blueprintStepKey: drill?.key,
-            fallback_guided: Boolean(drill?.fallback),
-            reading_difficulty: completedQuestion.reading_difficulty || 'standard',
-            guidance_mode: completedQuestion.guidance_mode,
-            setup_help_mode: completedQuestion.setup_help_mode || 'off',
-            allow_frq_conclusion: completedQuestion.allow_frq_conclusion,
-            frq_retry_mode: completedQuestion.frq_retry_mode
-        });
+        const makeQuestion = (phase, allowHints, drill = null) => {
+            let nextSeedFields;
+            if (drill) {
+                nextSeedFields = {
+                    variation_mode: 'random',
+                    problem_seed: null,
+                    number_seed: null,
+                    seedSlot: 0
+                };
+            } else {
+                const nextSlot = Number.isInteger(blockState.generatedSlotCount)
+                    ? blockState.generatedSlotCount++
+                    : 1;
+                nextSeedFields = {
+                    variation_mode: completedQuestion.variation_mode || 'random',
+                    problem_seed: completedQuestion.problem_seed || null,
+                    number_seed: completedQuestion.number_seed || null,
+                    seedSlot: nextSlot
+                };
+            }
+            return {
+                topic: drill?.topic || activeTaskState.blocks[blockIndex].topic,
+                allow_hints: allowHints,
+                blockId: completedQuestion.blockId,
+                blockIndex,
+                qInBlock: blockState.attemptsCount,
+                mode: blockState.mode,
+                phase,
+                source_q: completedQuestion.source_q,
+                step_label: completedQuestion.step_label,
+                blueprintStepKey: drill?.key,
+                fallback_guided: Boolean(drill?.fallback),
+                reading_difficulty: completedQuestion.reading_difficulty || 'standard',
+                guidance_mode: completedQuestion.guidance_mode,
+                setup_help_mode: completedQuestion.setup_help_mode || 'off',
+                allow_frq_conclusion: completedQuestion.allow_frq_conclusion,
+                frq_retry_mode: completedQuestion.frq_retry_mode,
+                ...nextSeedFields
+            };
+        };
         const discardRemainingBlockQuestions = () => {
             const retained = activeTaskState.questionQueue
                 .map((question, index) => ({ question, state: activeTaskState.questionsState[index], index }))

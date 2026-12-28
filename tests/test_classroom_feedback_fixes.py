@@ -2279,6 +2279,282 @@ def test_interactive_question_preview_dom_and_key_toggle():
     assert res.returncode == 0, f"Interactive preview DOM test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
 
 
+def test_seeded_rng_same_prompt_diff_and_same_numbers_across_engines():
+    import random as stdlib_random
+    import re
+    from app.engine.seeded_rng import seeded_generation
+
+    def _strip_nums(text: str) -> str:
+        return re.sub(r"\d+(?:\.\d+)?", "#", str(text or ""))
+
+    def _extract_scenario_sig(topic: str, problem: dict) -> str:
+        meta = problem.get("metadata") or {}
+        if topic == "ci_prop_z":
+            return str(meta.get("parameter_description") or _strip_nums(problem.get("prompt", "").split("<p>Assume")[0]))
+        if topic == "ht_mean_t":
+            return _strip_nums(re.split(r"<p>(?:Assume|Participants|The observations|The study)", problem.get("prompt", ""))[0])
+        if topic == "chi_independence":
+            return str(problem.get("table_data", {}).get("headers") or "") + "|" + _strip_nums(problem.get("prompt", ""))[:80]
+        if topic == "reg_lsrl":
+            return _strip_nums(problem.get("prompt", "").split("<table")[0])
+        if topic == "prob_venn":
+            vd = problem.get("venn_diagram") or {}
+            return f"{vd.get('label_a')}|{vd.get('label_b')}"
+        if topic == "prob_tree":
+            return _strip_nums(problem.get("prompt", ""))
+        if topic == "eda_graph_compare":
+            return str(meta.get("graph_type") or "") + "|" + _strip_nums(problem.get("prompt", "").split("<figure")[0])
+        if topic == "left_tail":
+            return _strip_nums(problem.get("prompt", ""))
+        if topic == "frq_ht_prop_1samp":
+            return _strip_nums(re.split(r"<p>(?:Assume|Participants|The observations|The study)", problem.get("prompt", ""))[0])
+        if topic == "step__ht_prop_z__1":
+            return _strip_nums(re.split(r"<p>(?:Assume|Participants|The observations|The study)", problem.get("prompt", ""))[0])
+        return _strip_nums(problem.get("prompt", ""))
+
+    def _gen(topic: str):
+        if topic == "frq_ht_prop_1samp":
+            from app.engine.frq_inference import generate_frq_problem
+            return generate_frq_problem(topic, "standard")
+        if topic == "prob_tree":
+            return main._generate_problem_for_topic(topic, "advanced", "ab")
+        return main._generate_problem_for_topic(topic, "standard", "ab")
+
+    topics = [
+        "ci_prop_z",
+        "ht_mean_t",
+        "chi_independence",
+        "reg_lsrl",
+        "prob_venn",
+        "prob_tree",
+        "eda_graph_compare",
+        "left_tail",
+        "frq_ht_prop_1samp",
+        "step__ht_prop_z__1",
+    ]
+    prompt_seed = 424242421
+    num_seeds = [111111111, 222222222, 333333333, 444444444, 555555555]
+
+    stdlib_random.seed(987654)
+    state_before = stdlib_random.getstate()
+
+    for topic in topics:
+        with seeded_generation("same_prompt_same_numbers", prompt_seed, prompt_seed):
+            p1 = _gen(topic)
+        with seeded_generation("same_prompt_same_numbers", prompt_seed, prompt_seed):
+            p2 = _gen(topic)
+        assert p1.get("prompt") == p2.get("prompt"), f"{topic} prompt differed under same_prompt_same_numbers"
+        if p1.get("steps") is not None:
+            assert p1["steps"] == p2["steps"], f"{topic} steps differed under same_prompt_same_numbers"
+        if p1.get("expected_answers") is not None:
+            assert p1["expected_answers"] == p2["expected_answers"], f"{topic} expected_answers differed"
+
+        base_sig = _extract_scenario_sig(topic, p1)
+        variants = []
+        for ns in num_seeds:
+            with seeded_generation("same_prompt_diff_numbers", prompt_seed, ns):
+                pv = _gen(topic)
+            assert _extract_scenario_sig(topic, pv) == base_sig, (
+                f"{topic} scenario changed across number seeds: {base_sig!r} vs {_extract_scenario_sig(topic, pv)!r}"
+            )
+            variants.append((pv.get("prompt"), str(pv.get("expected_answers") or pv.get("steps"))))
+        assert len({v[0] for v in variants}) >= 2 or len({v[1] for v in variants}) >= 2, (
+            f"{topic} did not vary numbers across distinct number seeds"
+        )
+
+    assert stdlib_random.getstate() == state_before, "seeded_generation must not mutate stdlib random state"
+
+
+def test_assessment_lock_questions_and_problem_routes_respect_variation_modes(monkeypatch):
+    class FakeSeedLockDB:
+        def __init__(self, assessment):
+            self.assessment = assessment
+            self.drafts = {}
+
+        def table(self, name):
+            db = self
+
+            class _Q:
+                def __init__(self):
+                    self.filters = {}
+                    self.payload = None
+                    self.op = "select"
+
+                def select(self, *_a, **_kw):
+                    self.op = "select"
+                    return self
+
+                def eq(self, col, val):
+                    self.filters[col] = val
+                    return self
+
+                def upsert(self, payload, **_kw):
+                    self.op = "upsert"
+                    self.payload = payload
+                    return self
+
+                def execute(self):
+                    if name == "classes":
+                        return SimpleNamespace(data=[{"id": "cls-1", "default_notation": "ab"}])
+                    if name == "assessment_drafts":
+                        if self.op == "upsert":
+                            key = (self.payload["assessment_id"], self.payload["student_id"])
+                            db.drafts[key] = self.payload
+                            return SimpleNamespace(data=[self.payload])
+                        key = (self.filters.get("assessment_id"), self.filters.get("student_id"))
+                        row = db.drafts.get(key)
+                        return SimpleNamespace(data=[row] if row else [])
+                    return SimpleNamespace(data=[])
+
+            return _Q()
+
+    task = {
+        "id": "assess-var-1",
+        "class_id": "cls-1",
+        "type": "test",
+        "config": {
+            "blocks": [
+                {
+                    "id": "b1",
+                    "topic": "ci_prop_z",
+                    "title": "Fixed CI",
+                    "count": 1,
+                    "reading_difficulty": "standard",
+                    "variation_mode": "same_prompt_same_numbers",
+                    "problem_seed": 314159265,
+                    "number_seed": 271828182,
+                },
+                {
+                    "id": "b2",
+                    "topic": "ci_prop_z",
+                    "title": "Same Prompt Diff Nums CI",
+                    "count": 1,
+                    "reading_difficulty": "standard",
+                    "variation_mode": "same_prompt_diff_numbers",
+                    "problem_seed": 555666777,
+                    "number_seed": None,
+                },
+                {
+                    "id": "b3",
+                    "topic": "left_tail",
+                    "title": "Random Normal",
+                    "count": 1,
+                    "reading_difficulty": "standard",
+                    "variation_mode": "random",
+                    "problem_seed": None,
+                    "number_seed": None,
+                },
+            ]
+        },
+    }
+    db = FakeSeedLockDB(task)
+    current_student = {"id": "student-1"}
+
+    monkeypatch.setattr(main, "verify_student_session", lambda _auth: (db, SimpleNamespace(id=current_student["id"])))
+    monkeypatch.setattr(main, "_verify_student_draft_access", lambda *_args: task)
+    monkeypatch.setattr(main, "_verify_test_launch_token", lambda *_args: None)
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _auth: {"user": SimpleNamespace(id="t1")})
+
+    client = TestClient(main.app)
+    headers = {"Authorization": "Bearer tok"}
+
+    current_student["id"] = "student-1"
+    r1 = client.post(
+        "/api/student/assessments/assess-var-1/lock-questions",
+        headers=headers,
+        json={"reset_version": None, "initial_state": {"totalQuestions": 3}},
+    )
+    assert r1.status_code == 200, r1.text
+    lp1 = r1.json()["locked_problems"]
+
+    current_student["id"] = "student-2"
+    r2 = client.post(
+        "/api/student/assessments/assess-var-1/lock-questions",
+        headers=headers,
+        json={"reset_version": None, "initial_state": {"totalQuestions": 3}},
+    )
+    assert r2.status_code == 200, r2.text
+    lp2 = r2.json()["locked_problems"]
+
+    raw_lp1 = db.drafts[("assess-var-1", "student-1")]["state"]["locked_problems"]
+    raw_lp2 = db.drafts[("assess-var-1", "student-2")]["state"]["locked_problems"]
+
+    # Q1: same_prompt_same_numbers -> identical prompt & server-side steps; student payload stays sanitized
+    assert lp1["1"]["problem"]["prompt"] == lp2["1"]["problem"]["prompt"]
+    assert raw_lp1["1"]["problem"]["steps"] == raw_lp2["1"]["problem"]["steps"]
+    assert "expected" not in lp1["1"]["problem"]["steps"][0]
+
+    # Q2: same_prompt_diff_numbers -> same scenario parameter, different numbers/prompt/steps
+    import re
+    def strip_n(s): return re.sub(r"\d+(?:\.\d+)?", "#", str(s or ""))
+    assert strip_n(lp1["2"]["problem"]["prompt"].split("<p>Assume")[0]) == strip_n(
+        lp2["2"]["problem"]["prompt"].split("<p>Assume")[0]
+    )
+    assert raw_lp1["2"]["problem"]["metadata"]["parameter_description"] == raw_lp2["2"]["problem"]["metadata"]["parameter_description"]
+    assert lp1["2"]["problem"]["prompt"] != lp2["2"]["problem"]["prompt"]
+    assert raw_lp1["2"]["problem"]["steps"] != raw_lp2["2"]["problem"]["steps"]
+
+    # Teacher preview-problem returns seeds, replays identically, and re-numbers while keeping scenario
+    pv1 = client.get("/api/teacher/preview-problem?topic=ci_prop_z&reading_difficulty=standard", headers=headers)
+    assert pv1.status_code == 200, pv1.text
+    d1 = pv1.json()
+    assert isinstance(d1.get("problem_seed"), int) and d1["problem_seed"] > 0
+    assert isinstance(d1.get("number_seed"), int) and d1["number_seed"] > 0
+
+    pv_replay = client.get(
+        f"/api/teacher/preview-problem?topic=ci_prop_z&reading_difficulty=standard"
+        f"&variation_mode=same_prompt_same_numbers&problem_seed={d1['problem_seed']}&number_seed={d1['number_seed']}",
+        headers=headers,
+    )
+    assert pv_replay.status_code == 200, pv_replay.text
+    assert pv_replay.json()["prompt"] == d1["prompt"]
+
+    renum_prompts = set()
+    for _ in range(4):
+        pv_new = client.get(
+            f"/api/teacher/preview-problem?topic=ci_prop_z&reading_difficulty=standard"
+            f"&variation_mode=same_prompt_diff_numbers&problem_seed={d1['problem_seed']}",
+            headers=headers,
+        )
+        assert pv_new.status_code == 200, pv_new.text
+        dn = pv_new.json()
+        assert dn["problem"]["metadata"]["parameter_description"] == d1["problem"]["metadata"]["parameter_description"]
+        renum_prompts.add(dn["prompt"])
+    assert len(renum_prompts) >= 2
+
+    # Stateless GET /api/problem/ci for Homework Assignments
+    hw1 = client.get("/api/problem/ci?topic=prop_z&variation_mode=same_prompt_same_numbers&problem_seed=987654321&number_seed=987654321&slot=0")
+    hw2 = client.get("/api/problem/ci?topic=prop_z&variation_mode=same_prompt_same_numbers&problem_seed=987654321&number_seed=987654321&slot=0")
+    assert hw1.status_code == 200 and hw2.status_code == 200
+    assert hw1.json()["prompt"] == hw2.json()["prompt"]
+
+    hw_diff_prompts = set()
+    hw_base_param = hw1.json()["metadata"]["parameter_description"]
+    for _ in range(4):
+        hwd = client.get("/api/problem/ci?topic=prop_z&variation_mode=same_prompt_diff_numbers&problem_seed=987654321")
+        assert hwd.status_code == 200
+        assert hwd.json()["metadata"]["parameter_description"] == hw_base_param
+        hw_diff_prompts.add(hwd.json()["prompt"])
+    assert len(hw_diff_prompts) >= 2
+
+
+def test_builder_variation_mode_controls_and_preview_locking_ui():
+    builder_html = (ROOT / "app" / "templates" / "create_assessment.html").read_text(encoding="utf-8")
+    builder_js = (ROOT / "app" / "static" / "create_assessment.js").read_text(encoding="utf-8")
+    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="question-preview-renumber-btn"' in builder_html
+    assert 'id="question-preview-variation-select"' in builder_html
+    assert "variation-mode-" in builder_js
+    assert "same_prompt_diff_numbers" in builder_js
+    assert "same_prompt_same_numbers" in builder_js
+    assert "normalizeBlockVariationMode" in builder_js
+    assert "function getActiveTaskSeedParams()" in app_js
+    assert "same_prompt_diff_numbers" in app_js
+    assert "same_prompt_same_numbers" in app_js
+
+
+
 
 
 

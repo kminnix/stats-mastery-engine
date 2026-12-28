@@ -31,6 +31,7 @@ from app.engine.linear_regression import generate_regression_problem
 from app.engine.normal_dist import generate_normal_problem, verify_normal_answer
 from app.engine.probability_sampling import generate_prob_sampling_problem
 from app.engine.reading_difficulty import apply_reading_difficulty
+from app.engine.seeded_rng import seeded_problem_request
 from app.engine.step_slicer import SINGLE_STEP_TOPICS, generate_single_step
 from app.engine.study_design import generate_study_design_problem
 
@@ -58,39 +59,59 @@ class ConclusionEvaluationRequest(BaseModel):
 async def get_normal_problem(
     topic: str = "random", problem_type: str = "random",
     reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
-    selected = topic if topic != "random" else problem_type
-    problem = generate_normal_problem(selected, reading_difficulty)
-    return apply_reading_difficulty(problem, reading_difficulty)
+    with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+        selected = topic if topic != "random" else problem_type
+        problem = generate_normal_problem(selected, reading_difficulty)
+        return apply_reading_difficulty(problem, reading_difficulty)
 
 @router.get("/api/problem/targeted-step")
 async def get_targeted_step(
     topic: str, notation: str = "ab",
     reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
     if not topic.startswith("step__") or topic not in SINGLE_STEP_TOPICS:
         raise HTTPException(status_code=404, detail="Unknown targeted step topic")
-    return generate_single_step(topic, notation, reading_difficulty)
+    with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+        return generate_single_step(topic, notation, reading_difficulty)
 
 @router.get("/api/problem/ci")
 async def get_ci_problem(
     topic: str = "mean_t", problem_type: str = "mean_t",
     reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
-    selected = topic if topic != "mean_t" else problem_type
-    if selected in SINGLE_STEP_TOPICS:
-        return generate_single_step(selected, reading_difficulty=reading_difficulty)
-    return tag_problem_input_types(generate_ci_problem(selected, reading_difficulty))
+    with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+        selected = topic if topic != "mean_t" else problem_type
+        if selected in SINGLE_STEP_TOPICS:
+            return generate_single_step(selected, reading_difficulty=reading_difficulty)
+        return tag_problem_input_types(generate_ci_problem(selected, reading_difficulty))
 
 @router.get("/api/problem/ht")
 async def get_ht_problem(
     topic: str = "ht_prop_z",
     reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
     try:
-        if topic in SINGLE_STEP_TOPICS:
-            return generate_single_step(topic, reading_difficulty=reading_difficulty)
-        return tag_problem_input_types(generate_ht_problem(topic or "ht_prop_z", reading_difficulty))
+        with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+            if topic in SINGLE_STEP_TOPICS:
+                return generate_single_step(topic, reading_difficulty=reading_difficulty)
+            return tag_problem_input_types(generate_ht_problem(topic or "ht_prop_z", reading_difficulty))
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(
@@ -102,61 +123,86 @@ async def get_ht_problem(
 async def get_chi_problem(
     topic: str = "random",
     reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
-    if topic in SINGLE_STEP_TOPICS:
-        return generate_single_step(topic, reading_difficulty=reading_difficulty)
-    return tag_problem_input_types(generate_chi_problem(topic or "random", reading_difficulty))
+    with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+        if topic in SINGLE_STEP_TOPICS:
+            return generate_single_step(topic, reading_difficulty=reading_difficulty)
+        return tag_problem_input_types(generate_chi_problem(topic or "random", reading_difficulty))
 
 @router.get("/api/problem/regression")
 async def get_regression_problem(
     topic: str = "reg_lsrl", notation: str = "ab",
     reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
-    if topic in SINGLE_STEP_TOPICS:
-        return generate_single_step(topic, notation, reading_difficulty)
-    return tag_problem_input_types(generate_regression_problem(topic or "reg_lsrl", notation, reading_difficulty))
+    with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+        if topic in SINGLE_STEP_TOPICS:
+            return generate_single_step(topic, notation, reading_difficulty)
+        return tag_problem_input_types(generate_regression_problem(topic or "reg_lsrl", notation, reading_difficulty))
 
 @router.get("/api/problem/prob_sampling")
 async def get_prob_sampling_problem(
-    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
-    if topic in SINGLE_STEP_TOPICS:
-        return generate_single_step(topic, reading_difficulty=reading_difficulty)
-    return tag_problem_input_types(apply_reading_difficulty(
-        generate_prob_sampling_problem(topic, reading_difficulty), reading_difficulty
-    ))
+    with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+        if topic in SINGLE_STEP_TOPICS:
+            return generate_single_step(topic, reading_difficulty=reading_difficulty)
+        return tag_problem_input_types(apply_reading_difficulty(
+            generate_prob_sampling_problem(topic, reading_difficulty), reading_difficulty
+        ))
 
 @router.get("/api/problem/foundations")
 async def get_foundations_problem(
-    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
     try:
-        if topic in SINGLE_STEP_TOPICS:
-            return generate_single_step(topic, reading_difficulty=reading_difficulty)
-        problem = (
-            generate_study_design_problem(topic, reading_difficulty)
-            if topic == "study_design"
-            else generate_foundations_problem(
-                "prob_venn" if topic == "prob_venn_full" else topic,
-                reading_difficulty,
+        with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+            if topic in SINGLE_STEP_TOPICS:
+                return generate_single_step(topic, reading_difficulty=reading_difficulty)
+            problem = (
+                generate_study_design_problem(topic, reading_difficulty)
+                if topic == "study_design"
+                else generate_foundations_problem(
+                    "prob_venn" if topic == "prob_venn_full" else topic,
+                    reading_difficulty,
+                )
             )
-        )
-        return tag_problem_input_types(apply_reading_difficulty(problem, reading_difficulty))
+            return tag_problem_input_types(apply_reading_difficulty(problem, reading_difficulty))
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 @router.get("/api/problem/study_design")
 async def get_study_design_problem(
-    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
     try:
-        if topic in SINGLE_STEP_TOPICS:
-            return generate_single_step(topic, reading_difficulty=reading_difficulty)
-        problem = generate_study_design_problem(
-            "study_design" if topic == "study_design_full" else topic,
-            reading_difficulty,
-        )
-        return tag_problem_input_types(apply_reading_difficulty(problem, reading_difficulty))
+        with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+            if topic in SINGLE_STEP_TOPICS:
+                return generate_single_step(topic, reading_difficulty=reading_difficulty)
+            problem = generate_study_design_problem(
+                "study_design" if topic == "study_design_full" else topic,
+                reading_difficulty,
+            )
+            return tag_problem_input_types(apply_reading_difficulty(problem, reading_difficulty))
     except Exception as error:
         traceback.print_exc()
         raise HTTPException(
@@ -166,46 +212,56 @@ async def get_study_design_problem(
 
 @router.get("/api/problem/drill")
 async def get_inference_drill(
-    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
-    if topic in {"drill_graph_shape", "drill_graph_stats", "drill_graph_compare"}:
-        return tag_problem_input_types(apply_reading_difficulty(
-            generate_foundations_problem(topic, reading_difficulty), reading_difficulty
-        ))
-    generators = {
-        "drill_proc_ci_prop": lambda: generate_procedure_name_drill("ci_prop"),
-        "drill_proc_ci_mean": lambda: generate_procedure_name_drill("ci_mean"),
-        "drill_proc_ht_prop": lambda: generate_procedure_name_drill("ht_prop"),
-        "drill_proc_ht_mean": lambda: generate_procedure_name_drill("ht_mean"),
-        "drill_proc_matched_pairs": lambda: generate_procedure_name_drill("matched_pairs"),
-        "drill_proc_chi_square": lambda: generate_procedure_name_drill("chi_square"),
-        "drill_proc_slope": lambda: generate_procedure_name_drill("regression_slope"),
-        "cond_check_prop": generate_condition_check_proportion,
-        "drill_se_prop": generate_standard_error_drill_proportion,
-        "drill_hypo_prop": generate_hypothesis_drill_proportion,
-        "drill_stat_prop": generate_test_stat_drill_proportion,
-        "drill_conclusion_prop": generate_conclusion_drill_proportion,
-        "cond_check_mean": generate_condition_check_mean,
-        "drill_se_mean": generate_standard_error_drill_mean,
-        "drill_hypo_mean": generate_hypothesis_drill_mean,
-        "drill_stat_mean": generate_test_stat_drill_mean,
-        "drill_conclusion_mean": generate_conclusion_drill_mean,
-    }
-    generator = generators.get(topic)
-    if generator is None:
-        raise HTTPException(status_code=404, detail=f"Unknown inference drill topic: {topic}")
-    return tag_problem_input_types(apply_reading_difficulty(generator(), reading_difficulty))
+    with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+        if topic in {"drill_graph_shape", "drill_graph_stats", "drill_graph_compare"}:
+            return tag_problem_input_types(apply_reading_difficulty(
+                generate_foundations_problem(topic, reading_difficulty), reading_difficulty
+            ))
+        generators = {
+            "drill_proc_ci_prop": lambda: generate_procedure_name_drill("ci_prop"),
+            "drill_proc_ci_mean": lambda: generate_procedure_name_drill("ci_mean"),
+            "drill_proc_ht_prop": lambda: generate_procedure_name_drill("ht_prop"),
+            "drill_proc_ht_mean": lambda: generate_procedure_name_drill("ht_mean"),
+            "drill_proc_matched_pairs": lambda: generate_procedure_name_drill("matched_pairs"),
+            "drill_proc_chi_square": lambda: generate_procedure_name_drill("chi_square"),
+            "drill_proc_slope": lambda: generate_procedure_name_drill("regression_slope"),
+            "cond_check_prop": generate_condition_check_proportion,
+            "drill_se_prop": generate_standard_error_drill_proportion,
+            "drill_hypo_prop": generate_hypothesis_drill_proportion,
+            "drill_stat_prop": generate_test_stat_drill_proportion,
+            "drill_conclusion_prop": generate_conclusion_drill_proportion,
+            "cond_check_mean": generate_condition_check_mean,
+            "drill_se_mean": generate_standard_error_drill_mean,
+            "drill_hypo_mean": generate_hypothesis_drill_mean,
+            "drill_stat_mean": generate_test_stat_drill_mean,
+            "drill_conclusion_mean": generate_conclusion_drill_mean,
+        }
+        generator = generators.get(topic)
+        if generator is None:
+            raise HTTPException(status_code=404, detail=f"Unknown inference drill topic: {topic}")
+        return tag_problem_input_types(apply_reading_difficulty(generator(), reading_difficulty))
 
 
 @router.get("/api/problem/frq")
 async def get_frq_problem(
-    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard"
+    topic: str, reading_difficulty: Literal["standard", "advanced", "challenge"] = "standard",
+    variation_mode: Optional[str] = None,
+    problem_seed: Optional[int] = None,
+    number_seed: Optional[int] = None,
+    slot: int = 0,
 ):
     try:
-        problem = generate_frq_problem(topic, reading_difficulty)
-        problem.pop("exemplar", None)
-        problem.pop("solution", None)
-        return problem
+        with seeded_problem_request(variation_mode, problem_seed, number_seed, slot):
+            problem = generate_frq_problem(topic, reading_difficulty)
+            problem.pop("exemplar", None)
+            problem.pop("solution", None)
+            return problem
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 

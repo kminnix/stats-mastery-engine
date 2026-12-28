@@ -1,4 +1,5 @@
-import random
+from .seeded_rng import make_module_rng
+random = make_module_rng()
 from scipy.stats import norm
 
 def generate_between_problem(reading_difficulty: str = "standard"):

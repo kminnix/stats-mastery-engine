@@ -86,17 +86,24 @@ function importParentExam() {
         return;
     }
     const passes = defaultMasteryPasses();
-    assessmentBlocks = blocks.map((block, index) => ({
-        ...block,
-        source_block_id: block.source_block_id || block.id,
-        id: `correction_${Date.now()}_${index}`,
-        count: Number(block.count) || 1,
-        mode: 'mastery',
-        required_passes: passes,
-        required_clean_passes: passes,
-        recovery_mode: 'second_chance',
-        max_attempts: 6
-    }));
+    assessmentBlocks = blocks.map((block, index) => {
+        const rawMode = normalizeBlockVariationMode(block.variation_mode);
+        const corrMode = rawMode === 'same_prompt_same_numbers' ? 'same_prompt_diff_numbers' : rawMode;
+        return {
+            ...block,
+            source_block_id: block.source_block_id || block.id,
+            id: `correction_${Date.now()}_${index}`,
+            count: Number(block.count) || 1,
+            mode: 'mastery',
+            required_passes: passes,
+            required_clean_passes: passes,
+            recovery_mode: 'second_chance',
+            max_attempts: 6,
+            variation_mode: corrMode,
+            problem_seed: corrMode === 'random' ? null : (block.problem_seed ?? null),
+            number_seed: null
+        };
+    });
     clearBuilderError();
     banner.textContent = `🩹 Imported ${assessmentBlocks.length} blocks from ${parent.title} in Mastery Mode (1 Guided + ${passes} Unassisted w/ Second Chance).`;
     banner.hidden = false;
@@ -686,9 +693,28 @@ function markBlockCustomized(block) {
     });
 }
 
-function addSkillBlock(skillId, title, difficulty = 'standard', isFrq = false) {
+function generateClientProblemSeed() {
+    return Math.floor(Math.random() * 900000000) + 100000000;
+}
+
+function normalizeBlockVariationMode(mode) {
+    return ['same_prompt_diff_numbers', 'same_prompt_same_numbers'].includes(mode)
+        ? mode
+        : 'random';
+}
+
+function addSkillBlock(skillId, title, difficulty = 'standard', isFrq = false, variationOptions = {}) {
     const isTest = document.getElementById('assessment-type').value === 'test';
     const defaults = isTest ? null : getAssignmentDefaultsFromUI();
+    const vMode = normalizeBlockVariationMode(variationOptions?.variation_mode);
+    const rawPromptSeed = Number(variationOptions?.problem_seed);
+    const rawNumberSeed = Number(variationOptions?.number_seed);
+    const pSeed = vMode === 'random'
+        ? null
+        : (Number.isInteger(rawPromptSeed) && rawPromptSeed > 0 ? rawPromptSeed : generateClientProblemSeed());
+    const nSeed = vMode === 'same_prompt_same_numbers'
+        ? (Number.isInteger(rawNumberSeed) && rawNumberSeed > 0 ? rawNumberSeed : pSeed)
+        : null;
     assessmentBlocks.push({
         id: `blk_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
         topic: skillId,
@@ -707,6 +733,9 @@ function addSkillBlock(skillId, title, difficulty = 'standard', isFrq = false) {
         reading_difficulty: supportsAdvancedReading(skillId) && ['advanced', 'challenge'].includes(difficulty)
             ? difficulty
             : 'standard',
+        variation_mode: vMode,
+        problem_seed: pSeed,
+        number_seed: nSeed,
         ...(isFrq ? { frq_retry_mode: 'revision' } : {}),
         required_solo_solves: defaults ? defaults.required_solo_solves : 1,
         required_passes: defaults ? defaults.required_solo_solves : defaultMasteryPasses(),
@@ -765,7 +794,8 @@ function renderBlocksList() {
         title.addEventListener('click', () => openSkillPreviewModal(block.topic, {
             difficulty: block.reading_difficulty || 'standard',
             isFrq: String(block.topic || '').startsWith('frq_'),
-            notation: block.notation_style || ''
+            notation: block.notation_style || '',
+            blockId: block.id
         }));
 
         const skill = ASSESSABLE_SKILLS.find(item =>
@@ -884,6 +914,16 @@ function renderBlocksList() {
             frqPill.className = 'block-summary-pill';
             frqPill.textContent = '✍️ Guided FRQ Conclusion';
             summaryRow.appendChild(frqPill);
+        }
+
+        const blockVarMode = normalizeBlockVariationMode(block.variation_mode);
+        if (blockVarMode === 'same_prompt_diff_numbers' || blockVarMode === 'same_prompt_same_numbers') {
+            const varPill = document.createElement('span');
+            varPill.className = 'block-summary-pill';
+            varPill.textContent = blockVarMode === 'same_prompt_same_numbers'
+                ? '📌 Same Prompt & Numbers'
+                : '🎯 Same Prompt · Diff Numbers';
+            summaryRow.appendChild(varPill);
         }
 
         card.append(header, summaryRow);
@@ -1054,6 +1094,49 @@ function renderBlocksList() {
                 notation.addEventListener('change', () => { block.notation_style = notation.value; });
                 notationLabel.appendChild(notation);
                 controls.appendChild(notationLabel);
+            }
+
+            const varLabel = document.createElement('label');
+            varLabel.textContent = 'Student Variation: ';
+            const varSelect = document.createElement('select');
+            varSelect.id = `variation-mode-${block.id}`;
+            [
+                ['random', '🎲 Different Prompt & Numbers (Default)'],
+                ['same_prompt_diff_numbers', '🎯 Same Prompt, Different Numbers'],
+                ['same_prompt_same_numbers', '📌 Same Prompt & Same Numbers']
+            ].forEach(([value, label]) => {
+                varSelect.add(new Option(label, value));
+            });
+            varSelect.value = normalizeBlockVariationMode(block.variation_mode);
+            varSelect.addEventListener('change', () => {
+                const nextMode = normalizeBlockVariationMode(varSelect.value);
+                block.variation_mode = nextMode;
+                if (nextMode !== 'random' && !block.problem_seed) {
+                    block.problem_seed = generateClientProblemSeed();
+                }
+                if (nextMode === 'same_prompt_same_numbers' && !block.number_seed) {
+                    block.number_seed = block.problem_seed;
+                }
+                if (nextMode === 'random') {
+                    block.problem_seed = null;
+                    block.number_seed = null;
+                }
+                renderBlocksList();
+            });
+            varLabel.appendChild(varSelect);
+            controls.appendChild(varLabel);
+            if (normalizeBlockVariationMode(block.variation_mode) !== 'random') {
+                const pickPromptBtn = document.createElement('button');
+                pickPromptBtn.type = 'button';
+                pickPromptBtn.className = 'btn-subtle';
+                pickPromptBtn.textContent = '👁 Pick / View Prompt';
+                pickPromptBtn.addEventListener('click', () => openSkillPreviewModal(block.topic, {
+                    difficulty: block.reading_difficulty || 'standard',
+                    isFrq: String(block.topic || '').startsWith('frq_'),
+                    notation: block.notation_style || '',
+                    blockId: block.id
+                }));
+                controls.appendChild(pickPromptBtn);
             }
 
             drawer.appendChild(controls);
@@ -1404,6 +1487,15 @@ async function publishAssessment() {
                 : parseInt(eff.max_attempts, 10);
             const safeMaxAttempts = Number.isInteger(parsedMax) && parsedMax >= 1 ? Math.min(100, parsedMax) : null;
             const solo = Math.min(50, Math.max(1, parseInt(eff.required_solo_solves ?? eff.required_passes, 10) || 1));
+            const vMode = normalizeBlockVariationMode(block.variation_mode);
+            const rawPSeed = Number(block.problem_seed);
+            const pSeed = vMode === 'random'
+                ? null
+                : (Number.isInteger(rawPSeed) && rawPSeed > 0 ? rawPSeed : generateClientProblemSeed());
+            const rawNSeed = Number(block.number_seed);
+            const nSeed = vMode === 'same_prompt_same_numbers'
+                ? (Number.isInteger(rawNSeed) && rawNSeed > 0 ? rawNSeed : pSeed)
+                : null;
             return {
                 ...cleanBlock,
                 id: block.id,
@@ -1413,6 +1505,9 @@ async function publishAssessment() {
                 mode: eff.mode,
                 is_custom: Boolean(block.is_custom),
                 reading_difficulty: block.reading_difficulty || 'standard',
+                variation_mode: vMode,
+                problem_seed: pSeed,
+                number_seed: nSeed,
                 guidance_mode: eff.guidance_mode || defaultGuidanceMode(),
                 setup_help_mode: type === 'test' || eff.mode === 'no_hints' ? 'off' : (eff.setup_help_mode || 'off'),
                 ...(type === 'test' ? {
@@ -1443,6 +1538,9 @@ async function publishAssessment() {
         Array.from({ length: block.count }, (_unused, index) => ({
             topic: block.topic,
             reading_difficulty: block.reading_difficulty,
+            variation_mode: block.variation_mode,
+            problem_seed: block.problem_seed,
+            number_seed: block.number_seed,
             guidance_mode: block.guidance_mode,
             setup_help_mode: block.setup_help_mode || 'off',
             ...(type === 'test' ? {
@@ -1588,6 +1686,9 @@ async function initializeBuilder() {
                         ? block.safety_net_solo_attempts
                         : (isLegacyMastery ? null : 2),
                     max_attempts: block.max_attempts === undefined ? null : block.max_attempts,
+                    variation_mode: normalizeBlockVariationMode(block.variation_mode),
+                    problem_seed: block.problem_seed ?? null,
+                    number_seed: block.number_seed ?? null,
                     modeIsDefault: false,
                     guidanceIsDefault: false,
                     testSubmissionModeIsDefault: false,
@@ -1655,7 +1756,11 @@ let activePreviewState = {
     showAnswerKey: false,
     notation: 'ab',
     requestVersion: 0,
-    lastData: null
+    lastData: null,
+    editingBlockId: null,
+    variationMode: 'random',
+    promptSeed: null,
+    numberSeed: null
 };
 
 function resolveBaseSkillForPreview(topicId) {
@@ -2817,15 +2922,19 @@ function renderSkillPreviewPayload(data) {
     if (typeof triggerKaTeX === 'function') triggerKaTeX(body);
 }
 
-async function loadSkillPreviewSample() {
+async function loadSkillPreviewSample({ keepPrompt = false, useInitialSeed = false } = {}) {
     const variant = activePreviewState.activeVariant;
     const body = document.getElementById('question-preview-body');
     if (!variant || !body) return;
     const version = ++activePreviewState.requestVersion;
-    body.innerHTML = '<p class="qprev-status">Generating sample question…</p>';
+    body.innerHTML = keepPrompt
+        ? '<p class="qprev-status">Generating new numbers for this prompt…</p>'
+        : '<p class="qprev-status">Generating sample question…</p>';
     const addBtn = document.getElementById('question-preview-add-btn');
     if (addBtn) {
-        addBtn.textContent = `+ Add ${variant.label}`;
+        addBtn.textContent = activePreviewState.editingBlockId
+            ? `✓ Apply (${variant.label})`
+            : `+ Add ${variant.label}`;
     }
     try {
         const params = new URLSearchParams({
@@ -2833,6 +2942,14 @@ async function loadSkillPreviewSample() {
             reading_difficulty: variant.difficulty,
             notation: activePreviewState.notation || 'ab'
         });
+        if (useInitialSeed && activePreviewState.promptSeed) {
+            params.set('variation_mode', 'same_prompt_same_numbers');
+            params.set('problem_seed', String(activePreviewState.promptSeed));
+            params.set('number_seed', String(activePreviewState.numberSeed || activePreviewState.promptSeed));
+        } else if (keepPrompt && activePreviewState.promptSeed) {
+            params.set('variation_mode', 'same_prompt_diff_numbers');
+            params.set('problem_seed', String(activePreviewState.promptSeed));
+        }
         const response = await fetch(`/api/teacher/preview-problem?${params.toString()}`, {
             headers: getAuthHeaders()
         });
@@ -2840,6 +2957,14 @@ async function loadSkillPreviewSample() {
         if (version !== activePreviewState.requestVersion) return;
         if (!response.ok) throw new Error(result.detail || `Could not load preview (${response.status}).`);
         activePreviewState.lastData = result;
+        if (Number.isInteger(Number(result.problem_seed)) && Number(result.problem_seed) > 0) {
+            activePreviewState.promptSeed = Number(result.problem_seed);
+        }
+        if (Number.isInteger(Number(result.number_seed)) && Number(result.number_seed) > 0) {
+            activePreviewState.numberSeed = Number(result.number_seed);
+        } else if (activePreviewState.promptSeed) {
+            activePreviewState.numberSeed = activePreviewState.promptSeed;
+        }
         renderSkillPreviewPayload(result);
     } catch (error) {
         if (version !== activePreviewState.requestVersion) return;
@@ -2859,6 +2984,10 @@ function openSkillPreviewModal(topicId, options = {}) {
     const variants = getSkillPreviewVariants(skill);
     if (!variants.length) return;
 
+    const existingBlock = options.blockId
+        ? assessmentBlocks.find(item => item.id === options.blockId) || null
+        : null;
+
     const wantFrq = Boolean(options.isFrq);
     const wantDiff = options.difficulty === 'challenge'
         ? 'challenge'
@@ -2867,6 +2996,12 @@ function openSkillPreviewModal(topicId, options = {}) {
         || variants.find(v => v.topicId === topicId)
         || variants[0];
 
+    const initialMode = normalizeBlockVariationMode(existingBlock?.variation_mode || options.variation_mode);
+    const parsedPromptSeed = Number(existingBlock?.problem_seed ?? options.problem_seed);
+    const parsedNumberSeed = Number(existingBlock?.number_seed ?? options.number_seed);
+    const initialPromptSeed = Number.isInteger(parsedPromptSeed) && parsedPromptSeed > 0 ? parsedPromptSeed : null;
+    const initialNumberSeed = Number.isInteger(parsedNumberSeed) && parsedNumberSeed > 0 ? parsedNumberSeed : initialPromptSeed;
+
     activePreviewState = {
         skill,
         variants,
@@ -2874,7 +3009,11 @@ function openSkillPreviewModal(topicId, options = {}) {
         showAnswerKey: false,
         notation: getPreviewNotation(options.notation),
         requestVersion: activePreviewState.requestVersion,
-        lastData: null
+        lastData: null,
+        editingBlockId: existingBlock ? existingBlock.id : null,
+        variationMode: initialMode,
+        promptSeed: initialPromptSeed,
+        numberSeed: initialNumberSeed
     };
 
     const titleEl = document.getElementById('question-preview-title');
@@ -2882,6 +3021,8 @@ function openSkillPreviewModal(topicId, options = {}) {
     const notEl = document.getElementById('question-preview-notation');
     const keyBtn = document.getElementById('question-preview-key-btn');
     const resetBtn = document.getElementById('question-preview-reset-btn');
+    const renumberBtn = document.getElementById('question-preview-renumber-btn');
+    const variationSelect = document.getElementById('question-preview-variation-select');
     if (titleEl) titleEl.textContent = skill.title;
     if (catEl) catEl.textContent = skill.topic || '';
     if (notEl) {
@@ -2893,6 +3034,12 @@ function openSkillPreviewModal(topicId, options = {}) {
         keyBtn.setAttribute('aria-pressed', 'false');
         keyBtn.textContent = '🔑 Show Answer Key';
     }
+    if (variationSelect) {
+        variationSelect.value = initialMode;
+        variationSelect.onchange = () => {
+            activePreviewState.variationMode = normalizeBlockVariationMode(variationSelect.value);
+        };
+    }
     renderPreviewTabs();
 
     const closeBtn = document.getElementById('question-preview-close-btn');
@@ -2900,6 +3047,7 @@ function openSkillPreviewModal(topicId, options = {}) {
     const addBtn = document.getElementById('question-preview-add-btn');
     if (closeBtn) closeBtn.onclick = () => dialog.close();
     if (resampleBtn) resampleBtn.onclick = () => loadSkillPreviewSample();
+    if (renumberBtn) renumberBtn.onclick = () => loadSkillPreviewSample({ keepPrompt: true });
     if (resetBtn) resetBtn.onclick = () => resetPreviewInputs();
     if (keyBtn) {
         keyBtn.onclick = () => {
@@ -2911,7 +3059,31 @@ function openSkillPreviewModal(topicId, options = {}) {
         addBtn.onclick = () => {
             const v = activePreviewState.activeVariant;
             if (!v || !activePreviewState.skill) return;
-            addSkillBlock(v.topicId, activePreviewState.skill.title, v.difficulty, v.isFrq);
+            const vMode = normalizeBlockVariationMode(variationSelect?.value || activePreviewState.variationMode);
+            const pSeed = vMode === 'random' ? null : (activePreviewState.promptSeed || generateClientProblemSeed());
+            const nSeed = vMode === 'same_prompt_same_numbers' ? (activePreviewState.numberSeed || pSeed) : null;
+            if (activePreviewState.editingBlockId) {
+                const targetBlock = assessmentBlocks.find(item => item.id === activePreviewState.editingBlockId);
+                if (targetBlock) {
+                    targetBlock.topic = v.topicId;
+                    targetBlock.reading_difficulty = v.difficulty;
+                    targetBlock.variation_mode = vMode;
+                    targetBlock.problem_seed = pSeed;
+                    targetBlock.number_seed = nSeed;
+                    if (v.isFrq && !targetBlock.frq_retry_mode) {
+                        targetBlock.frq_retry_mode = 'revision';
+                    }
+                    renderBlocksList();
+                    window.showToast?.('Updated question block.', { type: 'success' });
+                }
+                dialog.close();
+                return;
+            }
+            addSkillBlock(v.topicId, activePreviewState.skill.title, v.difficulty, v.isFrq, {
+                variation_mode: vMode,
+                problem_seed: pSeed,
+                number_seed: nSeed
+            });
             window.showToast?.(`Added ${activePreviewState.skill.title} (${v.label}) to assignment.`, { type: 'success' });
             dialog.close();
         };
@@ -2920,7 +3092,7 @@ function openSkillPreviewModal(topicId, options = {}) {
         if (event.target === dialog) dialog.close();
     };
     if (!dialog.open) dialog.showModal();
-    loadSkillPreviewSample();
+    loadSkillPreviewSample({ useInitialSeed: Boolean(initialPromptSeed && initialMode !== 'random') });
 }
 
 window.addEventListener('load', () => {

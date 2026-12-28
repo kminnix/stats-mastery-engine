@@ -1,5 +1,6 @@
 import math
-import random
+from .seeded_rng import make_module_rng
+random = make_module_rng()
 import re
 from typing import Any, Dict, List, Optional, Tuple
 

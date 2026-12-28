@@ -4,6 +4,7 @@ An algorithmic practice and step-by-step verification platform designed for coll
 
 ## Features
 - Dynamic problem generation with randomized seed parameters.
+- Per-block **Student Variation** controls on `/teacher/assignments/new` (`Randomize Prompt & Numbers`, `Same Prompt, Different Numbers`, and `Same Prompt & Same Numbers`) let teachers keep the same scenario prompt (and optionally exact numbers) across all students in Assignments and Assessments using dual-stream seeded generation without exposing answer keys. Inside the **Question Preview** dialog, teachers can click **🔢 New Numbers** to keep a scenario while rolling fresh numbers, pick a variation mode, and click existing blocks to view or update their locked prompt/numbers.
 - Contextual statistical tolerance validation (accounting for table lookups vs. calculator precision).
 - Dynamic step-by-step derivations rendered via KaTeX.
 - Exploring Data & Probability Rules includes five-number summaries and outliers, random-variable transformations and combinations, and two-way-table probabilities.

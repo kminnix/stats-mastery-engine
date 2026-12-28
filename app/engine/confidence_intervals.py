@@ -1,4 +1,5 @@
-import random
+from .seeded_rng import make_module_rng
+random = make_module_rng()
 import math
 from scipy.stats import norm, t
 from .inference_conditions import (
