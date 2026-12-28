@@ -1801,6 +1801,13 @@ function renderSkillPreviewPayload(data) {
         return;
     }
 
+    const layout = document.createElement('div');
+    layout.className = 'qprev-layout';
+    const promptCol = document.createElement('div');
+    promptCol.className = 'qprev-col-prompt';
+    const stepsCol = document.createElement('div');
+    stepsCol.className = 'qprev-col-steps';
+
     const promptCard = document.createElement('div');
     promptCard.className = 'qprev-prompt-card';
     promptCard.innerHTML = data.prompt || '<em>No prompt text returned.</em>';
@@ -1837,7 +1844,7 @@ function renderSkillPreviewPayload(data) {
     if (normalSvg && !promptCard.querySelector('svg')) {
         promptCard.appendChild(normalSvg);
     }
-    body.appendChild(promptCard);
+    promptCol.appendChild(promptCard);
 
     if (Array.isArray(data.steps) && data.steps.length) {
         data.steps.forEach(step => {
@@ -1880,7 +1887,7 @@ function renderSkillPreviewPayload(data) {
                 keyBox.textContent = `Answer Key: ${step.expected.join(' | ')}`;
                 card.appendChild(keyBox);
             }
-            body.appendChild(card);
+            stepsCol.appendChild(card);
         });
     } else if (data.problem_mode === 'full_frq') {
         const card = document.createElement('div');
@@ -1894,7 +1901,7 @@ function renderSkillPreviewPayload(data) {
             ? 'Students write a full SOCS distribution response in context.'
             : 'Students write a full State, Plan, Do, Conclude response graded on the AP E/P/I rubric.';
         card.append(head, desc);
-        body.appendChild(card);
+        stepsCol.appendChild(card);
     } else {
         const card = document.createElement('div');
         card.className = 'qprev-step-card';
@@ -1908,7 +1915,7 @@ function renderSkillPreviewPayload(data) {
             keyBox.textContent = `Answer Key: ${data.expected_answer}`;
             card.appendChild(keyBox);
         }
-        body.appendChild(card);
+        stepsCol.appendChild(card);
     }
 
     if (activePreviewState.showAnswerKey && (data.exemplar || data.solution)) {
@@ -1935,8 +1942,11 @@ function renderSkillPreviewPayload(data) {
             solBody.innerHTML = data.solution;
             solCard.appendChild(solBody);
         }
-        body.appendChild(solCard);
+        stepsCol.appendChild(solCard);
     }
+
+    layout.append(promptCol, stepsCol);
+    body.appendChild(layout);
 
     triggerKaTeX(body);
 }

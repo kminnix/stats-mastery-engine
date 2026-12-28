@@ -236,8 +236,9 @@
             opacity: 1;
         }
         #question-preview-dialog {
-            width: min(880px, 95vw);
-            max-height: 90vh;
+            width: min(1160px, 96vw);
+            height: min(90vh, 880px);
+            max-height: 94vh;
             padding: 0;
             border: 1px solid #cbd5e1;
             border-radius: 14px;
@@ -254,11 +255,12 @@
             background: rgba(15, 23, 42, 0.5);
         }
         .qprev-header {
+            flex-shrink: 0;
             display: flex;
-            align-items: flex-start;
+            align-items: center;
             justify-content: space-between;
             gap: 12px;
-            padding: 16px 20px;
+            padding: 12px 18px;
             border-bottom: 1px solid #e2e8f0;
             background: #ffffff;
         }
@@ -267,7 +269,7 @@
         }
         .qprev-title-wrap h2 {
             margin: 0;
-            font-size: 1.12rem;
+            font-size: 1.08rem;
             color: #0f172a;
         }
         .qprev-subtitle {
@@ -275,8 +277,8 @@
             align-items: center;
             flex-wrap: wrap;
             gap: 8px;
-            margin-top: 4px;
-            font-size: 0.82rem;
+            margin-top: 3px;
+            font-size: 0.8rem;
             color: #64748b;
         }
         .qprev-close-btn {
@@ -285,21 +287,22 @@
             border-radius: 8px;
             background: #fff;
             color: #475569;
-            font-size: 0.9rem;
+            font-size: 0.88rem;
             cursor: pointer;
             flex-shrink: 0;
         }
         .qprev-close-btn:hover { background: #f1f5f9; color: #0f172a; }
         .qprev-tabs {
+            flex-shrink: 0;
             display: flex;
             flex-wrap: wrap;
             gap: 6px;
-            padding: 10px 20px;
+            padding: 8px 18px;
             border-bottom: 1px solid #e2e8f0;
             background: #f8fafc;
         }
         .qprev-tab {
-            padding: 6px 12px;
+            padding: 5px 12px;
             border-radius: 999px;
             border: 1px solid #cbd5e1;
             background: #ffffff;
@@ -312,12 +315,13 @@
         .qprev-tab:hover { border-color: #2563eb; color: #1d4ed8; background: #eff6ff; }
         .qprev-tab.active { background: #0f172a; border-color: #0f172a; color: #ffffff; }
         .qprev-toolbar {
+            flex-shrink: 0;
             display: flex;
             align-items: center;
             justify-content: space-between;
             flex-wrap: wrap;
             gap: 8px;
-            padding: 10px 20px;
+            padding: 8px 18px;
             border-bottom: 1px solid #e2e8f0;
             background: #ffffff;
         }
@@ -329,22 +333,43 @@
         }
         .qprev-body {
             flex: 1 1 auto;
+            min-height: 0;
             overflow-y: auto;
-            padding: 18px 20px;
+            padding: 16px 18px;
+            background: #f8fafc;
+        }
+        .qprev-layout {
+            display: grid;
+            grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+            gap: 16px;
+            align-items: start;
+            height: 100%;
+            min-height: 0;
+        }
+        .qprev-col-prompt,
+        .qprev-col-steps {
+            min-width: 0;
+            max-height: 100%;
+            overflow-y: auto;
             display: flex;
             flex-direction: column;
-            gap: 14px;
-            background: #f8fafc;
+            gap: 12px;
+            padding-right: 4px;
+        }
+        .qprev-col-prompt > *,
+        .qprev-col-steps > * {
+            flex: 0 0 auto;
         }
         .qprev-prompt-card {
             background: #ffffff;
             border: 1px solid #e2e8f0;
             border-radius: 10px;
-            padding: 14px 16px;
+            padding: 16px 18px;
             line-height: 1.55;
             overflow-x: auto;
         }
         .qprev-prompt-card svg { max-width: 100%; height: auto; }
+        .qprev-prompt-card pre { max-width: 100%; overflow-x: auto; }
         .qprev-table {
             border-collapse: collapse;
             margin: 10px 0 0;
@@ -415,6 +440,22 @@
             font-size: 0.95rem;
         }
         .qprev-status.is-error { color: #b91c1c; }
+        @media (max-width: 860px) {
+            #question-preview-dialog {
+                width: 96vw;
+                height: 92vh;
+            }
+            .qprev-layout {
+                grid-template-columns: 1fr;
+                height: auto;
+            }
+            .qprev-col-prompt,
+            .qprev-col-steps {
+                max-height: none;
+                overflow-y: visible;
+                padding-right: 0;
+            }
+        }
         @media (max-width: 1024px) {
             .builder-header { padding: 12px 18px; }
             .meta-bar { padding: 12px 18px; gap: 12px; }

@@ -1796,6 +1796,10 @@ def test_gradebook_assessments_and_preview_ui_contracts():
     assert "gradebook-legend-chip is-inprogress" in teacher_html
     assert "handleAssessSort('type')" not in teacher_html
     assert "question-preview-dialog" in builder_html
+    assert ".qprev-layout" in builder_html
+    assert "flex: 0 0 auto;" in builder_html
+    assert "qprev-col-prompt" in builder_js
+    assert "qprev-col-steps" in builder_js
     assert "skill-preview-trigger" in builder_js
     assert "block-preview-trigger" in builder_js
     assert "openSkillPreviewModal" in builder_js
