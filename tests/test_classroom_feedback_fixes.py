@@ -748,8 +748,10 @@ def test_teacher_live_override_submission_snapshots_post_submission_override_and
 
 def test_teacher_pages_include_confirm_and_side_by_side_hooks():
     live_html = (ROOT / "app" / "templates" / "teacher_live.html").read_text(encoding="utf-8")
+    live_js = (ROOT / "app" / "static" / "teacher_live.js").read_text(encoding="utf-8")
+    assert "/static/teacher_live.js" in live_html
     teacher_js = (ROOT / "app" / "static" / "teacher.js").read_text(encoding="utf-8")
-    for text in (live_html, teacher_js):
+    for text in (live_html + "\n" + live_js, teacher_js):
         assert "window.showConfirm" in text
         assert "Save Change" in text
         assert "/override-step" in text
@@ -1946,7 +1948,8 @@ assert.equal(actionButtons[0].dataset.tooltip, 'Edit assignment');
 assert.equal(actionButtons[0].title, 'Edit assignment');
 assert.equal(actionButtons[1].dataset.tooltip, 'Duplicate');
 assert.equal(actionButtons[2].dataset.tooltip, 'Create test corrections');
-assert.equal(actionButtons[3].dataset.tooltip, 'Move to Trash');
+assert.equal(actionButtons[3].dataset.tooltip, 'Print worksheet / answer key');
+assert.equal(actionButtons[4].dataset.tooltip, 'Move to Trash');
 assert.equal(aRow._slots['results-cell'].children[0].target, '_blank');
 
 const getVariants = new Function(
@@ -2552,6 +2555,353 @@ def test_builder_variation_mode_controls_and_preview_locking_ui():
     assert "function getActiveTaskSeedParams()" in app_js
     assert "same_prompt_diff_numbers" in app_js
     assert "same_prompt_same_numbers" in app_js
+
+
+def test_normal_and_prob_sampling_multi_scenarios_and_challenge_rigor():
+    from app.engine.normal_dist import generate_normal_problem, verify_normal_answer
+    from app.engine.probability_sampling import (
+        generate_binomial_geom_problem,
+        generate_discrete_rv_problem,
+        generate_sampling_dist_problem,
+    )
+    from app.engine.seeded_rng import seeded_generation
+
+    # Multiple distinct scenarios for normal_dist advanced
+    for topic in ("between", "left_tail", "right_tail", "inverse"):
+        openings = set()
+        for seed in range(1, 25):
+            with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+                p = generate_normal_problem(topic, "advanced")
+            openings.add(p["prompt"].split(" are approximately")[0])
+        assert len(openings) >= 3, f"Expected scenario variety for {topic}"
+
+    # Normal challenge rigor
+    between_ch_variants = set()
+    for seed in range(1, 25):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+            p = generate_normal_problem("between", "challenge")
+        assert "population variance" in p["prompt"].lower()
+        assert verify_normal_answer(p["expected_answers"][0], p["expected_answers"], p["tolerance"])
+        if "outside" in p["prompt"].lower():
+            between_ch_variants.add("outside")
+        elif "within" in p["prompt"].lower():
+            between_ch_variants.add("symmetric_radius")
+    assert between_ch_variants == {"outside", "symmetric_radius"}
+
+    for topic in ("left_tail", "right_tail"):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=11, number_seed=11):
+            p = generate_normal_problem(topic, "challenge")
+        assert "population variance" in p["prompt"].lower()
+        assert "specification" in p["prompt"].lower()
+
+    inv_labels = set()
+    for seed in range(1, 25):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+            p = generate_normal_problem("inverse", "challenge")
+        inv_labels.add(p["input_label"])
+        assert p["tolerance"] >= 0.35
+        assert verify_normal_answer(p["expected_answers"][0], p["expected_answers"], p["tolerance"])
+    assert inv_labels == {"Population Mean (μ):", "Standard Deviation (σ):"}
+
+    # Discrete RV scenario expansion & non-consecutive challenge outcomes
+    drv_headers = set()
+    for seed in range(1, 30):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+            p = generate_discrete_rv_problem("challenge")
+        drv_headers.add(p["table_data"]["headers"][0])
+        xs = [int(r[0]) for r in p["table_data"]["rows"]]
+        assert xs != list(range(len(xs))), "Challenge discrete RV should use non-consecutive outcomes"
+        assert "probability of" in p["steps"][0]["label"].lower()
+        assert "mean" in p["steps"][1]["label"].lower()
+        assert "standard deviation" in p["steps"][2]["label"].lower()
+    assert len(drv_headers) >= 4
+
+    # Binomial/Geometric advanced keeps "inspector" and expands contexts; challenge uses complement + strict/interval
+    bg_adv_prompts = set()
+    for seed in range(1, 30):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+            p = generate_binomial_geom_problem("advanced")
+        assert "inspector" in p["prompt"].lower()
+        bg_adv_prompts.add(p["prompt"].split(" Let X")[0])
+    assert len(bg_adv_prompts) >= 4
+
+    for seed in range(1, 25):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+            p = generate_binomial_geom_problem("challenge")
+        assert p["steps"][1]["label"] == "Requested probability:"
+        assert "1 -" in p["solution"]
+        assert "strictly" in p["prompt"].lower() or "inclusive" in p["prompt"].lower()
+
+    # Sampling distributions: no "using a normal model" in advanced/challenge; challenge mean variance/two-sided & prop count
+    seen_mean_ch = False
+    seen_prop_ch = False
+    for seed in range(1, 40):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+            adv = generate_sampling_dist_problem("advanced")
+            ch = generate_sampling_dist_problem("challenge")
+        assert "using a normal model" not in adv["prompt"].lower()
+        assert "using a normal model" not in ch["prompt"].lower()
+        if ch["type"] == "sampling_mean":
+            seen_mean_ch = True
+            assert "population variance" in ch["prompt"].lower()
+            assert "differs from" in ch["prompt"].lower()
+        else:
+            seen_prop_ch = True
+            assert "sampled individuals" in ch["prompt"].lower()
+    assert seen_mean_ch and seen_prop_ch
+
+
+def test_student_exam_review_release_gating_and_teacher_overrides(monkeypatch):
+    class FakeReviewDB:
+        def __init__(self, assessment, classes, enrollments, submissions):
+            self.assessment = assessment
+            self.classes = classes
+            self.enrollments = enrollments
+            self.submissions = submissions
+
+        def rpc(self, name, _params):
+            class _Rpc:
+                def execute(inner):
+                    if name == "student_assessment_list":
+                        return SimpleNamespace(data=[{
+                            **self.assessment,
+                            "requires_access_code": False,
+                            "access_unlocked": True,
+                            "already_submitted": True,
+                        }])
+                    return SimpleNamespace(data=[])
+            return _Rpc()
+
+        def table(self, name):
+            db = self
+
+            class _Q:
+                def __init__(self):
+                    self.filters = {}
+                    self.in_filters = {}
+                    self.op = "select"
+                    self.payload = None
+
+                def select(self, *_a, **_kw):
+                    self.op = "select"
+                    return self
+
+                def update(self, payload):
+                    self.op = "update"
+                    self.payload = payload
+                    return self
+
+                def eq(self, col, val):
+                    self.filters[col] = val
+                    return self
+
+                def in_(self, col, vals):
+                    self.in_filters[col] = list(vals)
+                    return self
+
+                def execute(self):
+                    if name == "assessments":
+                        if self.op == "update":
+                            if self.filters.get("id") == db.assessment["id"]:
+                                db.assessment.update(self.payload)
+                                return SimpleNamespace(data=[db.assessment])
+                            return SimpleNamespace(data=[])
+                        return SimpleNamespace(data=[db.assessment] if self.filters.get("id") == db.assessment["id"] else [])
+                    if name == "classes":
+                        rows = db.classes
+                        if "id" in self.filters:
+                            rows = [c for c in rows if c["id"] == self.filters["id"]]
+                        if "id" in self.in_filters:
+                            rows = [c for c in rows if c["id"] in self.in_filters["id"]]
+                        return SimpleNamespace(data=rows)
+                    if name == "enrollments":
+                        rows = [
+                            e for e in db.enrollments
+                            if ("class_id" not in self.filters or e["class_id"] == self.filters["class_id"])
+                            and ("student_id" not in self.filters or e["student_id"] == self.filters["student_id"])
+                        ]
+                        return SimpleNamespace(data=rows)
+                    if name == "assessment_submissions":
+                        rows = [
+                            s for s in db.submissions
+                            if ("assessment_id" not in self.filters or s["assessment_id"] == self.filters["assessment_id"])
+                            and ("student_id" not in self.filters or s["student_id"] == self.filters["student_id"])
+                            and ("assessment_id" not in self.in_filters or s["assessment_id"] in self.in_filters["assessment_id"])
+                        ]
+                        return SimpleNamespace(data=rows)
+                    return SimpleNamespace(data=[])
+
+            return _Q()
+
+    assessment = {
+        "id": "exam-rev-1",
+        "class_id": "cls-1",
+        "title": "Midterm Exam",
+        "type": "test",
+        "is_active": True,
+        "config": {"blocks": []},
+    }
+    submission = {
+        "id": "sub-1",
+        "assessment_id": "exam-rev-1",
+        "student_id": "stu-1",
+        "status": "submitted",
+        "score": 83,
+        "submitted_at": "2026-12-30T12:00:00Z",
+        "responses": [{"questionIndex": 1, "score": 0.0, "correct": False, "answer": "0.10"}],
+        "details": {
+            "question_snapshots": {
+                "1": {
+                    "q_num": 1,
+                    "title": "Normal Left Tail",
+                    "topic": "left_tail",
+                    "prompt": "Find P(X < 40).",
+                    "score": 0.0,
+                    "correct": False,
+                    "expected_answer": "0.2500",
+                    "solution": "<p>Step solution</p>",
+                    "steps": [
+                        {
+                            "step_num": 1,
+                            "label": "Probability:",
+                            "earned_credit": False,
+                            "resolved": True,
+                            "student_values": ["0.10"],
+                            "expected": ["0.2500"],
+                        }
+                    ],
+                }
+            },
+            "question_breakdown": [
+                {
+                    "q_num": 1,
+                    "topic": "left_tail",
+                    "max_points": 1.0,
+                    "points_earned": 0.0,
+                    "teacher_override_full_credit": True,
+                    "missed_steps": [],
+                }
+            ],
+        },
+    }
+    db = FakeReviewDB(
+        assessment=assessment,
+        classes=[{"id": "cls-1", "name": "AP Stats", "teacher_id": "t-1", "default_notation": "ab"}],
+        enrollments=[{"class_id": "cls-1", "student_id": "stu-1"}],
+        submissions=[submission],
+    )
+
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _a: {"user": SimpleNamespace(id="t-1"), "db": db})
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_a: None)
+    monkeypatch.setattr(main, "verify_student_session", lambda _a: (db, SimpleNamespace(id="stu-1")))
+
+    client = TestClient(main.app)
+    headers = {"Authorization": "Bearer tok"}
+
+    # Hidden by default
+    blocked = client.get("/api/student/assessments/exam-rev-1/review", headers=headers)
+    assert blocked.status_code == 403
+    assert main._get_student_tasks(db, "stu-1")[0]["results_released"] is False
+
+    # Teacher releases results
+    rel = client.patch(
+        "/api/teacher/assessments/exam-rev-1/results-release",
+        headers=headers,
+        json={"results_release_mode": "full_review"},
+    )
+    assert rel.status_code == 200
+    assert rel.json()["results_release_mode"] == "full_review"
+    assert main._get_student_tasks(db, "stu-1")[0]["results_released"] is True
+
+    # Student can now read review, with teacher override overlaid from question_breakdown
+    rev = client.get("/api/student/assessments/exam-rev-1/review", headers=headers)
+    assert rev.status_code == 200
+    data = rev.json()
+    q1 = data["questions"][0]
+    assert q1["teacher_override"] is True
+    assert q1["score"] == 1.0
+    assert q1["steps"][0]["earned_credit"] is True
+    assert q1["solution"] == "<p>Step solution</p>"
+
+    # Non-test rejects results release toggle
+    assessment["type"] = "assignment"
+    bad_type = client.patch(
+        "/api/teacher/assessments/exam-rev-1/results-release",
+        headers=headers,
+        json={"results_release_mode": "full_review"},
+    )
+    assert bad_type.status_code == 400
+
+    # UI wiring checks
+    assert "test-results-release-mode" in (ROOT / "app" / "templates" / "create_assessment.html").read_text(encoding="utf-8")
+    assert "live-release-results-btn" in (ROOT / "app" / "templates" / "teacher_live.html").read_text(encoding="utf-8")
+    assert "student-exam-review-dialog" in (ROOT / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert "openStudentAssessmentReview" in (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+
+
+def test_teacher_printable_assessment_endpoint_and_page(monkeypatch):
+    task = {
+        "id": "print-1",
+        "class_id": "cls-1",
+        "title": "Unit 5 Printable Quiz",
+        "type": "test",
+        "due_date": "2027-01-15",
+        "config": {
+            "time_limit_minutes": 35,
+            "blocks": [
+                {
+                    "id": "b1",
+                    "topic": "left_tail",
+                    "title": "Normal Left Tail",
+                    "count": 1,
+                    "reading_difficulty": "standard",
+                    "variation_mode": "same_prompt_same_numbers",
+                    "problem_seed": 222333444,
+                    "number_seed": 222333444,
+                },
+                {
+                    "id": "b2",
+                    "topic": "frq_ci_prop_1samp",
+                    "title": "1-Prop CI FRQ",
+                    "count": 1,
+                    "reading_difficulty": "standard",
+                    "variation_mode": "random",
+                    "problem_seed": None,
+                    "number_seed": None,
+                },
+            ],
+        },
+    }
+    fake_db = SimpleNamespace(
+        table=lambda _name: SimpleNamespace(
+            select=lambda *_a, **_kw: SimpleNamespace(
+                eq=lambda *_a2, **_kw2: SimpleNamespace(
+                    execute=lambda: SimpleNamespace(data=[{"id": "cls-1", "default_notation": "ab"}])
+                )
+            )
+        )
+    )
+    monkeypatch.setattr(main, "verify_teacher_access", lambda _a: {"user": SimpleNamespace(id="t-1"), "db": fake_db})
+    monkeypatch.setattr(main, "_verify_teacher_assessment_access", lambda *_a: task)
+
+    client = TestClient(main.app)
+    page = client.get("/teacher/assessments/print-1/print")
+    assert page.status_code == 200
+    assert "/static/teacher_print.js" in page.text
+    for elem_id in ("print-toggle-workspace", "print-toggle-key", "print-toggle-solutions", "print-reroll-btn"):
+        assert elem_id in page.text
+
+    headers = {"Authorization": "Bearer tok"}
+    r1 = client.get("/api/teacher/assessments/print-1/printable?version_seed=12345", headers=headers)
+    r2 = client.get("/api/teacher/assessments/print-1/printable?version_seed=12345", headers=headers)
+    r3 = client.get("/api/teacher/assessments/print-1/printable?version_seed=67890", headers=headers)
+    assert r1.status_code == 200 and r2.status_code == 200 and r3.status_code == 200
+    p1, p2, p3 = r1.json(), r2.json(), r3.json()
+    assert p1 == p2
+    assert p1["questions"][0]["prompt"] == p3["questions"][0]["prompt"]  # same_prompt_same_numbers locked
+    assert p1["questions"][1]["exemplar"] or p1["questions"][1]["solution"]  # FRQ exemplar preserved for key
+    assert p1["questions"][0]["plot_data"] is not None
+
 
 
 

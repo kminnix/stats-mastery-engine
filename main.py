@@ -84,6 +84,11 @@ from app.engine.step_slicer import (
     generate_single_step,
     slice_problem_to_step,
 )
+from app.engine.assessment_views import (
+    is_results_released,
+    normalize_results_release_mode,
+)
+from app.routes.assessment_views import router as assessment_views_router
 from app.routes.coach import (
     CoachRequest,
     _build_coach_context,
@@ -125,6 +130,7 @@ app = FastAPI(
 )
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
+app.include_router(assessment_views_router)
 app.include_router(coach_router)
 app.include_router(problems_router)
 app.include_router(feedback_router)
@@ -3810,6 +3816,7 @@ def get_teacher_assessment_in_progress(assessment_id: str, authorization: Option
     default_notation = _get_class_default_notation(db, task.get("class_id"))
 
     time_limit_minutes = (task.get("config") or {}).get("time_limit_minutes") if task.get("type") == "test" else None
+    results_release_mode = normalize_results_release_mode((task.get("config") or {}).get("results_release_mode"))
 
     try:
         draft_res = (
@@ -3826,6 +3833,7 @@ def get_teacher_assessment_in_progress(assessment_id: str, authorization: Option
                 "assessment_title": task.get("title") or "",
                 "task_type": task.get("type") or "assignment",
                 "time_limit_minutes": time_limit_minutes,
+                "results_release_mode": results_release_mode,
                 "server_drafts_available": False,
             }
         raise HTTPException(status_code=400, detail=f"Could not load in-progress assessments: {exc}") from exc
@@ -3837,6 +3845,7 @@ def get_teacher_assessment_in_progress(assessment_id: str, authorization: Option
             "assessment_title": task.get("title") or "",
             "task_type": task.get("type") or "assignment",
             "time_limit_minutes": time_limit_minutes,
+            "results_release_mode": results_release_mode,
             "server_drafts_available": True,
         }
 
@@ -3882,6 +3891,7 @@ def get_teacher_assessment_in_progress(assessment_id: str, authorization: Option
         "assessment_title": task.get("title") or "",
         "task_type": task.get("type") or "assignment",
         "time_limit_minutes": time_limit_minutes,
+        "results_release_mode": results_release_mode,
         "server_drafts_available": True,
     }
 
@@ -5400,6 +5410,7 @@ def _get_student_tasks(db: Client, student_id: str):
             "requires_access_code": a["requires_access_code"],
             "access_unlocked": False if (a.get("type") == "test" and already_submitted) else a["access_unlocked"],
             "already_submitted": already_submitted,
+            "results_released": is_results_released(a, status, already_submitted=already_submitted),
             "parent_assessment_id": a.get("parent_assessment_id"),
             "status": status,
             "score": score,

@@ -1465,7 +1465,8 @@ async function publishAssessment() {
         access_code: type === 'test' ? document.getElementById('test-access-code').value.trim() || null : null,
         ...(type === 'test' ? {
             tab_leave_action: document.getElementById('test-tab-leave-action').value || 'log_only',
-            disable_prompt_copy: document.getElementById('test-disable-prompt-copy').checked
+            disable_prompt_copy: document.getElementById('test-disable-prompt-copy').checked,
+            results_release_mode: document.getElementById('test-results-release-mode')?.value === 'full_review' ? 'full_review' : 'hidden'
         } : {}),
         time_limit_minutes: type === 'test' ? timeLimitMinutes : null,
         ...(assignmentDefaults ? { assignment_defaults: assignmentDefaults } : {}),
@@ -1667,6 +1668,10 @@ async function initializeBuilder() {
         document.getElementById('test-access-code').value = assessment.config?.access_code || '';
         document.getElementById('test-time-limit').value = assessment.config?.time_limit_minutes ?? '';
         document.getElementById('test-tab-leave-action').value = assessment.config?.tab_leave_action || 'log_only';
+        const releaseSel = document.getElementById('test-results-release-mode');
+        if (releaseSel) {
+            releaseSel.value = assessment.config?.results_release_mode === 'full_review' ? 'full_review' : 'hidden';
+        }
         document.getElementById('test-disable-prompt-copy').checked = assessment.config?.disable_prompt_copy === true;
         document.getElementById('correction-policy-select').value = assessment.config?.correction_policy || 'separate';
         document.getElementById('recovery-pct').value = assessment.config?.recovery_pct ?? 50;

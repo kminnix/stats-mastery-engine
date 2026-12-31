@@ -1960,6 +1960,13 @@ function renderAssessmentsList() {
             timeBadge.textContent = `⏱ ${item.config.time_limit_minutes}m`;
             titleCell.appendChild(timeBadge);
         }
+        if (itemType === 'test' && item.config?.results_release_mode === 'full_review') {
+            const releaseBadge = document.createElement('span');
+            releaseBadge.className = 'assess-meta-pill';
+            releaseBadge.style.cssText = 'background:#dcfce7;color:#166534;border:1px solid #86efac;';
+            releaseBadge.textContent = '📋 Review Released';
+            titleCell.appendChild(releaseBadge);
+        }
         if (itemType === 'test_correction') {
             const corrBadge = document.createElement('span');
             corrBadge.className = 'assess-meta-pill';
@@ -1985,6 +1992,9 @@ function renderAssessmentsList() {
         if (!showArchivedAssessments && itemType === 'test') {
             actionsGroup.appendChild(makeIconButton('🩹', 'Create test corrections', () => createTestCorrections(item.id, title)));
         }
+        actionsGroup.appendChild(makeIconButton('🖨', 'Print worksheet / answer key', () => {
+            window.open(`/teacher/assessments/${encodeURIComponent(item.id)}/print`, '_blank', 'noopener,noreferrer');
+        }));
         if (!showArchivedAssessments) {
             actionsGroup.appendChild(makeIconButton('🗑', 'Move to Trash', () => archiveAssessment(item.id, title), 'is-danger'));
         } else {

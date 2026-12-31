@@ -8348,3 +8348,239 @@ window.addEventListener('load', () => {
         window.showToast?.(error.message || 'Could not initialize the student workspace.', { type: 'error' });
     });
 });
+
+function closeStudentAssessmentReview() {
+    const dialog = document.getElementById('student-exam-review-dialog');
+    if (!dialog) return;
+    if (typeof dialog.close === 'function' && dialog.open) {
+        dialog.close();
+    } else {
+        dialog.removeAttribute('open');
+    }
+}
+
+function _buildReviewStatusPill(status, override = false) {
+    const pill = document.createElement('span');
+    const styleMap = {
+        completed_correct: { label: '✔ Correct', bg: '#dcfce7', fg: '#166534', border: '#86efac' },
+        completed_partial: { label: '◐ Partial', bg: '#fef3c7', fg: '#92400e', border: '#fcd34d' },
+        completed_incorrect: { label: '✘ Incorrect', bg: '#fee2e2', fg: '#991b1b', border: '#fca5a5' },
+    };
+    const info = styleMap[status] || styleMap.completed_incorrect;
+    pill.style.cssText = `display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:0.78rem;font-weight:700;background:${info.bg};color:${info.fg};border:1px solid ${info.border};white-space:nowrap;`;
+    pill.textContent = override ? `${info.label} · Teacher Adjusted` : info.label;
+    return pill;
+}
+
+async function openStudentAssessmentReview(assessmentId, title = 'Assessment Review') {
+    const dialog = document.getElementById('student-exam-review-dialog');
+    const titleEl = document.getElementById('student-exam-review-title');
+    const metaEl = document.getElementById('student-exam-review-meta');
+    const bodyEl = document.getElementById('student-exam-review-body');
+    if (!dialog || !bodyEl) return;
+
+    if (titleEl) titleEl.textContent = title || 'Assessment Review';
+    if (metaEl) metaEl.textContent = 'Loading your submitted review…';
+    bodyEl.innerHTML = '<p style="color:#64748b;margin:0;">Loading questions, feedback, and worked solutions…</p>';
+    if (typeof dialog.showModal === 'function') {
+        if (!dialog.open) dialog.showModal();
+    } else {
+        dialog.setAttribute('open', 'open');
+    }
+
+    try {
+        const res = await fetch(
+            `/api/student/assessments/${encodeURIComponent(assessmentId)}/review`,
+            { headers: typeof getAuthHeaders === 'function' ? getAuthHeaders() : {} }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.detail || `Could not load assessment review (${res.status}).`);
+        }
+
+        if (titleEl) titleEl.textContent = data.title || title || 'Assessment Review';
+        const scorePart = data.score !== null && data.score !== undefined ? `Score: ${data.score}%` : 'Submitted';
+        const submittedDate = data.submitted_at ? new Date(data.submitted_at) : null;
+        const datePart = submittedDate && !Number.isNaN(submittedDate.getTime())
+            ? ` • Submitted ${submittedDate.toLocaleString()}`
+            : '';
+        if (metaEl) metaEl.textContent = `${scorePart}${datePart} • Read-only review`;
+
+        const questions = Array.isArray(data.questions) ? data.questions : [];
+        if (!questions.length) {
+            bodyEl.innerHTML = '<p style="color:#64748b;margin:0;">No question breakdown is available for this submission.</p>';
+            return;
+        }
+
+        bodyEl.replaceChildren();
+        questions.forEach(q => {
+            const card = document.createElement('article');
+            card.style.cssText = 'background:#ffffff;border:1px solid #cbd5e1;border-radius:10px;padding:16px 18px;margin-bottom:14px;';
+
+            const head = document.createElement('div');
+            head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
+            const qTitle = document.createElement('h3');
+            qTitle.style.cssText = 'margin:0;font-size:1rem;color:#0f172a;';
+            const pct = Number.isFinite(Number(q.score)) ? ` (${Math.round(Number(q.score) * 100)}%)` : '';
+            qTitle.textContent = `Q${q.q_num}: ${q.title || q.topic || 'Question'}${pct}`;
+            head.append(qTitle, _buildReviewStatusPill(q.status, Boolean(q.teacher_override)));
+            card.appendChild(head);
+
+            if (q.has_snapshot === false) {
+                const note = document.createElement('p');
+                note.style.cssText = 'margin:0 0 10px;padding:8px 12px;border-radius:6px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:0.84rem;';
+                note.textContent = 'This assessment was submitted before full question snapshots were enabled, so only your recorded score summary is available.';
+                card.appendChild(note);
+            }
+
+            if (q.prompt) {
+                const promptBox = document.createElement('div');
+                promptBox.className = 'problem-text';
+                promptBox.style.cssText = 'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin-bottom:10px;line-height:1.55;overflow-x:auto;';
+                promptBox.innerHTML = q.prompt;
+                card.appendChild(promptBox);
+            }
+
+            if (q.table_data && Array.isArray(q.table_data.headers) && Array.isArray(q.table_data.rows)) {
+                const tblWrap = document.createElement('div');
+                tblWrap.style.overflowX = 'auto';
+                tblWrap.style.marginBottom = '10px';
+                const tbl = document.createElement('table');
+                tbl.style.cssText = 'border-collapse:collapse;font-size:0.86rem;background:#ffffff;';
+                const thead = document.createElement('thead');
+                const hRow = document.createElement('tr');
+                q.table_data.headers.forEach(h => {
+                    const th = document.createElement('th');
+                    th.style.cssText = 'border:1px solid #cbd5e1;padding:5px 10px;background:#f1f5f9;text-align:left;';
+                    th.textContent = String(h);
+                    hRow.appendChild(th);
+                });
+                thead.appendChild(hRow);
+                tbl.appendChild(thead);
+                const tbody = document.createElement('tbody');
+                q.table_data.rows.forEach(r => {
+                    const tr = document.createElement('tr');
+                    (Array.isArray(r) ? r : [r]).forEach(cellVal => {
+                        const td = document.createElement('td');
+                        td.style.cssText = 'border:1px solid #cbd5e1;padding:5px 10px;';
+                        td.textContent = String(cellVal);
+                        tr.appendChild(td);
+                    });
+                    tbody.appendChild(tr);
+                });
+                tbl.appendChild(tbody);
+                tblWrap.appendChild(tbl);
+                card.appendChild(tblWrap);
+            }
+
+            if (Array.isArray(q.steps) && q.steps.length > 0) {
+                const stepWrap = document.createElement('div');
+                stepWrap.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+                q.steps.forEach(s => {
+                    const sCard = document.createElement('div');
+                    sCard.style.cssText = 'border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;background:#f8fafc;';
+                    const sHead = document.createElement('div');
+                    sHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;';
+                    const sLabel = document.createElement('span');
+                    sLabel.style.cssText = 'font-weight:600;font-size:0.9rem;color:#1e293b;';
+                    sLabel.textContent = `Step ${s.step_num}: ${s.label || ''}`;
+                    const sStatus = s.earned_credit ? 'completed_correct' : 'completed_incorrect';
+                    sHead.append(sLabel, _buildReviewStatusPill(sStatus, Boolean(s.teacher_override)));
+
+                    const cols = document.createElement('div');
+                    cols.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;font-size:0.86rem;';
+                    const yourBox = document.createElement('div');
+                    yourBox.style.cssText = 'background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;';
+                    const vals = Array.isArray(s.student_values) ? s.student_values.filter(v => String(v ?? '') !== '') : [];
+                    const yourLbl = document.createElement('div');
+                    yourLbl.style.cssText = 'font-size:0.72rem;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:3px;';
+                    yourLbl.textContent = 'Your Answer';
+                    const yourVal = document.createElement('div');
+                    yourVal.textContent = vals.length ? vals.join(', ') : 'No answer recorded';
+                    yourBox.append(yourLbl, yourVal);
+
+                    const keyBox = document.createElement('div');
+                    keyBox.style.cssText = 'background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:8px 10px;';
+                    const keyLbl = document.createElement('div');
+                    keyLbl.style.cssText = 'font-size:0.72rem;font-weight:700;text-transform:uppercase;color:#92400e;margin-bottom:3px;';
+                    keyLbl.textContent = 'Expected Answer';
+                    const keyVal = document.createElement('div');
+                    const exps = Array.isArray(s.expected) ? s.expected.filter(Boolean) : [];
+                    keyVal.textContent = exps.length ? exps.join(' | ') : 'See worked solution below';
+                    keyBox.append(keyLbl, keyVal);
+
+                    cols.append(yourBox, keyBox);
+                    sCard.append(sHead, cols);
+                    stepWrap.appendChild(sCard);
+                });
+                card.appendChild(stepWrap);
+            } else {
+                const cols = document.createElement('div');
+                cols.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;font-size:0.86rem;';
+                const yourBox = document.createElement('div');
+                yourBox.style.cssText = 'background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:10px 12px;';
+                const yourLbl = document.createElement('div');
+                yourLbl.style.cssText = 'font-size:0.72rem;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:4px;';
+                yourLbl.textContent = 'Your Response';
+                const yourVal = document.createElement('div');
+                yourVal.style.whiteSpace = 'pre-wrap';
+                yourVal.textContent = q.frq_response_text || q.answer || 'No answer recorded';
+                yourBox.append(yourLbl, yourVal);
+                if (q.frq_evaluation?.sections) {
+                    const secWrap = document.createElement('div');
+                    secWrap.style.cssText = 'margin-top:8px;display:flex;flex-direction:column;gap:4px;font-size:0.82rem;border-top:1px solid #e2e8f0;padding-top:6px;';
+                    Object.entries(q.frq_evaluation.sections).forEach(([secName, sec]) => {
+                        const row = document.createElement('div');
+                        const strong = document.createElement('strong');
+                        strong.textContent = `${secName.toUpperCase()} (${sec.score_code || ''}): `;
+                        row.append(strong, document.createTextNode(sec.feedback || ''));
+                        secWrap.appendChild(row);
+                    });
+                    yourBox.appendChild(secWrap);
+                }
+
+                const keyBox = document.createElement('div');
+                keyBox.style.cssText = 'background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:10px 12px;';
+                const keyLbl = document.createElement('div');
+                keyLbl.style.cssText = 'font-size:0.72rem;font-weight:700;text-transform:uppercase;color:#92400e;margin-bottom:4px;';
+                keyLbl.textContent = 'Answer Key / Exemplar';
+                const keyVal = document.createElement('div');
+                keyVal.style.whiteSpace = 'pre-wrap';
+                keyVal.textContent = q.expected_answer || 'See worked solution below';
+                keyBox.append(keyLbl, keyVal);
+                cols.append(yourBox, keyBox);
+                card.appendChild(cols);
+            }
+
+            if (q.solution) {
+                const details = document.createElement('details');
+                details.open = false;
+                details.style.cssText = 'margin-top:10px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 12px;';
+                const summary = document.createElement('summary');
+                summary.style.cssText = 'cursor:pointer;font-weight:700;color:#92400e;font-size:0.86rem;';
+                summary.textContent = 'Worked Solution / Model Response';
+                const solContent = document.createElement('div');
+                solContent.style.cssText = 'margin-top:8px;background:#ffffff;border:1px solid #fde68a;border-radius:6px;padding:10px 12px;line-height:1.55;font-size:0.88rem;';
+                solContent.innerHTML = q.solution;
+                details.append(summary, solContent);
+                card.appendChild(details);
+            }
+
+            bodyEl.appendChild(card);
+        });
+
+        if (typeof triggerKaTeX === 'function') {
+            triggerKaTeX(bodyEl);
+        }
+    } catch (error) {
+        if (metaEl) metaEl.textContent = 'Review unavailable';
+        const errP = document.createElement('p');
+        errP.setAttribute('role', 'alert');
+        errP.style.cssText = 'color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;padding:12px 14px;border-radius:8px;margin:0;';
+        errP.textContent = error.message || 'Could not load assessment review.';
+        bodyEl.replaceChildren(errP);
+    }
+}
+
+window.openStudentAssessmentReview = openStudentAssessmentReview;
+window.closeStudentAssessmentReview = closeStudentAssessmentReview;

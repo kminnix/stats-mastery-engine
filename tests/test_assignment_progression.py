@@ -295,7 +295,10 @@ def test_frontend_progression_helpers_and_ui_wiring():
     app_js = Path("app/static/app.js").read_text(encoding="utf-8")
     teacher_js = Path("app/static/teacher.js").read_text(encoding="utf-8")
     teacher_html = Path("app/templates/teacher.html").read_text(encoding="utf-8")
-    teacher_live = Path("app/templates/teacher_live.html").read_text(encoding="utf-8")
+    teacher_live_html = Path("app/templates/teacher_live.html").read_text(encoding="utf-8")
+    teacher_live_js = Path("app/static/teacher_live.js").read_text(encoding="utf-8")
+    assert "/static/teacher_live.js" in teacher_live_html
+    teacher_live = teacher_live_html + "\n" + teacher_live_js
     builder_html = Path("app/templates/create_assessment.html").read_text(encoding="utf-8")
     builder_js = Path("app/static/create_assessment.js").read_text(encoding="utf-8")
 

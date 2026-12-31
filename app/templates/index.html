@@ -498,7 +498,9 @@
                 status === 'submitted' || status === 'completed' || task.already_submitted === true
             );
             if (submittedTest) {
-                statusBadge.textContent = '🔒 Test Submitted';
+                statusBadge.textContent = task.score !== null && task.score !== undefined
+                    ? `🔒 Test Submitted · ${task.score}%`
+                    : '🔒 Test Submitted';
             } else if (status === 'submitted' && task.score !== null && task.score !== undefined) {
                 statusBadge.textContent = `Submitted · ${task.score}%`;
             } else if (status === 'in_progress') {
@@ -540,7 +542,19 @@
                     container.prepend(message);
                 });
             });
-            actions.append(statusBadge, button);
+            actions.append(statusBadge);
+            if (submittedTest && task.results_released === true) {
+                const reviewBtn = document.createElement('button');
+                reviewBtn.type = 'button';
+                reviewBtn.className = 'btn-secondary';
+                reviewBtn.style.cssText = 'padding: 6px 14px; font-size: 0.85rem;';
+                reviewBtn.textContent = '📋 Review Results';
+                reviewBtn.addEventListener('click', () => {
+                    window.openStudentAssessmentReview?.(task.assessment_id, task.title || 'Assessment Review');
+                });
+                actions.append(reviewBtn);
+            }
+            actions.append(button);
             item.append(details, actions);
             container.appendChild(item);
         });
@@ -725,5 +739,15 @@
         </div>
     </div>
 </div>
+<dialog id="student-exam-review-dialog" aria-labelledby="student-exam-review-title" style="width: min(960px, 95vw); max-height: 90vh; border: 1px solid #cbd5e1; border-radius: 14px; padding: 0; box-shadow: 0 24px 48px rgba(15, 23, 42, 0.25); background: #f8fafc; color: #0f172a;">
+    <div style="position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 16px 22px; background: #ffffff; border-bottom: 1px solid #e2e8f0;">
+        <div>
+            <h2 id="student-exam-review-title" style="margin: 0; font-size: 1.2rem; color: #0f172a;">Assessment Review</h2>
+            <p id="student-exam-review-meta" style="margin: 4px 0 0; font-size: 0.86rem; color: #475569;"></p>
+        </div>
+        <button type="button" class="btn-secondary" onclick="window.closeStudentAssessmentReview?.()" style="padding: 6px 14px;">Close</button>
+    </div>
+    <div id="student-exam-review-body" style="padding: 18px 22px 26px; overflow-y: auto; max-height: calc(90vh - 82px);"></div>
+</dialog>
 </body>
 </html>

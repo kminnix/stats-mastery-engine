@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Print Worksheet &amp; Answer Key — QEDeram Teacher</title>
+    <link rel="icon" type="image/png" href="/static/img/ram-icon.png">
+    <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+    <style>
+        body {
+            background: #e2e8f0;
+            margin: 0;
+            color: #0f172a;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .print-toolbar {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            padding: 12px 20px;
+            background: #ffffff;
+            border-bottom: 1px solid #cbd5e1;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+        }
+        .print-toolbar-group {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .print-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.88rem;
+            color: #1e293b;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            padding: 5px 10px;
+            cursor: pointer;
+            user-select: none;
+        }
+        .print-form-input {
+            width: 82px;
+            padding: 5px 8px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 0.86rem;
+        }
+        .print-sheet {
+            max-width: 8.5in;
+            min-height: 10in;
+            margin: 22px auto 40px;
+            padding: 0.65in 0.7in;
+            background: #ffffff;
+            box-shadow: 0 6px 24px rgba(15, 23, 42, 0.12);
+            box-sizing: border-box;
+        }
+        .print-key-banner {
+            display: none;
+            margin-bottom: 14px;
+            padding: 8px 14px;
+            border: 2px solid #b45309;
+            background: #fffbeb;
+            color: #92400e;
+            font-weight: 800;
+            letter-spacing: 0.06em;
+            text-align: center;
+            text-transform: uppercase;
+            border-radius: 6px;
+        }
+        .print-sheet-header {
+            border-bottom: 2px solid #0f172a;
+            padding-bottom: 12px;
+            margin-bottom: 20px;
+        }
+        .print-sheet-header h1 {
+            margin: 0 0 6px;
+            font-size: 1.45rem;
+            color: #0f172a;
+        }
+        .print-header-meta {
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            font-size: 0.88rem;
+            color: #334155;
+            margin-bottom: 12px;
+        }
+        .print-student-lines {
+            display: grid;
+            grid-template-columns: 2fr 1fr 1fr;
+            gap: 16px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            padding-top: 4px;
+        }
+        .print-student-line {
+            border-bottom: 1px solid #0f172a;
+            padding-bottom: 2px;
+        }
+        .print-question {
+            margin-bottom: 22px;
+            padding-bottom: 16px;
+            border-bottom: 1px dashed #cbd5e1;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+        .print-question:last-child {
+            border-bottom: none;
+        }
+        .print-q-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 10px;
+            margin-bottom: 6px;
+        }
+        .print-q-title {
+            font-weight: 700;
+            font-size: 1rem;
+            color: #0f172a;
+        }
+        .print-q-meta {
+            font-size: 0.78rem;
+            color: #64748b;
+        }
+        .print-q-prompt {
+            font-size: 0.95rem;
+            line-height: 1.5;
+            margin-bottom: 10px;
+        }
+        .print-table {
+            border-collapse: collapse;
+            margin: 8px 0 12px;
+            font-size: 0.86rem;
+        }
+        .print-table th, .print-table td {
+            border: 1px solid #334155;
+            padding: 5px 10px;
+            text-align: left;
+        }
+        .print-table th {
+            background: #f1f5f9;
+        }
+        .print-visual {
+            margin: 10px 0 12px;
+            text-align: center;
+        }
+        .print-options {
+            margin: 6px 0 10px;
+            padding-left: 20px;
+            font-size: 0.9rem;
+        }
+        .print-step {
+            margin: 8px 0;
+            font-size: 0.9rem;
+        }
+        .print-workspace-box {
+            margin-top: 6px;
+            border: 1px solid #94a3b8;
+            border-radius: 4px;
+            min-height: 58px;
+            padding: 6px 8px;
+            color: #94a3b8;
+            font-size: 0.74rem;
+        }
+        .print-workspace-frq {
+            min-height: 155px;
+        }
+        .print-answer-line {
+            margin-top: 6px;
+            font-size: 0.86rem;
+            color: #334155;
+        }
+        .print-key-box {
+            margin-top: 8px;
+            padding: 8px 12px;
+            border-left: 3px solid #d97706;
+            background: #fffbeb;
+            color: #78350f;
+            font-size: 0.86rem;
+            white-space: pre-wrap;
+        }
+        .print-solution-box {
+            margin-top: 8px;
+            padding: 10px 12px;
+            border: 1px solid #fde68a;
+            background: #fefce8;
+            font-size: 0.86rem;
+            line-height: 1.5;
+            border-radius: 4px;
+        }
+        .print-error {
+            padding: 14px 18px;
+            border: 1px solid #fecaca;
+            background: #fef2f2;
+            color: #991b1b;
+            border-radius: 8px;
+            margin: 16px 0;
+        }
+        @media print {
+            body {
+                background: #ffffff;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .print-sheet {
+                margin: 0;
+                padding: 0;
+                max-width: none;
+                min-height: 0;
+                box-shadow: none;
+            }
+            .print-question {
+                break-inside: avoid;
+                page-break-inside: avoid;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="print-toolbar no-print">
+    <div class="print-toolbar-group">
+        <a href="/teacher" class="btn-secondary btn-sm" style="text-decoration: none;">← Dashboard</a>
+        <label class="print-toggle">
+            <input type="checkbox" id="print-toggle-workspace" checked>
+            Show Work Space
+        </label>
+        <label class="print-toggle">
+            <input type="checkbox" id="print-toggle-key">
+            Show Answer Key
+        </label>
+        <label class="print-toggle">
+            <input type="checkbox" id="print-toggle-solutions">
+            Show Worked Solutions
+        </label>
+    </div>
+    <div class="print-toolbar-group">
+        <label style="font-size: 0.85rem; color: #334155; display: inline-flex; align-items: center; gap: 6px;">
+            Form:
+            <input type="text" id="print-form-label" class="print-form-input" value="Form A" maxlength="20">
+        </label>
+        <button type="button" id="print-reroll-btn" class="btn-secondary btn-sm">🎲 New Form Version</button>
+        <button type="button" id="print-now-btn" class="btn-primary btn-sm">🖨 Print / Save PDF</button>
+    </div>
+</div>
+
+<main class="print-sheet" id="print-sheet">
+    <div id="print-key-banner" class="print-key-banner">Teacher Answer Key</div>
+    <header class="print-sheet-header">
+        <h1 id="print-title">Loading printable assessment…</h1>
+        <div class="print-header-meta">
+            <span id="print-meta-left"></span>
+            <span id="print-meta-right"></span>
+        </div>
+        <div class="print-student-lines" id="print-student-lines">
+            <div class="print-student-line">Name:</div>
+            <div class="print-student-line">Date:</div>
+            <div class="print-student-line">Period:</div>
+        </div>
+    </header>
+    <div id="print-questions-container">
+        <p style="color: #64748b;">Loading questions…</p>
+    </div>
+</main>
+
+<script>
+    window.ASSESSMENT_ID = {{ assessment_id | tojson }};
+    window.SUPABASE_URL = {{ supabase_url | tojson }};
+    window.SUPABASE_KEY = {{ supabase_key | tojson }};
+</script>
+<script src="/static/teacher_print.js?v={{ static_version }}"></script>
+</body>
+</html>

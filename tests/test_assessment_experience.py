@@ -1312,7 +1312,10 @@ def test_live_assignment_feed_and_remote_help(monkeypatch):
     assert live_page.status_code == 200
     assert "assess-1" in live_page.text
     assert "live-student-filter" in live_page.text
-    assert "🔑 Teacher Answer Key & Worked Solution" in live_page.text
+    assert "/static/teacher_live.js" in live_page.text
+    with open("app/static/teacher_live.js", encoding="utf-8") as fh:
+        teacher_live_js = fh.read()
+    assert "🔑 Teacher Answer Key & Worked Solution" in teacher_live_js
 
     with open("app/templates/teacher.html", encoding="utf-8") as fh:
         teacher_html = fh.read()
