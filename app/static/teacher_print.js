@@ -258,7 +258,6 @@ function renderPrintableSheet() {
                     const isFrqStep = s.input_type === 'frq' || s.input_type === 'textarea';
                     const ws = document.createElement('div');
                     ws.className = `print-workspace-box${isFrqStep ? ' print-workspace-frq' : ''}`;
-                    ws.textContent = isFrqStep ? 'Write your response here' : 'Show work / answer';
                     stepEl.appendChild(ws);
                 } else {
                     const line = document.createElement('div');
@@ -280,7 +279,6 @@ function renderPrintableSheet() {
             if (showWorkspace) {
                 const ws = document.createElement('div');
                 ws.className = `print-workspace-box${isFrq ? ' print-workspace-frq' : ''}`;
-                ws.textContent = isFrq ? 'Write your full State / Plan / Do / Conclude response here' : 'Show your work here';
                 block.appendChild(ws);
             }
             const ansLine = document.createElement('div');
