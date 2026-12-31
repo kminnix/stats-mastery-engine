@@ -61,7 +61,11 @@ def _scrub_explicit_measurement_labels(prompt: str, scrub_x_counts: bool = True)
         ),
         prompt,
     )
-    prompt = prompt.replace("Independent samples have a sample of", "Independent samples include a sample of")
+    prompt = re.sub(
+        r"\bIndependent ((?:random |convenience |self-selected )?samples) have a sample of",
+        r"Independent \1 include a sample of",
+        prompt,
+    )
 
     pair_pattern = re.compile(
         rf"(?<![A-Za-z0-9_]){open_math}x(?:\s*_\s*(?:\{{\s*[12]\s*\}}|[12])|[₁₂])"

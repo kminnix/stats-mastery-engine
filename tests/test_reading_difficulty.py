@@ -449,6 +449,21 @@ class ReadingDifficultyTests(unittest.TestCase):
             self.assertIn("parent.title.replace(/\\s*\\(Full\\)\\s*$/i, '')", src, path)
             self.assertIn("Step ${index + 1}: ${label}", src, path)
 
+    def test_two_sample_ht_advanced_always_states_random_when_met(self):
+        from app.engine.hypothesis_testing import generate_ht_problem
+
+        random.seed(2026)
+        for topic in ("ht_prop_z_2samp", "ht_mean_t_2samp"):
+            for _ in range(30):
+                prob = generate_ht_problem(topic, "advanced")
+                cond_step = next(s for s in prob["steps"] if "Condition" in s.get("label", ""))
+                random_inp = next(
+                    (i for i in cond_step.get("inputs", []) if "random" in (i.get("id", "") + i.get("label", "")).lower()),
+                    None,
+                )
+                if random_inp is not None and random_inp.get("expected") == ["Met"]:
+                    self.assertRegex(prob["prompt"], r"(?i)\brandom(?:ly)?\b")
+
 
 if __name__ == "__main__":
     unittest.main()

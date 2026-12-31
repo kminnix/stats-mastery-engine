@@ -810,7 +810,7 @@ def generate_two_sample_mean_t_test() -> Dict[str, Any]:
         title="2-Sample t-Test for Means",
         prompt=(
             f"Compare mean {context_noun} for {group1} and {group2}. The null claim is "
-            f"\\(H_0:\\mu_1-\\mu_2=0\\). Independent samples have "
+            f"\\(H_0:\\mu_1-\\mu_2=0\\). Independent random samples have "
             f"\\(n_1={n1},\\bar{{x}}_1={xbar1},s_1={s1}\\) and "
             f"\\(n_2={n2},\\bar{{x}}_2={xbar2},s_2={s2}\\), in {units}. "
             f"Test whether the mean for Group 1 is {direction} the mean for Group 2 "
@@ -884,7 +884,7 @@ def generate_two_sample_prop_z_test() -> Dict[str, Any]:
         title="2-Sample z-Test for Proportions",
         prompt=(
             f"A {context_noun} compares the proportion of {group1} and {group2} who {success_phrase}. "
-            f"The null claim is \\(H_0:p_1-p_2=0\\). Independent samples have "
+            f"The null claim is \\(H_0:p_1-p_2=0\\). Independent random samples have "
             f"\\(x_1={x1}\\) of \\(n_1={n1}\\) and \\(x_2={x2}\\) of \\(n_2={n2}\\). "
             f"Test whether the Group 1 proportion is {direction} the Group 2 proportion "
             f"at \\(\\alpha={alpha:g}\\)."
