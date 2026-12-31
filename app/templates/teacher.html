@@ -686,6 +686,7 @@
         <div class="view-nav">
             <button id="nav-gradebook-btn" class="view-nav-btn active" onclick="switchView('gradebook')">📈 Gradebook</button>
             <button id="nav-assess-btn" class="view-nav-btn" onclick="switchView('assessments')">📝 Assignments &amp; Tests</button>
+            <button id="nav-questions-btn" class="view-nav-btn" onclick="switchView('questions')">✏️ Question Bank</button>
             <button id="nav-roster-btn" class="view-nav-btn" onclick="switchView('roster')">👥 Roster</button>
             <button id="nav-item-analysis-btn" class="view-nav-btn" onclick="switchView('item-analysis')">📊 Item Analysis</button>
             <button id="nav-class-settings-btn" class="view-nav-btn" onclick="switchView('class-settings')">⚙️ Class Settings</button>
@@ -779,6 +780,50 @@
                 </thead>
                 <tbody id="assess-tbody">
                     <tr><td colspan="5" style="color: #94a3b8; padding: 24px;">Loading assessments...</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- 2b. Custom Question Bank View -->
+        <div id="questions-view" class="card-panel" style="display: none;">
+            <div class="panel-toolbar">
+                <h2 style="margin: 0; font-size: 1.2rem; color: #1e293b;">Custom Question Bank</h2>
+                <div class="panel-toolbar-actions">
+                    <div class="filter-pills">
+                        <button id="filter-active-questions-btn" type="button" class="btn-pill active" onclick="setCustomQuestionsArchiveFilter(false)">Active</button>
+                        <button id="filter-archived-questions-btn" type="button" class="btn-pill" onclick="setCustomQuestionsArchiveFilter(true)">📦 Archived</button>
+                    </div>
+                    <button type="button" class="btn-primary" onclick="openNewCustomQuestion()" style="padding: 8px 16px;">+ Create Custom Question</button>
+                </div>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px;">
+                <input id="custom-questions-search" type="search" placeholder="🔍 Search title or category..." autocomplete="off" style="flex: 1; min-width: 220px; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff;">
+                <select id="custom-questions-type-filter" aria-label="Filter by question type" style="padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff;">
+                    <option value="">All Types</option>
+                    <option value="numeric">Numeric / Formula</option>
+                    <option value="multiple_choice">Multiple Choice</option>
+                    <option value="multi_step">Multi-Step</option>
+                    <option value="free_response">Free Response (FRQ)</option>
+                </select>
+                <select id="custom-questions-category-filter" aria-label="Filter by category" style="padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff;">
+                    <option value="">All Categories</option>
+                </select>
+            </div>
+            <div id="custom-questions-unavailable-banner" style="display: none; padding: 12px 16px; margin-bottom: 12px; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; font-size: 0.9rem;">
+                <strong>Database setup required:</strong> The <code>custom_questions</code> table is not installed yet. Apply <code>supabase/migrations/20261231000000_custom_questions.sql</code> to enable saving custom questions.
+            </div>
+            <table class="data-table" id="custom-questions-table">
+                <thead>
+                    <tr>
+                        <th class="col-left">Title</th>
+                        <th>Category</th>
+                        <th>Type</th>
+                        <th>Updated</th>
+                        <th style="text-align: center; width: 170px;">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="custom-questions-tbody">
+                    <tr><td colspan="5" style="color: #94a3b8; padding: 24px;">Open Question Bank to load your custom questions.</td></tr>
                 </tbody>
             </table>
         </div>
@@ -1067,6 +1112,7 @@
     window.FRQ_TOPIC_TITLES = {{ frq_topic_titles | tojson }};
     window.TARGETED_STEP_LABELS = {{ targeted_step_labels | tojson }};
 </script>
+<script src="/static/custom_questions.js?v={{ static_version }}"></script>
 <script src="/static/teacher.js?v={{ static_version }}"></script>
 <dialog id="canvas-export-dialog" aria-labelledby="canvas-export-title" onclose="canvasExportState = null" style="width: min(720px, 90vw); max-height: 85vh; overflow-y: auto; border: 1px solid #cbd5e1; border-radius: 12px;">
     <h2 id="canvas-export-title">Match Canvas Gradebook</h2>

@@ -16,9 +16,12 @@ let assessSortField = 'created_at';
 let assessSortAsc = false;
 let activeView = 'gradebook';
 const teacherViews = new Set([
-    'gradebook', 'assessments', 'roster', 'item-analysis',
+    'gradebook', 'assessments', 'questions', 'roster', 'item-analysis',
     'class-settings', 'settings', 'reports'
 ]);
+let customQuestionsList = [];
+let showArchivedCustomQuestions = false;
+let customQuestionsAvailable = true;
 let teacherPreferences = {};
 let teacherClassesRequestVersion = 0;
 let showArchivedAssessments = false;
@@ -495,6 +498,7 @@ function switchView(viewName) {
     const viewElements = {
         gradebook: ['gradebook-view', 'nav-gradebook-btn'],
         assessments: ['assess-view', 'nav-assess-btn'],
+        questions: ['questions-view', 'nav-questions-btn'],
         roster: ['roster-view', 'nav-roster-btn'],
         'item-analysis': ['item-analysis-view', 'nav-item-analysis-btn'],
         'class-settings': ['class-settings-view', 'nav-class-settings-btn'],
@@ -513,6 +517,7 @@ function switchView(viewName) {
 
     if (viewName === 'gradebook') loadGradebook(false);
     else if (viewName === 'assessments') loadAssessments(false);
+    else if (viewName === 'questions') loadCustomQuestions();
     else if (viewName === 'roster') refreshRoster(false);
     else if (viewName === 'item-analysis') loadItemAnalysis();
     else if (viewName === 'class-settings') loadClassSettingsPanel();
@@ -705,6 +710,10 @@ function formatTeacherTopicTitle(topicId, providedTitle) {
     const rawTitle = String(providedTitle || '').trim();
     if (rawTitle && rawTitle !== rawTopic) return rawTitle;
     if (!rawTopic) return rawTitle || 'Topic';
+    if (rawTopic.startsWith('custom_')) {
+        const match = customQuestionsList.find(q => `custom_${q.id}` === rawTopic);
+        if (match?.title) return match.title;
+    }
     const frqTitles = (typeof window !== 'undefined' && window.FRQ_TOPIC_TITLES && typeof window.FRQ_TOPIC_TITLES === 'object')
         ? window.FRQ_TOPIC_TITLES
         : {};
@@ -3653,6 +3662,202 @@ async function promptCreateClass() {
         window.showToast?.('Error creating section.', { type: 'error' });
     }
 }
+
+function setCustomQuestionsArchiveFilter(archived) {
+    showArchivedCustomQuestions = Boolean(archived);
+    const activeBtn = document.getElementById('filter-active-questions-btn');
+    const archBtn = document.getElementById('filter-archived-questions-btn');
+    if (activeBtn) activeBtn.className = showArchivedCustomQuestions ? 'btn-pill' : 'btn-pill active';
+    if (archBtn) archBtn.className = showArchivedCustomQuestions ? 'btn-pill active' : 'btn-pill';
+    loadCustomQuestions();
+}
+
+function updateCustomQuestionCategoryOptions() {
+    const select = document.getElementById('custom-questions-category-filter');
+    if (!select) return;
+    const prev = select.value;
+    const categories = Array.from(new Set(
+        customQuestionsList.map(q => String(q.category || '').trim()).filter(Boolean)
+    )).sort((a, b) => a.localeCompare(b));
+    select.replaceChildren(new Option('All Categories', ''));
+    categories.forEach(cat => select.add(new Option(cat, cat)));
+    if (categories.includes(prev)) select.value = prev;
+}
+
+async function loadCustomQuestions() {
+    const tbody = document.getElementById('custom-questions-tbody');
+    const banner = document.getElementById('custom-questions-unavailable-banner');
+    if (!tbody || !currentUser || !window.CustomQuestionBank) return;
+    tbody.innerHTML = '<tr><td colspan="5" style="color: #94a3b8; padding: 24px;">Loading custom questions...</td></tr>';
+    try {
+        const data = await window.CustomQuestionBank.list(getAuthHeaders, showArchivedCustomQuestions);
+        customQuestionsAvailable = data?.custom_questions_available !== false;
+        if (banner) banner.style.display = customQuestionsAvailable ? 'none' : 'block';
+        const allQuestions = Array.isArray(data?.questions) ? data.questions : [];
+        customQuestionsList = showArchivedCustomQuestions
+            ? allQuestions.filter(q => q.is_archived)
+            : allQuestions.filter(q => !q.is_archived);
+        updateCustomQuestionCategoryOptions();
+        renderCustomQuestionsTable();
+    } catch (error) {
+        console.error('Could not load custom questions:', error);
+        tbody.innerHTML = `<tr><td colspan="5" style="color: #ef4444; padding: 24px;">${escapeHtml(error.message || 'Could not load custom questions.')}</td></tr>`;
+    }
+}
+
+function renderCustomQuestionsTable() {
+    const tbody = document.getElementById('custom-questions-tbody');
+    if (!tbody) return;
+    const searchVal = (document.getElementById('custom-questions-search')?.value || '').trim().toLowerCase();
+    const typeVal = document.getElementById('custom-questions-type-filter')?.value || '';
+    const catVal = document.getElementById('custom-questions-category-filter')?.value || '';
+
+    const filtered = customQuestionsList.filter(q => {
+        if (typeVal && q.question_type !== typeVal) return false;
+        if (catVal && String(q.category || '') !== catVal) return false;
+        if (searchVal) {
+            const hay = `${q.title || ''} ${q.category || ''} ${q.question_type || ''}`.toLowerCase();
+            if (!hay.includes(searchVal)) return false;
+        }
+        return true;
+    });
+
+    if (!filtered.length) {
+        const msg = !customQuestionsAvailable
+            ? 'Apply the custom_questions migration to start creating questions.'
+            : (showArchivedCustomQuestions ? 'No archived custom questions.' : 'No custom questions found. Click "+ Create Custom Question" to add one.');
+        tbody.innerHTML = `<tr><td colspan="5" style="color: #94a3b8; padding: 24px;">${escapeHtml(msg)}</td></tr>`;
+        return;
+    }
+
+    tbody.replaceChildren();
+    filtered.forEach(q => {
+        const tr = document.createElement('tr');
+        const tdTitle = document.createElement('td');
+        tdTitle.className = 'col-left';
+        const titleBtn = document.createElement('button');
+        titleBtn.type = 'button';
+        titleBtn.style.cssText = 'background:none;border:none;padding:0;font:inherit;font-weight:700;color:#1e293b;cursor:pointer;text-align:left;';
+        titleBtn.textContent = q.title || 'Untitled Question';
+        titleBtn.title = 'Click to edit or preview';
+        titleBtn.addEventListener('click', () => editCustomQuestion(q.id));
+        tdTitle.appendChild(titleBtn);
+        if (window.CustomQuestionBank?.hasDynamicVariables(q)) {
+            const dyn = document.createElement('span');
+            dyn.style.cssText = 'margin-left:8px;font-size:0.74rem;padding:2px 7px;border-radius:999px;background:#eff6ff;color:#1d4ed8;font-weight:600;';
+            dyn.textContent = '🎲 Dynamic';
+            tdTitle.appendChild(dyn);
+        }
+
+        const tdCat = document.createElement('td');
+        tdCat.textContent = q.category || 'Teacher Created';
+
+        const tdType = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.className = `cq-badge ${window.CustomQuestionBank?.typeBadgeClass(q.question_type) || 'cq-badge-numeric'}`;
+        badge.textContent = window.CustomQuestionBank?.typeLabel(q.question_type) || q.question_type || 'Custom';
+        tdType.appendChild(badge);
+
+        const tdUpdated = document.createElement('td');
+        tdUpdated.style.cssText = 'color:#64748b;font-size:0.86rem;white-space:nowrap;';
+        tdUpdated.textContent = q.updated_at ? new Date(q.updated_at).toLocaleDateString() : '—';
+
+        const tdAct = document.createElement('td');
+        const actGroup = document.createElement('div');
+        actGroup.className = 'assess-actions-group';
+        const mkAction = (icon, tip, cls, handler) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `icon-action-btn${cls ? ` ${cls}` : ''}`;
+            btn.textContent = icon;
+            btn.setAttribute('aria-label', tip);
+            btn.setAttribute('data-tooltip', tip);
+            btn.addEventListener('click', handler);
+            return btn;
+        };
+        actGroup.append(
+            mkAction('✎', 'Edit & Preview', '', () => editCustomQuestion(q.id)),
+            mkAction('📋', 'Duplicate Question', '', () => duplicateCustomQuestion(q.id)),
+            mkAction(q.is_archived ? '♻️' : '📦', q.is_archived ? 'Restore Question' : 'Archive Question', '', () => toggleArchiveCustomQuestion(q.id, !q.is_archived)),
+            mkAction('🗑', 'Delete Permanently', 'is-danger', () => deleteCustomQuestion(q.id))
+        );
+        tdAct.appendChild(actGroup);
+
+        tr.append(tdTitle, tdCat, tdType, tdUpdated, tdAct);
+        tbody.appendChild(tr);
+    });
+}
+
+function openNewCustomQuestion() {
+    if (!window.CustomQuestionEditor) return;
+    window.CustomQuestionEditor.open({
+        question: null,
+        getAuthHeaders,
+        onSaved: async () => {
+            window.showToast?.('Custom question created.', { type: 'success' });
+            await loadCustomQuestions();
+        }
+    });
+}
+
+function editCustomQuestion(questionId) {
+    if (!window.CustomQuestionEditor) return;
+    const question = customQuestionsList.find(q => String(q.id) === String(questionId));
+    if (!question) return;
+    window.CustomQuestionEditor.open({
+        question,
+        getAuthHeaders,
+        onSaved: async () => {
+            window.showToast?.('Custom question updated.', { type: 'success' });
+            await loadCustomQuestions();
+        }
+    });
+}
+
+async function duplicateCustomQuestion(questionId) {
+    try {
+        await window.CustomQuestionBank.duplicate(questionId, getAuthHeaders);
+        window.showToast?.('Question duplicated.', { type: 'success' });
+        await loadCustomQuestions();
+    } catch (error) {
+        window.showToast?.(error.message || 'Could not duplicate question.', { type: 'error' });
+    }
+}
+
+async function toggleArchiveCustomQuestion(questionId, archiveFlag) {
+    try {
+        await window.CustomQuestionBank.setArchived(questionId, archiveFlag, getAuthHeaders);
+        window.showToast?.(archiveFlag ? 'Question archived.' : 'Question restored.', { type: 'success' });
+        await loadCustomQuestions();
+    } catch (error) {
+        window.showToast?.(error.message || 'Could not update question.', { type: 'error' });
+    }
+}
+
+async function deleteCustomQuestion(questionId) {
+    const question = customQuestionsList.find(q => String(q.id) === String(questionId));
+    const title = question?.title || 'this custom question';
+    const confirmed = await window.showConfirm(
+        `Permanently delete "${title}"? Existing submitted grades remain saved, but future attempts using this question will fail.`,
+        { title: 'Delete Custom Question?', confirmText: 'Delete', danger: true }
+    );
+    if (!confirmed) return;
+    try {
+        await window.CustomQuestionBank.remove(questionId, getAuthHeaders);
+        window.showToast?.('Question deleted.', { type: 'success' });
+        await loadCustomQuestions();
+    } catch (error) {
+        window.showToast?.(error.message || 'Could not delete question.', { type: 'error' });
+    }
+}
+
+function wireCustomQuestionFilters() {
+    document.getElementById('custom-questions-search')?.addEventListener('input', renderCustomQuestionsTable);
+    document.getElementById('custom-questions-type-filter')?.addEventListener('change', renderCustomQuestionsTable);
+    document.getElementById('custom-questions-category-filter')?.addEventListener('change', renderCustomQuestionsTable);
+}
+
+wireCustomQuestionFilters();
 
 if (document.readyState === 'complete') {
     initTeacherAuth();

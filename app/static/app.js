@@ -688,7 +688,9 @@ function getTaskTopics(task) {
         ...Object.keys(LEGACY_TOPIC_TITLES)
     ];
     const configuredTopics = Array.isArray(task.config?.topics) ? task.config.topics : [];
-    return configuredTopics.filter(topic => supportedTopics.includes(topic));
+    return configuredTopics.filter(topic =>
+        supportedTopics.includes(topic) || (typeof topic === 'string' && topic.startsWith('custom_'))
+    );
 }
 
 function updateCurrentTopicName() {
@@ -732,9 +734,14 @@ function updateCurrentTopicName() {
         ].filter(Boolean).join(' ');
         return /procedure/i.test(stepContent) && !currentStepAttemptStates[index]?.resolved;
     });
+    const isCustomQ = String(resolvedTopic || '').startsWith('custom_')
+        || String(currentProblem?.topic_id || '').startsWith('custom_');
+    const customTitle = isCustomQ
+        ? (currentProblem?.title || activeTaskState.currentBlock?.title || 'Custom Question')
+        : null;
     const title = hasUnresolvedProcedureStep
         ? 'Inference Procedure Selection'
-        : topic?.title || LEGACY_TOPIC_TITLES[activeTopicId] || LEGACY_TOPIC_TITLES[resolvedTopic] || 'All Normal Types (Mixed)';
+        : topic?.title || LEGACY_TOPIC_TITLES[activeTopicId] || LEGACY_TOPIC_TITLES[resolvedTopic] || customTitle || 'All Normal Types (Mixed)';
     if (topicName) topicName.textContent = title;
     updateActiveLevelBadge();
 }
@@ -2014,6 +2021,8 @@ async function startStudentTask(task) {
         ...Object.values(FRQ_TOPIC_MAP),
         ...Object.keys(LEGACY_TOPIC_TITLES)
     ]);
+    const isSupportedTopic = topicId =>
+        supportedTopics.has(topicId) || (typeof topicId === 'string' && topicId.startsWith('custom_'));
     const questionQueue = [];
     if (isCorrection && (!Array.isArray(task.missed_questions) || !task.missed_questions.length)) {
         throw new Error('No missed questions are available. Contact your teacher.');
@@ -2051,7 +2060,7 @@ async function startStudentTask(task) {
             throw new Error('This task does not have any question blocks configured.');
         }
         taskBlocks.forEach((block, blockIndex) => {
-            if (!block || !supportedTopics.has(block.topic)) {
+            if (!block || !isSupportedTopic(block.topic)) {
                 throw new Error('This task contains a block for an unsupported topic.');
             }
             if (!['scaffold', 'mastery', 'all_hints', 'no_hints'].includes(block.mode)) {
@@ -2108,7 +2117,7 @@ async function startStudentTask(task) {
             throw new Error('This task does not have any questions configured.');
         }
         configuredQuestions.forEach(question => {
-            if (!question || !supportedTopics.has(question.topic)) {
+            if (!question || !isSupportedTopic(question.topic)) {
                 throw new Error('This task contains a question for an unsupported topic.');
             }
             if (question.guidance_mode !== undefined &&
@@ -2142,7 +2151,7 @@ async function startStudentTask(task) {
         });
     } else if (Array.isArray(task.config?.skills)) {
         task.config.skills.forEach(skill => {
-            if (!skill || !supportedTopics.has(skill.topic)) return;
+            if (!skill || !isSupportedTopic(skill.topic)) return;
             const skillQuestionCount = parseInt(skill.count, 10);
             const count = Number.isFinite(skillQuestionCount) && skillQuestionCount > 0
                 ? Math.min(skillQuestionCount, 50)
@@ -4760,7 +4769,7 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
             : activeTaskState.active
                 && activeTaskState.taskId === taskId
                 && activeTaskState.currentIndex === taskIndex);
-    isMultiStage = topic.startsWith('frq_') || topic.startsWith('step__') || topic.startsWith('ci_') || topic.startsWith('ht_') || topic.startsWith('chi_') ||
+    isMultiStage = topic.startsWith('custom_') || topic.startsWith('frq_') || topic.startsWith('step__') || topic.startsWith('ci_') || topic.startsWith('ht_') || topic.startsWith('chi_') ||
         topic.startsWith('reg_') ||
         topic.startsWith('cond_') || topic.startsWith('drill_') ||
         topic.startsWith('prob_') || topic.startsWith('sampling_') ||
@@ -4768,6 +4777,9 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
         topic === 'empirical_rule' || topic === 'type_errors';
     currentProblem = problemToRender;
     currentProblemContext = currentProblem ? problemContext : null;
+    if (currentProblem?.problem_mode === 'full_frq') {
+        isFrqMode = true;
+    }
     if (currentProblem?.topic_id && currentProblem.topic_id !== topic) {
         throw new Error(`The requested ${topic} drill returned content for ${currentProblem.topic_id}.`);
     }
@@ -4779,46 +4791,60 @@ async function loadProblem(problemToRender = null, expectedProblemContext = null
         document.getElementById('graph-wrapper').style.display = 'none';
         
         if (!currentProblem) {
-            const isFullFrq = topic.startsWith('frq_');
-            const isHypothesisTest = topic.startsWith('ht_');
-            const isChiSquare = topic.startsWith('chi_');
-            const isRegression = topic.startsWith('reg_');
-            const isStudyDesign = topic.startsWith('study_');
-            const isGraphDrill = topic.startsWith('drill_graph_');
-            const isInferenceDrill = topic.startsWith('cond_') || (topic.startsWith('drill_') && !isGraphDrill);
-            const isFoundations = topic.startsWith('eda_') || topic.startsWith('rv_') || isGraphDrill ||
-                ['prob_twoway', 'prob_marginal_joint', 'prob_conditional', 'prob_tree', 'prob_tree_joint',
-                    'prob_tree_bayes', 'prob_venn', 'prob_venn_full',
-                    'prob_venn_label', 'prob_venn_union', 'prob_addition_complement', 'prob_venn_cond',
-                    'empirical_rule', 'type_errors'].includes(topic);
-            const isProbSampling = topic.startsWith('prob_') || topic.startsWith('sampling_');
-            const problemTopic = isHypothesisTest || isChiSquare || isRegression
-                || isProbSampling || isFoundations || isStudyDesign ? topic
-                : topic.startsWith('ci_') && !['ci_prop_cond', 'ci_prop_crit_se', 'ci_prop_bounds', 'ci_prop_interp',
-                    'ci_mean_cond', 'ci_mean_crit_se', 'ci_mean_bounds', 'ci_mean_interp'].includes(topic)
-                    ? topic.replace('ci_', '') : topic;
-            const endpoint = isFullFrq
-                ? '/api/problem/frq'
-                : topic.startsWith('step__')
-                ? '/api/problem/targeted-step'
-                : isInferenceDrill
-                ? '/api/problem/drill'
-                : isStudyDesign ? '/api/problem/study_design'
-                : isFoundations ? '/api/problem/foundations'
-                : isHypothesisTest ? '/api/problem/ht'
-                    : isChiSquare ? '/api/problem/chi'
-                        : isRegression ? '/api/problem/regression'
-                            : isProbSampling ? '/api/problem/prob_sampling' : '/api/problem/ci';
-            const notation = getActiveLsrlNotation();
-            const notationParam = isRegression || topic.startsWith('step__') ? `&notation=${encodeURIComponent(notation)}` : '';
-            const difficultyParam = `&reading_difficulty=${encodeURIComponent(getActiveReadingDifficulty())}`;
-            const seedParams = getActiveTaskSeedParams();
-            const res = await fetch(`${endpoint}?topic=${encodeURIComponent(problemTopic)}${notationParam}${difficultyParam}${seedParams}`);
+            let fetchUrl;
+            let fetchOptions = undefined;
+            if (topic.startsWith('custom_')) {
+                const taskIdParam = activeTaskState.active && activeTaskState.taskId
+                    ? `&assessment_id=${encodeURIComponent(activeTaskState.taskId)}`
+                    : '';
+                fetchUrl = `/api/problem/custom?topic=${encodeURIComponent(topic)}${taskIdParam}${getActiveTaskSeedParams()}`;
+                fetchOptions = { headers: typeof getAuthHeaders === 'function' ? getAuthHeaders() : {} };
+            } else {
+                const isFullFrq = topic.startsWith('frq_');
+                const isHypothesisTest = topic.startsWith('ht_');
+                const isChiSquare = topic.startsWith('chi_');
+                const isRegression = topic.startsWith('reg_');
+                const isStudyDesign = topic.startsWith('study_');
+                const isGraphDrill = topic.startsWith('drill_graph_');
+                const isInferenceDrill = topic.startsWith('cond_') || (topic.startsWith('drill_') && !isGraphDrill);
+                const isFoundations = topic.startsWith('eda_') || topic.startsWith('rv_') || isGraphDrill ||
+                    ['prob_twoway', 'prob_marginal_joint', 'prob_conditional', 'prob_tree', 'prob_tree_joint',
+                        'prob_tree_bayes', 'prob_venn', 'prob_venn_full',
+                        'prob_venn_label', 'prob_venn_union', 'prob_addition_complement', 'prob_venn_cond',
+                        'empirical_rule', 'type_errors'].includes(topic);
+                const isProbSampling = topic.startsWith('prob_') || topic.startsWith('sampling_');
+                const problemTopic = isHypothesisTest || isChiSquare || isRegression
+                    || isProbSampling || isFoundations || isStudyDesign ? topic
+                    : topic.startsWith('ci_') && !['ci_prop_cond', 'ci_prop_crit_se', 'ci_prop_bounds', 'ci_prop_interp',
+                        'ci_mean_cond', 'ci_mean_crit_se', 'ci_mean_bounds', 'ci_mean_interp'].includes(topic)
+                        ? topic.replace('ci_', '') : topic;
+                const endpoint = isFullFrq
+                    ? '/api/problem/frq'
+                    : topic.startsWith('step__')
+                    ? '/api/problem/targeted-step'
+                    : isInferenceDrill
+                    ? '/api/problem/drill'
+                    : isStudyDesign ? '/api/problem/study_design'
+                    : isFoundations ? '/api/problem/foundations'
+                    : isHypothesisTest ? '/api/problem/ht'
+                        : isChiSquare ? '/api/problem/chi'
+                            : isRegression ? '/api/problem/regression'
+                                : isProbSampling ? '/api/problem/prob_sampling' : '/api/problem/ci';
+                const notation = getActiveLsrlNotation();
+                const notationParam = isRegression || topic.startsWith('step__') ? `&notation=${encodeURIComponent(notation)}` : '';
+                const difficultyParam = `&reading_difficulty=${encodeURIComponent(getActiveReadingDifficulty())}`;
+                const seedParams = getActiveTaskSeedParams();
+                fetchUrl = `${endpoint}?topic=${encodeURIComponent(problemTopic)}${notationParam}${difficultyParam}${seedParams}`;
+            }
+            const res = await fetch(fetchUrl, fetchOptions);
             if (!isCurrentLoad()) return;
             if (!res.ok) throw new Error(`Could not load problem (${res.status}).`);
             const fetchedProblem = await res.json();
             if (!isCurrentLoad()) return;
             currentProblem = fetchedProblem;
+            if (currentProblem?.problem_mode === 'full_frq') {
+                isFrqMode = true;
+            }
             currentProblemContext = null;
             if (currentProblem.topic_id && currentProblem.topic_id !== topic) {
                 throw new Error(`The requested ${topic} drill returned content for ${currentProblem.topic_id}.`);
@@ -4950,27 +4976,28 @@ function getStageInputDefinitions(step) {
         return step.components.map(definition => definition.id === 'stage-pval'
             ? {
                 ...definition,
-                input_type: definition.input_type || (definition.type === 'select' ? 'select' : 'number'),
+                input_type: definition.input_type || (definition.type === 'select' ? 'select' : (definition.type === 'text' ? 'text' : 'number')),
                 ...(currentProblem.metadata?.expected_pval !== undefined
                     ? { expected: [currentProblem.metadata.expected_pval] }
                     : {})
             }
             : {
                 ...definition,
-                input_type: definition.input_type || (definition.type === 'select' ? 'select' : 'number')
+                input_type: definition.input_type || (definition.type === 'select' ? 'select' : (definition.type === 'text' ? 'text' : 'number'))
             });
     }
     if (step.input_type === 'compound') {
         return (step.inputs || step.fields || []).map(definition => ({
             ...definition,
-            input_type: definition.input_type || (definition.type === 'select' ? 'select' : 'number')
+            input_type: definition.input_type || (definition.type === 'select' ? 'select' : (definition.type === 'text' ? 'text' : 'number'))
         }));
     }
     return [{
         id: null,
-        type: step.input_type === 'select' ? 'select' : 'number',
+        type: step.input_type === 'select' ? 'select' : (step.input_type === 'text' ? 'text' : 'number'),
         input_type: step.input_type === 'math' ? 'math'
-            : step.input_type === 'select' ? 'select' : 'number',
+            : step.input_type === 'select' ? 'select'
+            : step.input_type === 'text' ? 'text' : 'number',
         options: step.options,
         placeholder: step.placeholder,
         expected: step.expected,
@@ -5025,6 +5052,15 @@ function getAllowedStepAttempts(step) {
 function isSelectDefinition(definition) {
     return !definition.venn_region &&
         (definition.type === 'select' || definition.input_type === 'select');
+}
+
+function isTextDefinition(definition) {
+    return !definition?.venn_region &&
+        (definition?.type === 'text' || definition?.input_type === 'text');
+}
+
+function normalizeShortTextAnswer(value) {
+    return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 function getStageControlId(idx, definition) {
     if (definition.id === 'frq-conclusion-input') return definition.id;
@@ -5618,7 +5654,11 @@ function renderFullFrqUI(container) {
     checklist.id = 'frq-guidance-checklist';
     checklist.className = 'step-blueprint';
     checklist.style.gridColumn = '1 / -1';
-    checklist.textContent = currentProblem.type === 'frq_eda_graphs'
+    checklist.textContent = currentProblem.type === 'custom_frq'
+        ? (currentProblem.data?.komorebi_hint
+            ? `☀️ Komorebi: ${currentProblem.data.komorebi_hint}`
+            : '☀️ Komorebi: Write a clear, complete response in context and justify your reasoning.')
+        : currentProblem.type === 'frq_eda_graphs'
         ? '☀️ Komorebi: Describe shape and unusual features, center, spread, and context.'
         : '☀️ Komorebi: State the parameter and question; plan the procedure and conditions; show calculations; conclude in context.';
     const frqAttempts = document.createElement('div');
@@ -5912,7 +5952,7 @@ async function submitFullFrqResponse() {
             const code = String(item.score_code || 'I').toUpperCase();
             const symbol = code === 'E' ? '✔' : code === 'P' ? '◐' : '✘';
             badge.className = `frq-score frq-score-${code.toLowerCase()}`;
-            badge.textContent = `${symbol} ${sectionTitles[key] || key}: ${item.score_label}`;
+            badge.textContent = `${symbol} ${item.label || sectionTitles[key] || key}: ${item.score_label}`;
             const note = document.createElement('p');
             note.textContent = item.feedback;
             row.append(badge, note);
@@ -5921,7 +5961,7 @@ async function submitFullFrqResponse() {
         feedback.appendChild(rubric);
         showKeepPracticingButton(feedback);
         const retryMode = payload.retry_mode;
-        const showExemplar = retryMode === 'one_shot' || result.passed || currentFrqAttemptCount >= maxFrqAttempts;
+        const showExemplar = retryMode === 'one_shot' || result.passed || Boolean(result.pending_teacher_grade) || currentFrqAttemptCount >= maxFrqAttempts;
         if (!showExemplar) {
             submit.textContent = 'Revise Missed Parts and Resubmit';
             if (activeTaskState.active) {
@@ -5948,10 +5988,14 @@ async function submitFullFrqResponse() {
         exemplar.replaceChildren();
         if (hasExemplarContent) {
             const exemplarHeading = document.createElement('h3');
-            exemplarHeading.textContent = currentProblem.type === 'frq_eda_graphs'
+            exemplarHeading.textContent = currentProblem.type === 'custom_frq'
+                ? 'Model Response / Exemplar'
+                : currentProblem.type === 'frq_eda_graphs'
                 ? 'Exemplar: Describing Distributions' : 'Exemplar: State, Plan, Do, Conclude';
             exemplar.appendChild(exemplarHeading);
-            const exemplarSections = currentProblem.type === 'frq_eda_graphs'
+            const exemplarSections = currentProblem.type === 'custom_frq'
+                ? [['response', 'Model Response']]
+                : currentProblem.type === 'frq_eda_graphs'
                 ? [['response', 'SOCS in Context']]
                 : [['state', 'State'], ['plan', 'Plan'], ['do', 'Do'], ['conclude', 'Conclude']];
             exemplarSections.forEach(([key, title]) => {
@@ -6144,12 +6188,15 @@ function renderMultiStageUI(topic) {
                 });
                 if (definition.id === 'param-context') control.style.maxWidth = 'min(440px, 100%)';
             } else if (!isMathField) {
+                const isTextInput = isTextDefinition(definition);
                 control.type = 'text';
-                control.inputMode = 'decimal';
+                control.inputMode = isTextInput ? 'text' : 'decimal';
                 control.placeholder = definition.venn_region
                     ? '0.00'
-                    : definition.placeholder || step.placeholder || '';
-                if (definition.id === 'stage-pval') {
+                    : definition.placeholder || step.placeholder || (isTextInput ? 'Enter answer' : '');
+                if (isTextInput) {
+                    control.style.width = 'min(300px, 100%)';
+                } else if (definition.id === 'stage-pval') {
                     control.style.width = '110px';
                     control.style.textAlign = 'center';
                 }
@@ -6514,7 +6561,10 @@ async function submitTestQuestion() {
         if (currentStepAttemptStates[stepIndex]?.resolved) continue;
         showStageInputWarning(stepIndex, '');
         for (const definition of getStageInputDefinitions(step)) {
-            if (isSelectDefinition(definition) || definition.type === 'frq') continue;
+            const isTextField = typeof isTextDefinition === 'function'
+                ? isTextDefinition(definition)
+                : Boolean(definition && !definition.venn_region && (definition.type === 'text' || definition.input_type === 'text'));
+            if (isSelectDefinition(definition) || isTextField || definition.type === 'frq') continue;
             const control = document.getElementById(getStageControlId(stepIndex, definition));
             const value = evaluateMathInput(getStageControlValue(control));
             if (!Number.isFinite(value)) {
@@ -6617,6 +6667,18 @@ async function submitTestQuestion() {
                         stepCorrect = Boolean(previous.frqResult?.passed);
                     } else if (isSelectDefinition(definition)) {
                         if (!definition.expected.includes(answer)) stepCorrect = false;
+                    } else if (
+                        typeof isTextDefinition === 'function'
+                            ? isTextDefinition(definition)
+                            : Boolean(definition && !definition.venn_region && (definition.type === 'text' || definition.input_type === 'text'))
+                    ) {
+                        const normFn = typeof normalizeShortTextAnswer === 'function'
+                            ? normalizeShortTextAnswer
+                            : v => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+                        const normAns = normFn(answer);
+                        if (!normAns || !(definition.expected || []).some(exp => normFn(exp) === normAns)) {
+                            stepCorrect = false;
+                        }
                     } else {
                         const value = evaluateMathInput(answer);
                         const tolerance = definition.tolerance ?? step.tolerance ??
@@ -6798,11 +6860,17 @@ async function submitStage(idx) {
         return;
     }
     const answers = controls.map(({ control }) => getStageControlValue(control).trim());
+    const isTextField = definition => typeof isTextDefinition === 'function'
+        ? isTextDefinition(definition)
+        : Boolean(definition && !definition.venn_region && (definition.type === 'text' || definition.input_type === 'text'));
+    const normShortText = value => typeof normalizeShortTextAnswer === 'function'
+        ? normalizeShortTextAnswer(value)
+        : String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
     const numericValues = controls.map(({ definition }, index) =>
-        isSelectDefinition(definition) ? null : evaluateMathInput(answers[index])
+        (isSelectDefinition(definition) || isTextField(definition)) ? null : evaluateMathInput(answers[index])
     );
     if (numericValues.some((value, index) =>
-        !isSelectDefinition(controls[index].definition) && !Number.isFinite(value)
+        !isSelectDefinition(controls[index].definition) && !isTextField(controls[index].definition) && !Number.isFinite(value)
     )) {
         showStageInputWarning(idx, 'Enter a valid number or arithmetic expression, such as 12/sqrt(16).');
         return;
@@ -6857,6 +6925,11 @@ async function submitStage(idx) {
                 let componentCorrect;
                 if (isSelectDefinition(definition)) {
                     componentCorrect = definition.expected.some(expected => String(expected) === answer);
+                } else if (isTextField(definition)) {
+                    const normAns = normShortText(answer);
+                    componentCorrect = Boolean(normAns) && (definition.expected || []).some(
+                        expected => normShortText(expected) === normAns
+                    );
                 } else {
                     const value = numericValues[inputIndex];
                     const tolerance = definition.tolerance ?? step.tolerance ?? 0.005;
@@ -6865,7 +6938,7 @@ async function submitStage(idx) {
                             && Math.abs(value - Number(expected)) <= tolerance
                     );
                 }
-                if (!isSelectDefinition(definition) && !isTest) {
+                if (!isSelectDefinition(definition) && !isTextField(definition) && !isTest) {
                     updateEvaluationDisplay(
                         controls[inputIndex].control,
                         answer,

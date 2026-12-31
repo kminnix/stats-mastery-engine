@@ -153,7 +153,9 @@ def get_teacher_assessment_printable(
         default_notation=default_notation,
         version_seed=seed,
         extract_specs_fn=main._extract_assessment_question_specs,
-        generate_topic_fn=main._generate_problem_for_topic,
+        generate_topic_fn=lambda topic, diff, notation: main._generate_problem_for_topic(
+            topic, diff, notation, db=db, expected_teacher_id=access["user"].id
+        ),
         extract_step_expected_fn=main._extract_step_expected_display,
         extract_expected_fn=main._extract_problem_expected_answer,
         extract_solution_fn=main._extract_problem_solution_html,

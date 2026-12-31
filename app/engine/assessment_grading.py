@@ -30,6 +30,9 @@ _SAFE_METADATA_KEYS = (
     "confidence",
     "frq_conclusion_eligible",
     "notation_style",
+    "custom_question_id",
+    "custom_question_type",
+    "has_variables",
 )
 
 _SAFE_DATA_KEYS = (
@@ -37,6 +40,9 @@ _SAFE_DATA_KEYS = (
     "is_test",
     "frq_kind",
     "parameter_symbol",
+    "is_custom_frq",
+    "grading_mode",
+    "komorebi_hint",
 )
 
 
@@ -276,6 +282,16 @@ def is_select_definition(definition: Dict[str, Any]) -> bool:
     )
 
 
+def is_text_definition(definition: Dict[str, Any]) -> bool:
+    return (not definition.get("venn_region")) and (
+        definition.get("type") == "text" or definition.get("input_type") == "text"
+    )
+
+
+def _normalize_short_text(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "").strip()).casefold()
+
+
 def get_step_input_definitions(problem: Dict[str, Any], step: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Mirror app.js getStageInputDefinitions(step) for server-side step grading."""
     components = step.get("components")
@@ -286,7 +302,11 @@ def get_step_input_definitions(problem: Dict[str, Any], step: Dict[str, Any]) ->
             if not isinstance(comp, dict):
                 continue
             item = dict(comp)
-            item["input_type"] = item.get("input_type") or ("select" if item.get("type") == "select" else "number")
+            if not item.get("input_type"):
+                item["input_type"] = (
+                    "select" if item.get("type") == "select"
+                    else ("text" if item.get("type") == "text" else "number")
+                )
             if item.get("id") == "stage-pval" and "expected_pval" in meta:
                 item["expected"] = [meta["expected_pval"]]
             result.append(item)
@@ -299,15 +319,27 @@ def get_step_input_definitions(problem: Dict[str, Any], step: Dict[str, Any]) ->
             if not isinstance(field, dict):
                 continue
             item = dict(field)
-            item["input_type"] = item.get("input_type") or ("select" if item.get("type") == "select" else "number")
+            if not item.get("input_type"):
+                item["input_type"] = (
+                    "select" if item.get("type") == "select"
+                    else ("text" if item.get("type") == "text" else "number")
+                )
             result.append(item)
         return result
 
     step_input_type = step.get("input_type")
+    if step_input_type == "select":
+        resolved_type, resolved_input_type = "select", "select"
+    elif step_input_type == "text":
+        resolved_type, resolved_input_type = "text", "text"
+    elif step_input_type == "math":
+        resolved_type, resolved_input_type = "number", "math"
+    else:
+        resolved_type, resolved_input_type = "number", "number"
     return [{
         "id": None,
-        "type": "select" if step_input_type == "select" else "number",
-        "input_type": "math" if step_input_type == "math" else ("select" if step_input_type == "select" else "number"),
+        "type": resolved_type,
+        "input_type": resolved_input_type,
         "options": step.get("options"),
         "placeholder": step.get("placeholder"),
         "expected": step.get("expected"),
@@ -376,6 +408,14 @@ def grade_step_answers(
         ans = str(answers[idx] if idx < len(answers) else "").strip()
         if is_select_definition(definition):
             if not any(str(exp) == ans for exp in expected_list):
+                step_correct = False
+        elif is_text_definition(definition):
+            norm_ans = _normalize_short_text(ans)
+            if not norm_ans or not any(
+                _normalize_short_text(exp) == norm_ans
+                for exp in expected_list
+                if str(exp or "").strip()
+            ):
                 step_correct = False
         else:
             val = evaluate_student_numeric_input(ans)

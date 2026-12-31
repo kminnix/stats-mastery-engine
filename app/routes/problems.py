@@ -269,6 +269,15 @@ async def get_frq_problem(
 @router.post("/api/evaluate/frq")
 async def evaluate_frq(payload: Dict[str, Any]):
     try:
+        problem = payload.get("problem") if isinstance(payload, dict) else None
+        if isinstance(problem, dict) and problem.get("type") == "custom_frq":
+            from app.engine.custom_questions import evaluate_custom_frq
+
+            return evaluate_custom_frq(
+                problem,
+                str(payload.get("response_text") or ""),
+                is_test=False,
+            )
         return evaluate_full_frq(payload)
     except (TypeError, ValueError, KeyError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

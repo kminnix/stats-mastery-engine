@@ -68,10 +68,17 @@ from app.engine.assessment_grading import (
     get_step_input_definitions,
     grade_step_answers,
     is_select_definition,
+    is_text_definition,
     sanitize_draft_for_student_test,
     sanitize_problem_for_student_test,
 )
 from app.engine.assignment_progress import compute_draft_live_progress
+from app.engine.custom_questions import (
+    compile_custom_question,
+    evaluate_custom_frq,
+    extract_custom_question_id,
+    is_custom_topic,
+)
 from app.engine.seeded_rng import (
     derive_seed,
     fresh_seed,
@@ -89,6 +96,10 @@ from app.engine.assessment_views import (
     normalize_results_release_mode,
 )
 from app.routes.assessment_views import router as assessment_views_router
+from app.routes.custom_questions import (
+    fetch_custom_question_row,
+    router as custom_questions_router,
+)
 from app.routes.coach import (
     CoachRequest,
     _build_coach_context,
@@ -131,6 +142,7 @@ app = FastAPI(
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.include_router(assessment_views_router)
+app.include_router(custom_questions_router)
 app.include_router(coach_router)
 app.include_router(problems_router)
 app.include_router(feedback_router)
@@ -1375,10 +1387,11 @@ def preview_teacher_problem(
     authorization: Optional[str] = Header(None),
 ):
     """Generates an authenticated teacher-only sample problem (with answer key & exemplar) for preview."""
-    verify_teacher_access(authorization)
+    access = verify_teacher_access(authorization)
     selected = str(topic or "").strip()
     if not selected:
         raise HTTPException(status_code=400, detail="A topic is required to preview a problem.")
+    db = access.get("db") or (get_scoped_supabase(authorization) if is_custom_topic(selected) else None)
     diff = reading_difficulty if reading_difficulty in ("standard", "advanced", "challenge") else "standard"
     notation_style = "b0b1" if notation == "b0b1" else "ab"
     p_seed = normalize_seed(problem_seed) or fresh_seed()
@@ -1392,7 +1405,15 @@ def preview_teacher_problem(
             if selected.startswith("frq_"):
                 problem = generate_frq_problem(selected, diff)
             else:
-                problem = _generate_problem_for_topic(selected, diff, notation_style)
+                problem = _generate_problem_for_topic(
+                    selected,
+                    diff,
+                    notation_style,
+                    db=db,
+                    expected_teacher_id=access["user"].id,
+                )
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -1518,6 +1539,18 @@ def check_teacher_preview_answer(
                     "correct": item_correct,
                     "evaluated": None,
                 })
+            elif is_text_definition(definition):
+                norm_ans = re.sub(r"\s+", " ", ans).casefold()
+                item_correct = bool(norm_ans) and any(
+                    re.sub(r"\s+", " ", str(exp or "")).casefold() == norm_ans
+                    for exp in expected_list
+                    if str(exp or "").strip()
+                )
+                field_results.append({
+                    "index": idx,
+                    "correct": item_correct,
+                    "evaluated": None,
+                })
             else:
                 val = evaluate_student_numeric_input(ans)
                 if val is None:
@@ -1604,18 +1637,21 @@ def check_teacher_preview_answer(
         else None
     ) or problem.get("type") or ""
     try:
-        result = evaluate_full_frq({
-            "topic": topic,
-            "problem": problem,
-            "attempt": 1,
-            "retry_mode": "revision",
-            "reading_difficulty": diff,
-            "response_text": text,
-            "state_text": text,
-            "plan_text": text,
-            "do_text": text,
-            "conclude_text": text,
-        })
+        if problem.get("type") == "custom_frq":
+            result = evaluate_custom_frq(problem, text, is_test=False)
+        else:
+            result = evaluate_full_frq({
+                "topic": topic,
+                "problem": problem,
+                "attempt": 1,
+                "retry_mode": "revision",
+                "reading_difficulty": diff,
+                "response_text": text,
+                "state_text": text,
+                "plan_text": text,
+                "do_text": text,
+                "conclude_text": text,
+            })
     except (TypeError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"correct": bool(result.get("passed")), "frq_result": result}
@@ -2009,12 +2045,27 @@ def _generate_problem_for_topic(
     topic: str,
     reading_difficulty: str = "standard",
     notation: str = "ab",
+    *,
+    db: Any = None,
+    expected_teacher_id: Optional[str] = None,
+    use_service_role: bool = False,
 ) -> Dict[str, Any]:
     diff: Literal["standard", "advanced", "challenge"] = (
         reading_difficulty if reading_difficulty in ("standard", "advanced", "challenge") else "standard"
     )
     notation_style = "b0b1" if notation == "b0b1" else "ab"
     selected = str(topic or "random")
+    if is_custom_topic(selected):
+        question_id = extract_custom_question_id(selected)
+        if not question_id:
+            raise ValueError(f"Invalid custom question topic: {selected}")
+        row = fetch_custom_question_row(
+            db,
+            question_id,
+            expected_teacher_id=expected_teacher_id,
+            use_service_role=use_service_role,
+        )
+        return compile_custom_question(row)
     if selected.startswith("frq_"):
         problem = generate_frq_problem(selected, diff)
         problem.pop("exemplar", None)
@@ -2222,6 +2273,10 @@ def _generate_problem_for_spec(
     assessment_id: str,
     student_id: str,
     attempt_nonce: int = 0,
+    *,
+    db: Any = None,
+    expected_teacher_id: Optional[str] = None,
+    use_service_role: bool = False,
 ) -> Dict[str, Any]:
     v_mode = normalize_variation_mode(spec.get("variation_mode"))
     p_seed = normalize_seed(spec.get("problem_seed"))
@@ -2231,6 +2286,9 @@ def _generate_problem_for_spec(
             spec["topic"],
             spec["reading_difficulty"],
             spec["notation"],
+            db=db,
+            expected_teacher_id=expected_teacher_id,
+            use_service_role=use_service_role,
         )
     if v_mode == "same_prompt_same_numbers":
         base_n = n_seed or p_seed
@@ -2244,6 +2302,9 @@ def _generate_problem_for_spec(
                 spec["topic"],
                 spec["reading_difficulty"],
                 spec["notation"],
+                db=db,
+                expected_teacher_id=expected_teacher_id,
+                use_service_role=use_service_role,
             )
     eff_n = derive_seed(
         p_seed,
@@ -2258,6 +2319,9 @@ def _generate_problem_for_spec(
             spec["topic"],
             spec["reading_difficulty"],
             spec["notation"],
+            db=db,
+            expected_teacher_id=expected_teacher_id,
+            use_service_role=use_service_role,
         )
 
 
@@ -2522,10 +2586,11 @@ def _extract_problem_expected_answer(
         exemplar = problem.get("exemplar")
     if isinstance(exemplar, dict) and exemplar:
         parts = []
-        for sec in ("state", "plan", "do", "conclude"):
+        for sec in ("response", "state", "plan", "do", "conclude"):
             txt = exemplar.get(sec)
             if isinstance(txt, str) and txt.strip():
-                parts.append(f"{sec.upper()}: {txt.strip()}")
+                label = "MODEL RESPONSE" if sec == "response" else sec.upper()
+                parts.append(f"{label}: {txt.strip()}")
         if parts:
             return "\n\n".join(parts)
     if isinstance(frq_eval, dict) and isinstance(frq_eval.get("model_conclusion"), str) and frq_eval["model_conclusion"].strip():
@@ -2553,10 +2618,11 @@ def _extract_problem_solution_html(
         exemplar = problem.get("exemplar")
     if isinstance(exemplar, dict) and exemplar:
         rows = []
-        for sec in ("state", "plan", "do", "conclude"):
+        for sec in ("response", "state", "plan", "do", "conclude"):
             txt = exemplar.get(sec)
             if isinstance(txt, str) and txt.strip():
-                rows.append(f"<p><strong>{sec.title()}:</strong> {html.escape(txt.strip())}</p>")
+                label = "Model Response" if sec == "response" else sec.title()
+                rows.append(f"<p><strong>{label}:</strong> {html.escape(txt.strip())}</p>")
         if rows:
             return "".join(rows)
     if isinstance(frq_eval, dict) and isinstance(frq_eval.get("model_conclusion"), str) and frq_eval["model_conclusion"].strip():
@@ -3104,6 +3170,15 @@ def lock_student_assessment_questions(
     while len(q_states) < len(specs):
         q_states.append(None)
 
+    class_teacher_id = None
+    if any(is_custom_topic(s.get("topic")) for s in specs) and task.get("class_id"):
+        try:
+            cls_res = db.table("classes").select("teacher_id").eq("id", task["class_id"]).execute()
+            if cls_res.data:
+                class_teacher_id = cls_res.data[0].get("teacher_id")
+        except Exception:
+            class_teacher_id = None
+
     generated_any = False
     for spec in specs:
         q_num = spec["questionIndex"]
@@ -3115,6 +3190,9 @@ def lock_student_assessment_questions(
                     assessment_id,
                     str(user.id),
                     attempt_nonce=0,
+                    db=db,
+                    expected_teacher_id=class_teacher_id,
+                    use_service_role=True,
                 )
             except Exception as exc:
                 logger.warning("Could not pre-generate locked question %s (%s): %s", q_num, spec["topic"], exc)
@@ -3488,29 +3566,38 @@ async def grade_student_assessment_question(
         prev_attempts = int(q_grade.get("frq_attempts") or 0)
         attempt_num = prev_attempts + 1
         student_text = str(req.student_text or "")
-        eval_payload = {
-            "topic": (problem.get("data") or {}).get("topic"),
-            "problem": problem,
-            "attempt": attempt_num,
-            "retry_mode": frq_retry_mode,
-            "reading_difficulty": req.reading_difficulty or block_cfg.get("reading_difficulty") or "standard",
-            "response_text": student_text,
-            "state_text": student_text,
-            "plan_text": student_text,
-            "do_text": student_text,
-            "conclude_text": student_text,
-        }
-        result = await asyncio.to_thread(evaluate_full_frq, eval_payload)
-        sections = result.get("sections") or {}
-        earned = (
-            sum(
-                1.0 if item.get("score_code") == "E" else (0.5 if item.get("score_code") == "P" else 0.0)
-                for item in sections.values()
-                if isinstance(item, dict)
-            ) / 4.0
-            if sections else 0.0
+        if problem.get("type") == "custom_frq":
+            result = await asyncio.to_thread(evaluate_custom_frq, problem, student_text, is_test=True)
+            earned = max(0.0, min(1.0, float(result.get("score") or 0.0)))
+        else:
+            eval_payload = {
+                "topic": (problem.get("data") or {}).get("topic"),
+                "problem": problem,
+                "attempt": attempt_num,
+                "retry_mode": frq_retry_mode,
+                "reading_difficulty": req.reading_difficulty or block_cfg.get("reading_difficulty") or "standard",
+                "response_text": student_text,
+                "state_text": student_text,
+                "plan_text": student_text,
+                "do_text": student_text,
+                "conclude_text": student_text,
+            }
+            result = await asyncio.to_thread(evaluate_full_frq, eval_payload)
+            sections = result.get("sections") or {}
+            earned = (
+                sum(
+                    1.0 if item.get("score_code") == "E" else (0.5 if item.get("score_code") == "P" else 0.0)
+                    for item in sections.values()
+                    if isinstance(item, dict)
+                ) / 4.0
+                if sections else 0.0
+            )
+        finished = (
+            frq_retry_mode == "one_shot"
+            or bool(result.get("passed"))
+            or bool(result.get("pending_teacher_grade"))
+            or attempt_num >= max_frq_attempts
         )
-        finished = frq_retry_mode == "one_shot" or bool(result.get("passed")) or attempt_num >= max_frq_attempts
         q_grade["frq_attempts"] = attempt_num
         q_grade["completed"] = finished
         q_grade["correct"] = bool(result.get("passed"))
@@ -3963,17 +4050,23 @@ def teacher_reset_student_question(
         ((state.get("teacher_question_overrides") or {}).get(str(req.question_index)) or {}).get("reset_count") or 0
     )
     if normalize_variation_mode(eff_spec.get("variation_mode")) == "random":
-        new_problem = _generate_problem_for_topic(topic, diff, notation)
+        new_problem = _generate_problem_for_topic(
+            topic, diff, notation, db=db, expected_teacher_id=access["user"].id
+        )
         for _ in range(3):
             if not prev_prompt or new_problem.get("prompt") != prev_prompt:
                 break
-            new_problem = _generate_problem_for_topic(topic, diff, notation)
+            new_problem = _generate_problem_for_topic(
+                topic, diff, notation, db=db, expected_teacher_id=access["user"].id
+            )
     else:
         new_problem = _generate_problem_for_spec(
             eff_spec,
             assessment_id,
             str(student_id),
             attempt_nonce=prev_resets + 1,
+            db=db,
+            expected_teacher_id=access["user"].id,
         )
 
     if queued:
@@ -5129,6 +5222,8 @@ def teacher_regenerate_student_unanswered_questions(
                             assessment_id,
                             str(student_id),
                             attempt_nonce=0,
+                            db=db,
+                            expected_teacher_id=access["user"].id,
                         )
                     except Exception as exc:
                         logger.warning("Could not regenerate unanswered Q%s (%s): %s", q_num, spec["topic"], exc)
@@ -5140,6 +5235,8 @@ def teacher_regenerate_student_unanswered_questions(
                             assessment_id,
                             str(student_id),
                             attempt_nonce=next_nonce,
+                            db=db,
+                            expected_teacher_id=access["user"].id,
                         )
                     except Exception as exc:
                         logger.warning("Could not regenerate unanswered Q%s (%s): %s", q_num, spec["topic"], exc)

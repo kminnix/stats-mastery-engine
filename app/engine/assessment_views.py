@@ -20,7 +20,8 @@ def is_results_released(task: Optional[Dict[str, Any]], submission_status: Optio
     if not submitted:
         return False
     cfg = task.get("config") if isinstance(task.get("config"), dict) else {}
-    return normalize_results_release_mode(cfg.get("results_release_mode")) == "full_review"
+    mode = task.get("results_release_mode") or cfg.get("results_release_mode")
+    return normalize_results_release_mode(mode) == "full_review"
 
 
 def _index_snapshots(raw_snapshots: Any) -> Dict[int, Dict[str, Any]]:

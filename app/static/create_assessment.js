@@ -172,9 +172,133 @@ function triggerKaTeX(element) {
     }
 }
 
+let customQuestionsBank = [];
+
+function isCustomQuestionTopic(topicId) {
+    return typeof topicId === 'string' && topicId.startsWith('custom_');
+}
+
+async function loadCustomQuestionsBank() {
+    if (!window.CustomQuestionBank || !currentSession?.access_token) return;
+    try {
+        const data = await window.CustomQuestionBank.list(getAuthHeaders, false);
+        customQuestionsBank = Array.isArray(data?.questions) ? data.questions : [];
+    } catch (error) {
+        console.warn('Could not load custom questions bank:', error);
+        customQuestionsBank = [];
+    }
+    renderCatalog();
+    renderBlocksList();
+}
+
 function renderCatalog() {
     const container = document.getElementById('builder-catalog-categories');
     container.replaceChildren();
+
+    const customCat = document.createElement('details');
+    customCat.className = 'builder-skill-category';
+    customCat.open = true;
+    customCat.dataset.searchText = 'my custom questions teacher created';
+    customCat.dataset.alwaysShowEmpty = 'true';
+    const customHeading = document.createElement('summary');
+    customHeading.textContent = `✏️ My Custom Questions (${customQuestionsBank.length})`;
+    customCat.appendChild(customHeading);
+    const customRows = document.createElement('div');
+    customRows.className = 'builder-skill-rows';
+    const customTopBar = document.createElement('div');
+    customTopBar.style.cssText = 'display:flex;justify-content:flex-end;margin-bottom:6px;';
+    const newCustomBtn = document.createElement('button');
+    newCustomBtn.type = 'button';
+    newCustomBtn.className = 'btn-primary btn-sm';
+    newCustomBtn.textContent = '+ New Custom Question';
+    newCustomBtn.addEventListener('click', () => {
+        window.CustomQuestionEditor?.open({
+            getAuthHeaders,
+            onSaved: async () => {
+                await loadCustomQuestionsBank();
+                window.showToast?.('Custom question saved to your bank.', { type: 'success' });
+            }
+        });
+    });
+    customTopBar.appendChild(newCustomBtn);
+    customRows.appendChild(customTopBar);
+    if (!customQuestionsBank.length) {
+        const emptyMsg = document.createElement('p');
+        emptyMsg.style.cssText = 'margin:6px 4px;font-size:0.84rem;color:#64748b;';
+        emptyMsg.textContent = 'No custom questions yet. Click "+ New Custom Question" to create your first question.';
+        customRows.appendChild(emptyMsg);
+    } else {
+        customQuestionsBank.forEach(q => {
+            const topicId = `custom_${q.id}`;
+            const hasVars = Boolean(window.CustomQuestionBank?.hasDynamicVariables(q));
+            const typeLabel = window.CustomQuestionBank?.typeLabel(q.question_type) || q.question_type || 'Custom';
+            const badgeClass = window.CustomQuestionBank?.typeBadgeClass(q.question_type) || 'cq-badge-numeric';
+            const row = document.createElement('div');
+            row.className = 'builder-skill-row';
+            row.dataset.searchText = `my custom questions ${q.category || ''} ${q.title || ''} ${q.question_type || ''} ${typeLabel}`.toLowerCase();
+            const info = document.createElement('div');
+            info.className = 'builder-skill-info';
+            const titleBtn = document.createElement('button');
+            titleBtn.type = 'button';
+            titleBtn.className = 'skill-preview-trigger';
+            titleBtn.textContent = q.title || 'Custom Question';
+            titleBtn.title = 'Click to preview and test this custom question';
+            titleBtn.addEventListener('click', () => openSkillPreviewModal(topicId));
+            const metaWrap = document.createElement('div');
+            metaWrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;align-items:center;';
+            const typeBadge = document.createElement('span');
+            typeBadge.className = `cq-badge ${badgeClass}`;
+            typeBadge.textContent = typeLabel;
+            metaWrap.appendChild(typeBadge);
+            if (hasVars) {
+                const dynBadge = document.createElement('span');
+                dynBadge.className = 'math-pill';
+                dynBadge.style.marginTop = '0';
+                dynBadge.textContent = '🎲 Dynamic';
+                metaWrap.appendChild(dynBadge);
+            }
+            if (q.category) {
+                const catSpan = document.createElement('span');
+                catSpan.style.cssText = 'font-size:0.75rem;color:#64748b;font-weight:500;';
+                catSpan.textContent = q.category;
+                metaWrap.appendChild(catSpan);
+            }
+            info.append(titleBtn, metaWrap);
+            const actions = document.createElement('div');
+            actions.className = 'catalog-level-actions';
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'btn-secondary btn-sm';
+            editBtn.textContent = '✎';
+            editBtn.title = 'Edit custom question';
+            editBtn.addEventListener('click', () => {
+                window.CustomQuestionEditor?.open({
+                    question: q,
+                    getAuthHeaders,
+                    onSaved: async () => {
+                        await loadCustomQuestionsBank();
+                        window.showToast?.('Custom question updated.', { type: 'success' });
+                    }
+                });
+            });
+            const addBtn = document.createElement('button');
+            addBtn.type = 'button';
+            addBtn.className = 'btn-primary btn-sm';
+            addBtn.textContent = '+ Add';
+            addBtn.addEventListener('click', () =>
+                addSkillBlock(topicId, q.title || 'Custom Question', 'standard', q.question_type === 'free_response', {
+                    custom_question_type: q.question_type,
+                    has_variables: hasVars
+                })
+            );
+            actions.append(editBtn, addBtn);
+            row.append(info, actions);
+            customRows.appendChild(row);
+        });
+    }
+    customCat.appendChild(customRows);
+    container.appendChild(customCat);
+
     const categories = new Map();
     ASSESSABLE_SKILLS.forEach(skill => {
         if (!categories.has(skill.topic)) categories.set(skill.topic, []);
@@ -255,7 +379,8 @@ function filterBuilderCatalog() {
             row.style.display = matches ? '' : 'none';
             if (matches) visible += 1;
         });
-        category.style.display = visible ? '' : 'none';
+        const keepEmpty = !query && category.dataset.alwaysShowEmpty === 'true';
+        category.style.display = (visible || keepEmpty) ? '' : 'none';
         if (query && visible) category.open = true;
         if (!query) category.open = true;
     });
@@ -736,6 +861,10 @@ function addSkillBlock(skillId, title, difficulty = 'standard', isFrq = false, v
         variation_mode: vMode,
         problem_seed: pSeed,
         number_seed: nSeed,
+        ...(isCustomQuestionTopic(skillId) ? {
+            custom_question_type: variationOptions?.custom_question_type || null,
+            has_variables: variationOptions?.has_variables ?? null
+        } : {}),
         ...(isFrq ? { frq_retry_mode: 'revision' } : {}),
         required_solo_solves: defaults ? defaults.required_solo_solves : 1,
         required_passes: defaults ? defaults.required_solo_solves : defaultMasteryPasses(),
@@ -786,6 +915,16 @@ function renderBlocksList() {
         const header = document.createElement('div');
         header.className = 'problem-block-header';
 
+        const isCustomQ = isCustomQuestionTopic(block.topic);
+        const bankQ = isCustomQ ? customQuestionsBank.find(q => `custom_${q.id}` === block.topic) : null;
+        const customType = isCustomQ ? (block.custom_question_type || bankQ?.question_type || null) : null;
+        const hasCustomVars = isCustomQ
+            ? (block.has_variables !== undefined && block.has_variables !== null
+                ? Boolean(block.has_variables)
+                : (bankQ ? Boolean(window.CustomQuestionBank?.hasDynamicVariables(bankQ)) : true))
+            : true;
+        const isBlockFrq = String(block.topic || '').startsWith('frq_') || customType === 'free_response';
+
         const title = document.createElement('button');
         title.type = 'button';
         title.className = 'problem-block-title block-preview-trigger';
@@ -793,7 +932,7 @@ function renderBlocksList() {
         title.title = 'Click to preview this question type and its variants';
         title.addEventListener('click', () => openSkillPreviewModal(block.topic, {
             difficulty: block.reading_difficulty || 'standard',
-            isFrq: String(block.topic || '').startsWith('frq_'),
+            isFrq: isBlockFrq,
             notation: block.notation_style || '',
             blockId: block.id
         }));
@@ -802,7 +941,12 @@ function renderBlocksList() {
             item.id === (block.topic === 'eda_graphs' ? 'eda_graph_compare' : block.topic));
 
         const levelBadge = document.createElement('span');
-        if (supportsAdvancedReading(block.topic)) {
+        if (isCustomQ) {
+            const cLabel = window.CustomQuestionBank?.typeLabel(customType) || 'Question';
+            const cClass = window.CustomQuestionBank?.typeBadgeClass(customType) || 'cq-badge-numeric';
+            levelBadge.className = `cq-badge ${cClass}`;
+            levelBadge.textContent = `Custom · ${cLabel}`;
+        } else if (supportsAdvancedReading(block.topic)) {
             const diff = block.reading_difficulty === 'challenge'
                 ? 'challenge'
                 : (block.reading_difficulty === 'advanced' ? 'advanced' : 'standard');
@@ -813,9 +957,11 @@ function renderBlocksList() {
             levelBadge.textContent = `${frq}${levelName}`;
         }
 
-        const notation = document.createElement('span');
-        notation.className = 'math-pill';
-        notation.textContent = skill ? `\\(${skill.notation}\\)` : '';
+        const notation = skill ? document.createElement('span') : null;
+        if (notation) {
+            notation.className = 'math-pill';
+            notation.textContent = `\\(${skill.notation}\\)`;
+        }
 
         const modeBadge = document.createElement('span');
         const modeLabels = {
@@ -874,8 +1020,9 @@ function renderBlocksList() {
         actions.appendChild(remove);
 
         header.append(title);
-        if (supportsAdvancedReading(block.topic)) header.appendChild(levelBadge);
-        header.append(notation, modeBadge, actions);
+        if (isCustomQ || supportsAdvancedReading(block.topic)) header.appendChild(levelBadge);
+        if (notation) header.appendChild(notation);
+        header.append(modeBadge, actions);
 
         // Compact 1-line summary row (always clean & scannable!)
         const summaryRow = document.createElement('div');
@@ -1055,7 +1202,7 @@ function renderBlocksList() {
                 controls.append(checkModeLabel, revealLabel);
             }
 
-            if (block.topic.startsWith('frq_')) {
+            if (isBlockFrq) {
                 const retryLabel = document.createElement('label');
                 retryLabel.textContent = 'FRQ Grading Policy: ';
                 const retry = document.createElement('select');
@@ -1096,47 +1243,49 @@ function renderBlocksList() {
                 controls.appendChild(notationLabel);
             }
 
-            const varLabel = document.createElement('label');
-            varLabel.textContent = 'Student Variation: ';
-            const varSelect = document.createElement('select');
-            varSelect.id = `variation-mode-${block.id}`;
-            [
-                ['random', '🎲 Different Prompt & Numbers (Default)'],
-                ['same_prompt_diff_numbers', '🎯 Same Prompt, Different Numbers'],
-                ['same_prompt_same_numbers', '📌 Same Prompt & Same Numbers']
-            ].forEach(([value, label]) => {
-                varSelect.add(new Option(label, value));
-            });
-            varSelect.value = normalizeBlockVariationMode(block.variation_mode);
-            varSelect.addEventListener('change', () => {
-                const nextMode = normalizeBlockVariationMode(varSelect.value);
-                block.variation_mode = nextMode;
-                if (nextMode !== 'random' && !block.problem_seed) {
-                    block.problem_seed = generateClientProblemSeed();
+            if (!isCustomQ || hasCustomVars) {
+                const varLabel = document.createElement('label');
+                varLabel.textContent = 'Student Variation: ';
+                const varSelect = document.createElement('select');
+                varSelect.id = `variation-mode-${block.id}`;
+                [
+                    ['random', '🎲 Different Prompt & Numbers (Default)'],
+                    ['same_prompt_diff_numbers', '🎯 Same Prompt, Different Numbers'],
+                    ['same_prompt_same_numbers', '📌 Same Prompt & Same Numbers']
+                ].forEach(([value, label]) => {
+                    varSelect.add(new Option(label, value));
+                });
+                varSelect.value = normalizeBlockVariationMode(block.variation_mode);
+                varSelect.addEventListener('change', () => {
+                    const nextMode = normalizeBlockVariationMode(varSelect.value);
+                    block.variation_mode = nextMode;
+                    if (nextMode !== 'random' && !block.problem_seed) {
+                        block.problem_seed = generateClientProblemSeed();
+                    }
+                    if (nextMode === 'same_prompt_same_numbers' && !block.number_seed) {
+                        block.number_seed = block.problem_seed;
+                    }
+                    if (nextMode === 'random') {
+                        block.problem_seed = null;
+                        block.number_seed = null;
+                    }
+                    renderBlocksList();
+                });
+                varLabel.appendChild(varSelect);
+                controls.appendChild(varLabel);
+                if (normalizeBlockVariationMode(block.variation_mode) !== 'random') {
+                    const pickPromptBtn = document.createElement('button');
+                    pickPromptBtn.type = 'button';
+                    pickPromptBtn.className = 'btn-subtle';
+                    pickPromptBtn.textContent = '👁 Pick / View Prompt';
+                    pickPromptBtn.addEventListener('click', () => openSkillPreviewModal(block.topic, {
+                        difficulty: block.reading_difficulty || 'standard',
+                        isFrq: isBlockFrq,
+                        notation: block.notation_style || '',
+                        blockId: block.id
+                    }));
+                    controls.appendChild(pickPromptBtn);
                 }
-                if (nextMode === 'same_prompt_same_numbers' && !block.number_seed) {
-                    block.number_seed = block.problem_seed;
-                }
-                if (nextMode === 'random') {
-                    block.problem_seed = null;
-                    block.number_seed = null;
-                }
-                renderBlocksList();
-            });
-            varLabel.appendChild(varSelect);
-            controls.appendChild(varLabel);
-            if (normalizeBlockVariationMode(block.variation_mode) !== 'random') {
-                const pickPromptBtn = document.createElement('button');
-                pickPromptBtn.type = 'button';
-                pickPromptBtn.className = 'btn-subtle';
-                pickPromptBtn.textContent = '👁 Pick / View Prompt';
-                pickPromptBtn.addEventListener('click', () => openSkillPreviewModal(block.topic, {
-                    difficulty: block.reading_difficulty || 'standard',
-                    isFrq: String(block.topic || '').startsWith('frq_'),
-                    notation: block.notation_style || '',
-                    blockId: block.id
-                }));
-                controls.appendChild(pickPromptBtn);
             }
 
             drawer.appendChild(controls);
@@ -1383,6 +1532,7 @@ async function handleSession(session) {
     }
 
     await loadTeacherClasses();
+    await loadCustomQuestionsBank();
 }
 
 async function loadTeacherClasses() {
@@ -1552,7 +1702,7 @@ async function publishAssessment() {
             allow_hints: type === 'test_correction' || (type !== 'test' &&
                 (block.mode === 'all_hints' || (['scaffold', 'mastery'].includes(block.mode) && index === 0))),
             allow_frq_conclusion: Boolean(block.allow_frq_conclusion),
-            frq_retry_mode: block.frq_retry_mode || (block.topic.startsWith('frq_') ? 'revision' : null)
+            frq_retry_mode: block.frq_retry_mode || (block.topic.startsWith('frq_') || block.custom_question_type === 'free_response' ? 'revision' : null)
         }))
     );
     const publishButton = document.getElementById('publish-assessment-btn');
@@ -1770,6 +1920,24 @@ let activePreviewState = {
 
 function resolveBaseSkillForPreview(topicId) {
     const raw = topicId === 'eda_graphs' ? 'eda_graph_compare' : String(topicId || '');
+    if (isCustomQuestionTopic(raw)) {
+        const bankQ = customQuestionsBank.find(q => `custom_${q.id}` === raw);
+        const block = assessmentBlocks.find(b => b.topic === raw);
+        if (!bankQ && !block) return null;
+        const customType = bankQ?.question_type || block?.custom_question_type || 'numeric';
+        const hasVars = bankQ
+            ? Boolean(window.CustomQuestionBank?.hasDynamicVariables(bankQ))
+            : Boolean(block?.has_variables);
+        return {
+            id: raw,
+            title: bankQ?.title || block?.title || 'Custom Question',
+            topic: bankQ?.category || 'My Custom Questions',
+            notation: '',
+            isCustomQuestion: true,
+            custom_question_type: customType,
+            has_variables: hasVars
+        };
+    }
     const direct = ASSESSABLE_SKILLS.find(item => item.id === raw);
     if (direct) return direct;
     const baseFromFrq = Object.keys(FRQ_TOPIC_MAP).find(key => FRQ_TOPIC_MAP[key] === raw);
@@ -1781,6 +1949,15 @@ function resolveBaseSkillForPreview(topicId) {
 
 function getSkillPreviewVariants(skill) {
     if (!skill) return [];
+    if (skill.isCustomQuestion) {
+        return [{
+            key: 'custom',
+            label: window.CustomQuestionBank?.typeLabel(skill.custom_question_type) || 'Custom',
+            topicId: skill.id,
+            difficulty: 'standard',
+            isFrq: skill.custom_question_type === 'free_response'
+        }];
+    }
     const frqTopicId = FRQ_TOPIC_MAP[skill.id];
     if (skill.id === 'frq_eda_graphs') {
         return [
@@ -1937,10 +2114,10 @@ function getPreviewStepDefinitions(problem, step, fallbackStepMeta = null) {
     if (step && (step.expected !== undefined || step.input_type || step.options || step.placeholder)) {
         const inputType = step.input_type === 'math'
             ? 'math'
-            : (step.input_type === 'select' ? 'select' : 'number');
+            : (step.input_type === 'select' ? 'select' : (step.input_type === 'text' ? 'text' : 'number'));
         return [{
             id: step.id || null,
-            type: inputType === 'select' ? 'select' : 'number',
+            type: inputType === 'select' ? 'select' : (inputType === 'text' ? 'text' : 'number'),
             input_type: inputType,
             options: step.options,
             placeholder: step.placeholder,
@@ -1952,7 +2129,7 @@ function getPreviewStepDefinitions(problem, step, fallbackStepMeta = null) {
     if (fallbackStepMeta && Array.isArray(fallbackStepMeta.fields) && fallbackStepMeta.fields.length) {
         return fallbackStepMeta.fields.map(field => ({
             ...field,
-            input_type: field.input_type || (field.type === 'select' ? 'select' : 'number')
+            input_type: field.input_type || (field.type === 'select' ? 'select' : (field.type === 'text' ? 'text' : 'number'))
         }));
     }
     return [];
@@ -2150,7 +2327,8 @@ function createPreviewFieldControl(definition, step, topicId, onEnterCheck, venn
     host.className = 'qprev-control-host';
     const topic = String(topicId || '');
     const isSelect = isPreviewSelectDefinition(definition);
-    const isMath = !isSelect && (definition?.input_type === 'math' || step?.input_type === 'math');
+    const isText = !isSelect && (definition?.input_type === 'text' || definition?.type === 'text' || step?.input_type === 'text');
+    const isMath = !isSelect && !isText && (definition?.input_type === 'math' || step?.input_type === 'math');
 
     let control;
     if (isSelect) {
@@ -2217,13 +2395,15 @@ function createPreviewFieldControl(definition, step, topicId, onEnterCheck, venn
         control = document.createElement('input');
         control.type = 'text';
         control.className = 'qprev-control';
-        control.inputMode = isMath ? 'text' : 'decimal';
+        control.inputMode = (isMath || isText) ? 'text' : 'decimal';
         control.placeholder = definition?.venn_region
             ? '0.00'
             : (definition?.placeholder || step?.placeholder || 'Enter answer');
         if (definition?.id === 'stage-pval' || definition?.venn_region) {
             control.style.width = '110px';
             control.style.textAlign = 'center';
+        } else if (isText) {
+            control.style.width = 'min(280px, 100%)';
         } else if (isMath) {
             control.style.width = 'min(260px, 100%)';
         } else {
@@ -2466,7 +2646,7 @@ async function checkPreviewFullFrq(card, statusPill, warningEl, checkBtn, textar
                 const code = String(item?.score_code || 'I').toUpperCase();
                 const symbol = code === 'E' ? '✔' : (code === 'P' ? '◐' : '✘');
                 badge.className = `frq-score frq-score-${code.toLowerCase()}`;
-                badge.textContent = `${symbol} ${sectionTitles[key] || key}: ${item?.score_label || code}`;
+                badge.textContent = `${symbol} ${item?.label || sectionTitles[key] || key}: ${item?.score_label || code}`;
                 const note = document.createElement('p');
                 note.textContent = String(item?.feedback || '');
                 row.append(badge, note);
@@ -2477,8 +2657,10 @@ async function checkPreviewFullFrq(card, statusPill, warningEl, checkBtn, textar
         setPreviewStepStatus(
             card,
             statusPill,
-            result.correct ? 'correct' : 'incorrect',
-            result.correct ? `✔ Score: ${scoreCode}` : `✘ Score: ${scoreCode}`
+            result.correct || frqResult.pending_teacher_grade ? 'correct' : 'incorrect',
+            frqResult.pending_teacher_grade
+                ? '✔ Recorded (Teacher Review)'
+                : (result.correct ? `✔ Score: ${scoreCode}` : `✘ Score: ${scoreCode}`)
         );
     } catch (error) {
         if (warningEl) {
@@ -2783,7 +2965,14 @@ function renderSkillPreviewPayload(data) {
 
         const desc = document.createElement('p');
         desc.className = 'qprev-options-note';
-        desc.textContent = topicId === 'frq_eda_graphs'
+        const isCustomFrqPreview = problem?.type === 'custom_frq' || topicId.startsWith('custom_');
+        desc.textContent = isCustomFrqPreview
+            ? (problem?.data?.komorebi_hint
+                ? problem.data.komorebi_hint
+                : (problem?.data?.grading_mode === 'rubric_keywords'
+                    ? 'Enter a sample response to test your keyword/value rubric.'
+                    : 'Teacher-review FRQ. Enter a sample response to record it or compare with the answer key.'))
+            : topicId === 'frq_eda_graphs'
             ? 'Enter a SOCS distribution response in context to test rubric grading.'
             : 'Enter a State, Plan, Do, Conclude response to test the AP E/P/I rubric.';
 
@@ -2792,7 +2981,9 @@ function renderSkillPreviewPayload(data) {
         symbolBar.className = 'qprev-frq-symbol-bar';
         const textarea = document.createElement('textarea');
         textarea.className = 'qprev-frq-textarea';
-        textarea.placeholder = topicId === 'frq_eda_graphs'
+        textarea.placeholder = isCustomFrqPreview
+            ? 'Write a sample response here...'
+            : topicId === 'frq_eda_graphs'
             ? 'Describe shape, unusual features, center, and spread in context...'
             : 'State:\nPlan:\nDo:\nConclude:';
         textarea.addEventListener('input', () => {
@@ -2901,7 +3092,9 @@ function renderSkillPreviewPayload(data) {
         h4.textContent = data.exemplar ? '🔑 Sample Exemplar Response' : '🔑 Worked Solution';
         solCard.appendChild(h4);
         if (data.exemplar && typeof data.exemplar === 'object') {
-            const order = topicId === 'frq_eda_graphs'
+            const order = (problem?.type === 'custom_frq' || topicId.startsWith('custom_'))
+                ? [['response', 'Model Response']]
+                : topicId === 'frq_eda_graphs'
                 ? [['response', 'SOCS in Context']]
                 : [['state', 'State'], ['plan', 'Plan'], ['do', 'Do'], ['conclude', 'Conclude']];
             order.forEach(([k, label]) => {
@@ -3039,8 +3232,10 @@ function openSkillPreviewModal(topicId, options = {}) {
         keyBtn.setAttribute('aria-pressed', 'false');
         keyBtn.textContent = '🔑 Show Answer Key';
     }
+    const hideStaticCustomControls = Boolean(skill.isCustomQuestion && !skill.has_variables);
     if (variationSelect) {
-        variationSelect.value = initialMode;
+        variationSelect.style.display = hideStaticCustomControls ? 'none' : '';
+        variationSelect.value = hideStaticCustomControls ? 'random' : initialMode;
         variationSelect.onchange = () => {
             activePreviewState.variationMode = normalizeBlockVariationMode(variationSelect.value);
         };
@@ -3050,6 +3245,8 @@ function openSkillPreviewModal(topicId, options = {}) {
     const closeBtn = document.getElementById('question-preview-close-btn');
     const resampleBtn = document.getElementById('question-preview-resample-btn');
     const addBtn = document.getElementById('question-preview-add-btn');
+    if (resampleBtn) resampleBtn.style.display = hideStaticCustomControls ? 'none' : '';
+    if (renumberBtn) renumberBtn.style.display = hideStaticCustomControls ? 'none' : '';
     if (closeBtn) closeBtn.onclick = () => dialog.close();
     if (resampleBtn) resampleBtn.onclick = () => loadSkillPreviewSample();
     if (renumberBtn) renumberBtn.onclick = () => loadSkillPreviewSample({ keepPrompt: true });
@@ -3064,7 +3261,9 @@ function openSkillPreviewModal(topicId, options = {}) {
         addBtn.onclick = () => {
             const v = activePreviewState.activeVariant;
             if (!v || !activePreviewState.skill) return;
-            const vMode = normalizeBlockVariationMode(variationSelect?.value || activePreviewState.variationMode);
+            const vMode = hideStaticCustomControls
+                ? 'random'
+                : normalizeBlockVariationMode(variationSelect?.value || activePreviewState.variationMode);
             const pSeed = vMode === 'random' ? null : (activePreviewState.promptSeed || generateClientProblemSeed());
             const nSeed = vMode === 'same_prompt_same_numbers' ? (activePreviewState.numberSeed || pSeed) : null;
             if (activePreviewState.editingBlockId) {
@@ -3075,6 +3274,10 @@ function openSkillPreviewModal(topicId, options = {}) {
                     targetBlock.variation_mode = vMode;
                     targetBlock.problem_seed = pSeed;
                     targetBlock.number_seed = nSeed;
+                    if (activePreviewState.skill.isCustomQuestion) {
+                        targetBlock.custom_question_type = activePreviewState.skill.custom_question_type;
+                        targetBlock.has_variables = activePreviewState.skill.has_variables;
+                    }
                     if (v.isFrq && !targetBlock.frq_retry_mode) {
                         targetBlock.frq_retry_mode = 'revision';
                     }
@@ -3087,7 +3290,11 @@ function openSkillPreviewModal(topicId, options = {}) {
             addSkillBlock(v.topicId, activePreviewState.skill.title, v.difficulty, v.isFrq, {
                 variation_mode: vMode,
                 problem_seed: pSeed,
-                number_seed: nSeed
+                number_seed: nSeed,
+                ...(activePreviewState.skill.isCustomQuestion ? {
+                    custom_question_type: activePreviewState.skill.custom_question_type,
+                    has_variables: activePreviewState.skill.has_variables
+                } : {})
             });
             window.showToast?.(`Added ${activePreviewState.skill.title} (${v.label}) to assignment.`, { type: 'success' });
             dialog.close();
