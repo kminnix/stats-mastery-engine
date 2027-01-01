@@ -286,12 +286,12 @@ def _normalize_table_data(raw_table: Any) -> Optional[Dict[str, Any]]:
         return None
     if not isinstance(raw_table, dict):
         raise ValueError("table_data must be an object with headers and rows.")
-    headers = [str(h).strip() for h in (raw_table.get("headers") or []) if str(h).strip() != ""]
+    headers = [str(h if h is not None else "").strip() for h in (raw_table.get("headers") or [])]
     raw_rows = raw_table.get("rows") or []
-    if not headers and not raw_rows:
+    if not any(headers) and not raw_rows:
         return None
-    if not (1 <= len(headers) <= 12):
-        raise ValueError("Data table must have between 1 and 12 column headers.")
+    if not (1 <= len(headers) <= 12) or not any(headers):
+        raise ValueError("Data table must have between 1 and 12 column headers (at least one non-empty).")
     if not isinstance(raw_rows, list) or len(raw_rows) > 30:
         raise ValueError("Data table can have at most 30 rows.")
     rows: List[List[str]] = []

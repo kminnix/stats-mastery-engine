@@ -837,3 +837,207 @@ def test_teacher_override_comment_needs_grading_and_review(monkeypatch):
     assert review["questions"][0]["pending_teacher_grade"] is False
     _ = orig_eq
 
+
+# ---------------------------------------------------------------------------
+# Custom Question Editor UX upgrades (zero-AI authoring helpers)
+# ---------------------------------------------------------------------------
+
+def test_table_data_allows_blank_corner_header_and_rejects_all_blank_headers():
+    norm = normalize_custom_question_payload(
+        "Two-Way Table",
+        "Probability",
+        "numeric",
+        {
+            "prompt": "Find the joint count.",
+            "expected": [18],
+            "table_data": {
+                "headers": ["", "Yes", "No", "Total"],
+                "rows": [
+                    ["Group A", "18", "12", "30"],
+                    ["Group B", "10", "20", "30"],
+                    ["Total", "28", "32", "60"],
+                ],
+            },
+        },
+    )
+    assert norm["definition"]["table_data"]["headers"] == ["", "Yes", "No", "Total"]
+    compiled = compile_custom_question({"id": "twoway01", **norm})
+    assert compiled["table_data"]["headers"] == ["", "Yes", "No", "Total"]
+    assert len(compiled["table_data"]["rows"]) == 3
+
+    # All-blank headers with non-empty rows should be rejected
+    with pytest.raises(ValueError, match="column headers"):
+        normalize_custom_question_payload(
+            "Broken Table",
+            "Probability",
+            "numeric",
+            {
+                "prompt": "Bad table.",
+                "expected": [1],
+                "table_data": {"headers": ["", ""], "rows": [["A", "1"]]},
+            },
+        )
+
+
+def test_teacher_templates_load_mathlive():
+    for tpl_name in ("teacher.html", "create_assessment.html"):
+        html = (REPO_ROOT / "app" / "templates" / tpl_name).read_text(encoding="utf-8")
+        assert "https://unpkg.com/mathlive" in html
+
+
+def test_custom_question_editor_helpers_in_node():
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to test custom_questions.js helpers")
+
+    js_path = REPO_ROOT / "app" / "static" / "custom_questions.js"
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+
+global.window = {};
+global.document = {
+    getElementById: () => null,
+    createElement: () => ({ textContent: '', innerHTML: '', appendChild() {}, setAttribute() {} }),
+    head: { appendChild() {} },
+    body: { appendChild() {} },
+};
+
+eval(fs.readFileSync(process.argv[process.argv.length - 1], 'utf8'));
+const h = window.CustomQuestionEditor._helpers;
+assert(h, 'Expected CustomQuestionEditor._helpers');
+
+// 1. Math delimiter detection & enclosing lookup
+assert.strictEqual(h.isInsideInlineMath('hello \\(x + 1\\) world', 10), true);
+assert.strictEqual(h.isInsideInlineMath('hello \\(x + 1\\) world', 16), false);
+assert.strictEqual(h.isInsideInlineMath('block \\[a/b\\] outside', 9), true);
+assert.strictEqual(h.isInsideInlineMath('escaped \\\\(not math', 15), false);
+const enc = h.findEnclosingInlineMath('Compute \\(\\hat{p} = x/n\\) now.', 14);
+assert(enc && enc.inner === '\\hat{p} = x/n');
+assert.strictEqual(h.findEnclosingInlineMath('Compute \\(\\hat{p}\\) now.', 2), null);
+
+// 2. Smart insertMathSnippet (auto-wrap outside math, bare inside math, selection wrapping)
+function makeTa(value, start, end = start) {
+    return {
+        value,
+        selectionStart: start,
+        selectionEnd: end,
+        focus() {},
+        setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; },
+    };
+}
+const taOut = makeTa('Find ', 5);
+h.insertMathSnippet(taOut, '\\hat{p}');
+assert.strictEqual(taOut.value, 'Find \\(\\hat{p}\\)');
+
+const taIn = makeTa('Find \\(x = \\)', 11);
+h.insertMathSnippet(taIn, '\\hat{p}');
+assert.strictEqual(taIn.value, 'Find \\(x = \\hat{p}\\)');
+
+const taFrac = makeTa('Compute x+1', 8, 11);
+h.insertMathSnippet(taFrac, '', { template: 'frac' });
+assert.strictEqual(taFrac.value, 'Compute \\(\\frac{x+1}{b}\\)');
+
+const taSqrt = makeTa('Compute np', 8, 10);
+h.insertMathSnippet(taSqrt, '', { template: 'sqrt' });
+assert.strictEqual(taSqrt.value, 'Compute \\(\\sqrt{np}\\)');
+
+const taBold = makeTa('Note this word', 5, 9);
+h.formatBoldSelection(taBold);
+assert.strictEqual(taBold.value, 'Note **this** word');
+
+// 3. Paste grid parser (TSV from Excel/Sheets and CSV with quotes)
+assert.deepStrictEqual(
+    h.parsePastedGrid('Group\tYes\tNo\r\nA\t12\t8\r\nB\t15\t5\r\n'),
+    [['Group', 'Yes', 'No'], ['A', '12', '8'], ['B', '15', '5']]
+);
+assert.deepStrictEqual(
+    h.parsePastedGrid('City,Count\n"Portland, OR",120\nSeattle,80'),
+    [['City', 'Count'], ['Portland, OR', '120'], ['Seattle', '80']]
+);
+
+// 4. Auto-totals grid (calculates & is idempotent)
+const baseGrid = {
+    headers: ['', 'Yes', 'No'],
+    rows: [['Group A', '18', '12'], ['Group B', '10', '20']],
+};
+const tot1 = h.computeAutoTotalsGrid(baseGrid);
+assert.deepStrictEqual(tot1, {
+    headers: ['', 'Yes', 'No', 'Total'],
+    rows: [
+        ['Group A', '18', '12', '30'],
+        ['Group B', '10', '20', '30'],
+        ['Total', '28', '32', '60'],
+    ],
+});
+assert.deepStrictEqual(h.computeAutoTotalsGrid(tot1), tot1);
+
+// Non-numeric text column stays blank in Total row
+const mixedGrid = {
+    headers: ['Group', 'Note', 'n'],
+    rows: [['A', 'fast', '10'], ['B', 'slow', '15']],
+};
+const totMixed = h.computeAutoTotalsGrid(mixedGrid);
+assert.deepStrictEqual(totMixed.rows[2], ['Total', '', '25', '25']);
+
+// 5. Formula-to-LaTeX symbolic & substituted conversion
+assert.strictEqual(h.formulaToLatex('{{x / n}}'), '\\frac{x}{n}');
+assert.strictEqual(h.formulaToSubstitutedLatex('{{x / n}}', ['x', 'n']), '\\frac{ {{x}} }{ {{n}} }');
+assert.strictEqual(h.formulaToLatex('round(sqrt(p0 * (1 - p0) / n), 4)'), '\\sqrt{\\frac{p_0 \\cdot (1 - p_0)}{n}}');
+
+// 6. Zero-AI autoDraftSolution for all 4 question types
+const dNum = h.autoDraftSolution({
+    question_type: 'numeric',
+    variables: [{ name: 'x' }, { name: 'n' }],
+    num_expected: '{{x / n}}',
+    num_tolerance: '0.002',
+    hint: 'Divide successes by sample size.',
+});
+assert(dNum.includes('**Formula:** \\(\\frac{x}{n}\\)'));
+assert(dNum.includes('\\frac{ {{x}} }{ {{n}} }'));
+assert(dNum.includes('{{round(x / n, 4)}}'));
+assert(dNum.includes('±0.002'));
+
+const dMc = h.autoDraftSolution({
+    question_type: 'multiple_choice',
+    mc_options: ['Option A', 'Option B', 'Option C'],
+    mc_correct_index: 1,
+    hint: 'Matches the definition of p-value.',
+});
+assert(dMc.includes('**Correct Answer:** Option B'));
+assert(dMc.includes('"Option A"'));
+assert(dMc.includes('"Option C"'));
+
+const dMs = h.autoDraftSolution({
+    question_type: 'multi_step',
+    variables: [{ name: 'x' }, { name: 'n' }],
+    steps: [
+        { label: 'Compute p̂', step_type: 'numeric', expected_text: '{{x / n}}', tolerance: '0.002', hint: 'x / n' },
+        { label: 'Parameter', step_type: 'multiple_choice', options: ['p', 'μ'], correct_index: 0, hint: '' },
+        { label: 'Decision', step_type: 'short_text', expected_text: 'reject H0, reject', hint: '' },
+    ],
+});
+assert(dMs.includes('**Step 1 — Compute p̂:**'));
+assert(dMs.includes('**Step 2 — Parameter:**'));
+assert(dMs.includes('Select **p**.'));
+assert(dMs.includes('**Step 3 — Decision:**'));
+assert(dMs.includes('**reject H0**'));
+
+const dFrq = h.autoDraftSolution({
+    question_type: 'free_response',
+    frq_grading_mode: 'rubric_keywords',
+    frq_criteria: [{ label: 'Context', keywords_text: 'voters, proportion', min_matches: 2 }],
+    frq_exemplar: 'We are 95% confident...',
+    hint: 'Include units.',
+});
+assert(dFrq.includes('**Scoring Checklist:**'));
+assert(dFrq.includes('Context'));
+assert(dFrq.includes('Model Exemplar above'));
+"""
+    res = subprocess.run([node, "-e", script, "--", str(js_path)], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"Helper tests failed:\n{res.stdout}\n{res.stderr}"
+
+
