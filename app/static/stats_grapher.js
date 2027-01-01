@@ -771,7 +771,12 @@
         table: [['', ''], ['', '']],
         rows: ['Row 1', 'Row 2'],
         columns: ['Column 1', 'Column 2'],
-        corners: { chisq_ind: 'Variable', chisq_hom: 'Group / Response' }
+        corners: { chisq_ind: 'Variable', chisq_hom: 'Group / Response' },
+        anovaGroups: [
+            { name: 'Group 1', n: '10', mean: '75', sd: '6' },
+            { name: 'Group 2', n: '10', mean: '81', sd: '5.5' },
+            { name: 'Group 3', n: '10', mean: '78', sd: '6.2' },
+        ],
     };
 
     function logGamma(z) {
@@ -1095,7 +1100,9 @@
             element('inf-operation').addEventListener('change', renderBounds);
             renderBounds();
         }
-        if (procedure.startsWith('chisq_')) renderInferenceTable();
+        if (procedure === 'anova_one_way') {
+            renderAnovaTable(container);
+        } else if (procedure.startsWith('chisq_')) renderInferenceTable();
         if (procedure === 'chisq_gof') {
             element('inf-expected-mode').addEventListener('change', () => {
                 element('inf-results-container').replaceChildren();
@@ -1105,6 +1112,52 @@
         refreshInferenceData();
         element('inf-error').textContent = '';
         element('inf-results-container').replaceChildren();
+    }
+
+    function renderAnovaTable(container) {
+        const tableWrap = document.createElement('div');
+        tableWrap.id = 'inf-anova-wrap';
+        const rebuild = () => {
+            const rowsHtml = inference.anovaGroups.map((g, idx) => `
+                <tr>
+                    <td><input type="text" class="inf-anova-name" data-idx="${idx}" value="${infEscape(g.name)}" aria-label="Group ${idx + 1} name"></td>
+                    <td><input type="number" step="1" min="2" class="inf-anova-n" data-idx="${idx}" value="${infEscape(g.n)}" aria-label="Group ${idx + 1} sample size"></td>
+                    <td><input type="number" step="any" class="inf-anova-mean" data-idx="${idx}" value="${infEscape(g.mean)}" aria-label="Group ${idx + 1} mean"></td>
+                    <td><input type="number" step="any" min="0" class="inf-anova-sd" data-idx="${idx}" value="${infEscape(g.sd)}" aria-label="Group ${idx + 1} standard deviation"></td>
+                </tr>
+            `).join('');
+            tableWrap.innerHTML = `
+                <p style="margin:6px 0;font-size:0.84rem;color:#475569;">H₀: All group population means are equal (μ₁ = μ₂ = … = μₖ). Enter summary statistics for 3–8 independent groups.</p>
+                <div class="inf-table-wrap">
+                    <table class="inf-table">
+                        <thead><tr><th>Group</th><th>n</th><th>Mean (x̄)</th><th>SD (s)</th></tr></thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:8px;">
+                    <button type="button" class="btn-secondary" id="inf-anova-add" ${inference.anovaGroups.length >= 8 ? 'disabled' : ''}>+ Group</button>
+                    <button type="button" class="btn-secondary" id="inf-anova-remove" ${inference.anovaGroups.length <= 3 ? 'disabled' : ''}>− Group</button>
+                </div>
+            `;
+            tableWrap.querySelectorAll('.inf-anova-name').forEach(inp => inp.addEventListener('input', e => { inference.anovaGroups[Number(e.target.dataset.idx)].name = e.target.value; }));
+            tableWrap.querySelectorAll('.inf-anova-n').forEach(inp => inp.addEventListener('input', e => { inference.anovaGroups[Number(e.target.dataset.idx)].n = e.target.value; }));
+            tableWrap.querySelectorAll('.inf-anova-mean').forEach(inp => inp.addEventListener('input', e => { inference.anovaGroups[Number(e.target.dataset.idx)].mean = e.target.value; }));
+            tableWrap.querySelectorAll('.inf-anova-sd').forEach(inp => inp.addEventListener('input', e => { inference.anovaGroups[Number(e.target.dataset.idx)].sd = e.target.value; }));
+            const addBtn = tableWrap.querySelector('#inf-anova-add');
+            const rmBtn = tableWrap.querySelector('#inf-anova-remove');
+            if (addBtn) addBtn.addEventListener('click', () => {
+                if (inference.anovaGroups.length >= 8) return;
+                inference.anovaGroups.push({ name: `Group ${inference.anovaGroups.length + 1}`, n: '10', mean: '75', sd: '6' });
+                rebuild();
+            });
+            if (rmBtn) rmBtn.addEventListener('click', () => {
+                if (inference.anovaGroups.length <= 3) return;
+                inference.anovaGroups.pop();
+                rebuild();
+            });
+        };
+        rebuild();
+        container.appendChild(tableWrap);
     }
 
     function renderInferenceTable() {
@@ -1433,6 +1486,45 @@
                 ? 'Test for Independence: H₀: Variables are independent'
                 : 'Test for Homogeneity: H₀: Distributions are identical across groups';
             details = `<details><summary>Expected counts and contributions</summary><strong>Expected counts</strong>${infMatrix(expected, gof)}<strong>(O − E)² / E</strong>${infMatrix(contributions, gof)}</details>`;
+        } else if (procedure === 'anova_one_way') {
+            const groups = inference.anovaGroups;
+            if (!Array.isArray(groups) || groups.length < 3) {
+                throw new Error('One-Way ANOVA requires at least 3 groups.');
+            }
+            const parsed = groups.map((g, idx) => {
+                const n = Number(String(g.n ?? '').trim());
+                const mean = Number(String(g.mean ?? '').trim());
+                const sd = Number(String(g.sd ?? '').trim());
+                if (!Number.isInteger(n) || n < 2) throw new Error(`Group ${idx + 1}: sample size n must be an integer ≥ 2.`);
+                if (!Number.isFinite(mean)) throw new Error(`Group ${idx + 1}: enter a finite mean.`);
+                if (!Number.isFinite(sd) || sd < 0) throw new Error(`Group ${idx + 1}: standard deviation must be ≥ 0.`);
+                return { name: String(g.name || `Group ${idx + 1}`), n, mean, sd };
+            });
+            const k = parsed.length;
+            const totalN = parsed.reduce((sum, g) => sum + g.n, 0);
+            const grandMean = parsed.reduce((sum, g) => sum + g.n * g.mean, 0) / totalN;
+            const ssBetween = parsed.reduce((sum, g) => sum + g.n * (g.mean - grandMean) ** 2, 0);
+            const ssWithin = parsed.reduce((sum, g) => sum + (g.n - 1) * g.sd ** 2, 0);
+            const ssTotal = ssBetween + ssWithin;
+            const df1 = k - 1;
+            const df2 = totalN - k;
+            if (!(ssWithin > 0)) throw new Error('Total within-group variation (SS Within) must be greater than 0.');
+            const msBetween = ssBetween / df1;
+            const msWithin = ssWithin / df2;
+            const fStat = msBetween / msWithin;
+            const pVal = betaCDF(df2 / (df2 + df1 * fStat), df2 / 2, df1 / 2);
+            add('F', fStat);
+            add('P-value', pVal);
+            add('df₁ (Between)', df1);
+            add('df₂ (Within)', df2);
+            add('MS (Between)', msBetween);
+            add('MS (Within)', msWithin);
+            heading = 'One-Way ANOVA: H₀: All group population means are equal (μ₁ = μ₂ = … = μₖ)';
+            details = `<details open><summary>ANOVA Summary Table</summary><div class="inf-table-wrap"><table class="inf-table"><thead><tr><th>Source</th><th>df</th><th>SS</th><th>MS</th><th>F</th><th>P-value</th></tr></thead><tbody>` +
+                `<tr><th>Between Groups</th><td>${df1}</td><td>${infNumber(ssBetween)}</td><td>${infNumber(msBetween)}</td><td>${infNumber(fStat)}</td><td>${infNumber(pVal)}</td></tr>` +
+                `<tr><th>Within Groups</th><td>${df2}</td><td>${infNumber(ssWithin)}</td><td>${infNumber(msWithin)}</td><td></td><td></td></tr>` +
+                `<tr><th>Total</th><td>${df1 + df2}</td><td>${infNumber(ssTotal)}</td><td></td><td></td><td></td></tr>` +
+                `</tbody></table></div></details>`;
         } else {
             const operation = element('inf-operation').value;
             let result;

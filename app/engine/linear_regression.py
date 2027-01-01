@@ -79,7 +79,7 @@ def _slope_table(
         "work experience": "Work experience (years)",
         "salary": "Salary (thousands of dollars)",
         "vehicle mileage": "Vehicle mileage (1,000 miles)",
-        "vehicle price": "Vehicle price (dollars)",
+        "vehicle price": "Vehicle price (thousands of dollars)",
     }
     return {
         "headers": [labels[x_name], labels[y_name]],
@@ -392,20 +392,20 @@ def generate_computer_output_problem(notation: str = "ab") -> Dict[str, Any]:
     intercept_symbol, slope_symbol = _notation_symbols(notation)
     intercept_placeholder, slope_placeholder = ("a", "b") if notation == "ab" else ("b₀", "b₁")
     scenarios = [
-        ("weekly practice hours", "quiz score", "points"),
-        ("vehicle age (years)", "resale value", "thousands of dollars"),
-        ("daily temperature (°C)", "ice cream sales", "hundreds of dollars"),
-        ("work experience (years)", "annual salary", "thousands of dollars"),
+        ("weekly practice hours", "quiz score", "points", 1, (45.0, 68.0)),
+        ("vehicle age (years)", "resale value", "thousands of dollars", -1, (28.0, 46.0)),
+        ("daily temperature (°C)", "ice cream sales", "hundreds of dollars", 1, (6.0, 22.0)),
+        ("work experience (years)", "annual salary", "thousands of dollars", 1, (38.0, 62.0)),
     ]
-    explanatory, response, response_units = random.choice(scenarios)
+    explanatory, response, response_units, direction, intercept_range = random.choice(scenarios)
     response_hat, contextual_explanatory, response_options, explanatory_options = (
         _contextual_equation_options(explanatory, response)
     )
     n = random.randint(12, 35)
     df = n - 2
-    slope = round(random.choice([-1, 1]) * random.uniform(0.7, 3.8), 3)
+    slope = round(direction * random.uniform(0.7, 3.8), 3)
     slope_se = round(random.uniform(0.14, 0.55), 3)
-    intercept = round(random.uniform(8.0, 42.0), 3)
+    intercept = round(random.uniform(*intercept_range), 3)
     intercept_se = round(random.uniform(2.0, 7.0), 3)
     slope_t = slope / slope_se
     intercept_t = intercept / intercept_se
@@ -585,9 +585,16 @@ def generate_computer_output_problem(notation: str = "ab") -> Dict[str, Any]:
     }
 
 
-def _raw_data_values() -> Tuple[List[float], List[float], float]:
+def _raw_data_values(
+    *,
+    sign: int = 1,
+    x_start: float = 1.0,
+    x_step: float = 1.0,
+    y_mean_range: Tuple[float, float] = (35.0, 85.0),
+    y_scale_range: Tuple[float, float] = (5.0, 16.0),
+) -> Tuple[List[float], List[float], float]:
     count = random.randint(5, 7)
-    x_values = [float(index) for index in range(1, count + 1)]
+    x_values = [round(x_start + index * x_step, 4) for index in range(count)]
     x_mean = sum(x_values) / count
     centered_x = [value - x_mean for value in x_values]
     norm_x = math.sqrt(sum(value**2 for value in centered_x))
@@ -609,14 +616,14 @@ def _raw_data_values() -> Tuple[List[float], List[float], float]:
             break
 
     target_r = random.uniform(0.76, 0.92)
-    sign = random.choice([-1, 1])
-    y_mean = random.uniform(35.0, 85.0)
-    y_scale = random.uniform(5.0, 16.0)
+    resolved_sign = sign if sign in (-1, 1) else random.choice([-1, 1])
+    y_mean = random.uniform(*y_mean_range)
+    y_scale = random.uniform(*y_scale_range)
     y_values = [
         y_mean
         + y_scale
         * (
-            sign * target_r * x_component / norm_x
+            resolved_sign * target_r * x_component / norm_x
             + math.sqrt(1 - target_r**2) * noise_component / norm_noise
         )
         for x_component, noise_component in zip(centered_x, orthogonal_noise)
@@ -628,18 +635,24 @@ def generate_raw_data_regression_problem(notation: str = "ab", reading_difficult
     intercept_symbol, slope_symbol = _notation_symbols(notation)
     intercept_placeholder, slope_placeholder = ("a", "b") if notation == "ab" else ("b₀", "b₁")
     scenarios = [
-        ("weekly practice hours", "quiz score (points)"),
-        ("car weight (1000 lb)", "fuel economy (mpg)"),
-        ("daily temperature (°C)", "ice cream sales (hundreds of dollars)"),
-        ("years of experience", "salary (thousands of dollars)"),
+        ("weekly practice hours", "quiz score (points)", 1, 1.0, 1.0, (68.0, 84.0), (6.0, 12.0)),
+        ("car weight (1000 lb)", "fuel economy (mpg)", -1, 2.2, 0.4, (24.0, 34.0), (3.5, 6.5)),
+        ("daily temperature (°C)", "ice cream sales (hundreds of dollars)", 1, 18.0, 3.0, (12.0, 26.0), (3.0, 7.0)),
+        ("years of experience", "salary (thousands of dollars)", 1, 1.0, 2.0, (55.0, 80.0), (8.0, 16.0)),
     ]
-    x_name, y_name = random.choice(scenarios)
+    x_name, y_name, sign, x_start, x_step, y_mean_range, y_scale_range = random.choice(scenarios)
     x_variable = x_name.split(" (")[0]
     y_variable = y_name.split(" (")[0]
     response_hat, contextual_explanatory, response_options, explanatory_options = (
         _contextual_equation_options(x_variable, y_variable)
     )
-    x_values, y_values, _ = _raw_data_values()
+    x_values, y_values, _ = _raw_data_values(
+        sign=sign,
+        x_start=x_start,
+        x_step=x_step,
+        y_mean_range=y_mean_range,
+        y_scale_range=y_scale_range,
+    )
     y_values = [round(value, 2) for value in y_values]
     x_mean, x_sd, y_mean, y_sd, correlation = _sample_statistics(x_values, y_values)
     slope = correlation * y_sd / x_sd
@@ -851,7 +864,7 @@ def generate_slope_confidence_interval(
         observed_pairs = list(zip(x_values, y_values))
     else:
         n = random.choice([15, 20, 25, 30])
-        slope = round(random.choice([-1, 1]) * random.uniform(0.2, 4.0), 3)
+        slope = round(trend * random.uniform(0.2, 4.0), 3)
         standard_error = round(random.uniform(0.15, 1.5), 3)
     population_size = n * 20
     df = n - 2

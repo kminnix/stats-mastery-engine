@@ -341,10 +341,21 @@ function renderCatalog() {
                 actions.appendChild(button);
             };
             const frqTopicId = FRQ_TOPIC_MAP[skill.id];
-            if (skill.id === 'frq_eda_graphs') {
-                addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', skill.id, true, 'Direct notation & guided SOCS FRQ prompt');
-                addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', skill.id, true, 'Real-world context & applied FRQ prompt');
-                addButton('+ FRQ Challenge', 'btn-challenge btn-sm', 'challenge', skill.id, true, 'AP exam comparative FRQ without SOCS checklist giveaway');
+            const isStandaloneFrq = ['frq_eda_graphs', 'frq_study_design', 'frq_probability'].includes(skill.id);
+            if (isStandaloneFrq) {
+                if (skill.id === 'frq_study_design') {
+                    addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', skill.id, true, 'Guided study design, bias & scope of inference FRQ');
+                    addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', skill.id, true, 'Applied AP-style study design FRQ');
+                    addButton('+ FRQ Challenge', 'btn-challenge btn-sm', 'challenge', skill.id, true, 'Unscaffolded AP exam paragraph FRQ');
+                } else if (skill.id === 'frq_probability') {
+                    addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', skill.id, true, 'Guided two-way table probability & independence FRQ');
+                    addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', skill.id, true, 'Applied probability & conditional independence FRQ');
+                    addButton('+ FRQ Challenge', 'btn-challenge btn-sm', 'challenge', skill.id, true, 'Unscaffolded AP exam probability FRQ');
+                } else {
+                    addButton('+ FRQ Compute', 'btn-secondary btn-sm', 'standard', skill.id, true, 'Direct notation & guided SOCS FRQ prompt');
+                    addButton('+ FRQ Apply', 'btn-primary btn-sm', 'advanced', skill.id, true, 'Real-world context & applied FRQ prompt');
+                    addButton('+ FRQ Challenge', 'btn-challenge btn-sm', 'challenge', skill.id, true, 'AP exam comparative FRQ without SOCS checklist giveaway');
+                }
             } else if (frqTopicId) {
                 row.classList.add('catalog-frq-modes');
                 addButton('+ Compute', 'btn-secondary btn-sm', 'standard', skill.id, false, 'Compute: explicit setup & direct notation');
@@ -1959,7 +1970,7 @@ function getSkillPreviewVariants(skill) {
         }];
     }
     const frqTopicId = FRQ_TOPIC_MAP[skill.id];
-    if (skill.id === 'frq_eda_graphs') {
+    if (['frq_eda_graphs', 'frq_study_design', 'frq_probability'].includes(skill.id)) {
         return [
             { key: 'frq_standard', label: 'FRQ Compute', topicId: skill.id, difficulty: 'standard', isFrq: true },
             { key: 'frq_advanced', label: 'FRQ Apply', topicId: skill.id, difficulty: 'advanced', isFrq: true },
@@ -2627,12 +2638,22 @@ async function checkPreviewFullFrq(card, statusPill, warningEl, checkBtn, textar
         const frqResult = result.frq_result || {};
         if (rubricContainer) {
             if (typeof rubricContainer.replaceChildren === 'function') rubricContainer.replaceChildren();
-            const isEda = (activePreviewState.lastData?.topic || problem.type) === 'frq_eda_graphs';
-            const sectionTitles = isEda ? {
+            const frqType = activePreviewState.lastData?.topic || problem.type;
+            const sectionTitles = frqType === 'frq_eda_graphs' ? {
                 shape: 'Shape & Outliers',
                 center: 'Center Comparison / Value',
                 spread: 'Spread Comparison / Value',
                 context: 'Contextual Integration'
+            } : frqType === 'frq_study_design' ? {
+                design: 'Study Type & Method',
+                bias_control: 'Bias / Confounding & Control',
+                generalization: 'Generalization to Population',
+                causation: 'Cause-and-Effect Scope'
+            } : frqType === 'frq_probability' ? {
+                marginal_joint: 'Marginal & Joint Probability',
+                conditional: 'Conditional Probability P(A | B)',
+                independence: 'Independence Justification',
+                context: 'Contextual Interpretation'
             } : {
                 state: problem.data?.is_test ? 'Parameter & Hypotheses' : 'Parameter & Confidence Level',
                 plan: 'Procedure & Conditions',
@@ -2974,6 +2995,10 @@ function renderSkillPreviewPayload(data) {
                     : 'Teacher-review FRQ. Enter a sample response to record it or compare with the answer key.'))
             : topicId === 'frq_eda_graphs'
             ? 'Enter a SOCS distribution response in context to test rubric grading.'
+            : topicId === 'frq_study_design'
+            ? 'Enter a study design, bias/control, and scope-of-inference response to test rubric grading.'
+            : topicId === 'frq_probability'
+            ? 'Enter marginal, joint, conditional probabilities, independence justification, and context to test rubric grading.'
             : 'Enter a State, Plan, Do, Conclude response to test the AP E/P/I rubric.';
 
         const isB0B1 = activePreviewState.notation === 'b0b1';
@@ -2985,6 +3010,10 @@ function renderSkillPreviewPayload(data) {
             ? 'Write a sample response here...'
             : topicId === 'frq_eda_graphs'
             ? 'Describe shape, unusual features, center, and spread in context...'
+            : topicId === 'frq_study_design'
+            ? 'Identify study type/method, bias/control, generalization, and causation...'
+            : topicId === 'frq_probability'
+            ? 'Compute P(A), P(A ∩ B), P(A | B), justify independence, and interpret in context...'
             : 'State:\nPlan:\nDo:\nConclude:';
         textarea.addEventListener('input', () => {
             replacePreviewFrqShorthand(textarea);
@@ -3092,7 +3121,7 @@ function renderSkillPreviewPayload(data) {
         h4.textContent = data.exemplar ? '🔑 Sample Exemplar Response' : '🔑 Worked Solution';
         solCard.appendChild(h4);
         if (data.exemplar && typeof data.exemplar === 'object') {
-            const order = (problem?.type === 'custom_frq' || topicId.startsWith('custom_'))
+            const order = (problem?.type === 'custom_frq' || topicId.startsWith('custom_') || ['frq_study_design', 'frq_probability'].includes(topicId))
                 ? [['response', 'Model Response']]
                 : topicId === 'frq_eda_graphs'
                 ? [['response', 'SOCS in Context']]

@@ -64,11 +64,23 @@ def generate_procedure_name_drill(category: str = "mixed") -> Dict[str, Any]:
     is_test = topic.startswith(("ht_", "reg_slope_test", "chi_"))
     if topic.startswith("chi_"):
         procedure = procedure_name_for_topic(topic)
-        prompt = {
-            "chi_gof": "A random sample of candies is classified by color to test whether the population color proportions match a specified distribution.",
-            "chi_independence": "A random sample of students is classified by grade level and preferred study location to test for an association.",
-            "chi_homogeneity": "Independent random samples from several treatment groups are classified by recovery outcome to compare the outcome distributions.",
-        }[topic]
+        prompt = random.choice({
+            "chi_gof": [
+                "A random sample of candies is classified by color to test whether the population color proportions match a specified distribution.",
+                "A transit agency samples 250 rider trips across weekdays to test whether ridership follows the historically published day-of-week proportions.",
+                "A botanical garden inspects a random sample of 180 flowering plants to test whether bloom colors match the genetic model ratios.",
+            ],
+            "chi_independence": [
+                "A random sample of students is classified by grade level and preferred study location to test for an association.",
+                "A single random sample of 320 voters is cross-classified by age bracket and primary news source to test whether the two variables are associated.",
+                "A hospital reviews one random sample of 200 patient records classified by sleep quality and recovery category to test for independence.",
+            ],
+            "chi_homogeneity": [
+                "Independent random samples from several treatment groups are classified by recovery outcome to compare the outcome distributions.",
+                "Separate random samples of 100 commuters are drawn from three cities and categorized by primary transit mode to test whether the distributions are the same.",
+                "Researchers draw independent random samples from four high schools and classify students by extracurricular type to compare distributions across schools.",
+            ],
+        }[topic])
         sample_count_explanation = "the categorical outcomes and sampling design identify the Chi-Square procedure"
         response_type_explanation = "categorical counts"
         sample_description = "categorical count data"
@@ -146,7 +158,11 @@ def generate_procedure_name_drill(category: str = "mixed") -> Dict[str, Any]:
     )
     return {
         "type": "drill_procedure_name",
-        "title": "Sub-Skill: Naming the Inference Procedure",
+        "title": (
+            "Capstone: Choose the Inference Procedure (All 15 Families)"
+            if category == "mixed"
+            else "Sub-Skill: Naming the Inference Procedure"
+        ),
         "prompt": prompt,
         "steps": [{
             "step_num": 1,

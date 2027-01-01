@@ -314,6 +314,77 @@
             background: #ffffff;
             color: #0f172a;
         }
+        .badge-needs-grading {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 0.8rem;
+            font-weight: 700;
+            background: #fef3c7;
+            color: #92400e;
+            border: 1px solid #fcd34d;
+        }
+        .badge-needs-grading-btn {
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .badge-needs-grading-btn:hover {
+            background: #fde68a;
+        }
+        .gbq-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 14px;
+            padding: 10px 12px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+        }
+        .gbq-controls-group {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+        }
+        .gbq-controls-group select {
+            padding: 6px 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            background: #fff;
+            font-size: 0.86rem;
+            color: #0f172a;
+        }
+        .gbq-score-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            margin-top: 12px;
+            padding: 12px;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+        }
+        .gbq-quick-btn {
+            padding: 6px 12px;
+            border-radius: 6px;
+            border: 1px solid #cbd5e1;
+            background: #fff;
+            color: #0f172a;
+            font-weight: 700;
+            font-size: 0.84rem;
+            cursor: pointer;
+        }
+        .gbq-quick-btn.is-active {
+            background: #2563eb;
+            border-color: #1d4ed8;
+            color: #fff;
+        }
         @media (max-width: 1024px) {
             .live-page-wrap { padding: 14px 16px 36px; }
             .live-topbar { padding: 12px 16px; gap: 10px; }
@@ -341,6 +412,7 @@
         </div>
         <div class="live-controls">
             <span id="live-last-updated" style="font-size: 0.82rem; color: #64748b;"></span>
+            <button type="button" id="live-grade-by-q-btn" class="btn-secondary btn-sm" onclick="toggleGradeByQuestionMode()">⚡ Grade by Question</button>
             <button type="button" id="live-release-results-btn" class="btn-secondary btn-sm" style="display: none;" onclick="toggleResultsRelease()">📋 Release Results for Review</button>
             <a id="live-print-link" href="#" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-sm" style="text-decoration: none;">🖨 Print / Key</a>
             <label class="auto-refresh-label" title="Automatically refreshes every 15 seconds (pauses while you have a question preview open)">
@@ -357,6 +429,7 @@
         <div class="live-kpis">
             <span class="badge-streak">In Progress: <strong id="results-in-progress-count">0</strong></span>
             <span class="badge-streak">Submitted: <strong id="results-submission-count">0</strong></span>
+            <span class="badge-needs-grading" id="results-needs-grading-pill" style="display: none;">📝 Needs Grading: <strong id="results-needs-grading-count">0</strong></span>
             <span class="badge-streak">Average Score: <strong id="results-average-score">—</strong></span>
         </div>
         <input
@@ -374,6 +447,38 @@
     </div>
 
     <div id="live-manage-status" role="status"></div>
+
+    <section class="live-panel" id="grade-by-question-panel" style="display: none;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
+            <div>
+                <h2 style="margin: 0;">⚡ Grade by Question</h2>
+                <p class="live-panel-sub" style="margin: 2px 0 0;">Review one submitted question across all students with quick 0–4 / % scoring and optional student feedback.</p>
+            </div>
+            <button type="button" class="btn-secondary btn-sm" onclick="toggleGradeByQuestionMode()">✕ Exit Grade by Question</button>
+        </div>
+        <div class="gbq-toolbar">
+            <div class="gbq-controls-group">
+                <label style="font-size: 0.84rem; font-weight: 600; color: #334155;">Question:
+                    <select id="gbq-question-select" aria-label="Select question to grade"></select>
+                </label>
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; color: #334155; cursor: pointer;">
+                    <input type="checkbox" id="gbq-only-ungraded">
+                    Only ungraded
+                </label>
+                <label style="font-size: 0.84rem; font-weight: 600; color: #334155;">Student:
+                    <select id="gbq-student-select" aria-label="Select student submission"></select>
+                </label>
+            </div>
+            <div class="gbq-controls-group">
+                <span id="gbq-progress-label" style="font-size: 0.82rem; font-weight: 600; color: #475569;"></span>
+                <button type="button" id="gbq-prev-btn" class="btn-secondary btn-sm">← Prev</button>
+                <button type="button" id="gbq-next-btn" class="btn-secondary btn-sm">Next →</button>
+            </div>
+        </div>
+        <div id="gbq-workspace">
+            <p style="color: #64748b; margin: 0;">Select a question to begin grading.</p>
+        </div>
+    </section>
 
     <section class="live-panel" id="results-live-section">
         <h2 id="results-live-heading">In-Progress Students (Live Feed &amp; Remote Help)</h2>

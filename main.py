@@ -126,12 +126,38 @@ from app.routes.gradebook import (
     _parse_canvas_template,
     router as gradebook_router,
 )
+from app.routes.classes import (
+    ClassSettingsPayload,
+    CreateClassPayload,
+    JoinClassPayload,
+    RenameClassPayload,
+    ToolPolicy,
+    _class_archived_at,
+    _is_class_archived,
+    _is_missing_class_archive_column_error,
+    _normalize_class_row,
+    _set_class_archive_state,
+    archive_teacher_class,
+    create_class,
+    delete_teacher_class,
+    get_class_roster,
+    get_teacher_class_tasks,
+    join_class,
+    list_teacher_classes,
+    regenerate_teacher_class_join_code,
+    remove_student_from_class,
+    rename_teacher_class,
+    restore_teacher_class,
+    router as classes_router,
+    update_teacher_class_settings,
+)
 from app.routes.problems import (
     ConclusionEvaluationRequest,
     VerifyPayload,
     evaluate_conclusion,
     router as problems_router,
 )
+from app.routes.student_progress import router as student_progress_router
 
 load_dotenv()
 
@@ -147,6 +173,8 @@ app.include_router(coach_router)
 app.include_router(problems_router)
 app.include_router(feedback_router)
 app.include_router(gradebook_router)
+app.include_router(classes_router)
+app.include_router(student_progress_router)
 templates = Jinja2Templates(directory="app/templates")
 
 STATIC_VERSION_BASE = "258"
@@ -440,44 +468,7 @@ def verify_student_session(authorization: Optional[str]) -> tuple[Client, Any]:
                 _STUDENT_AUTH_CACHE[cache_key] = (now_mono + ttl, user)
     return db, user
 
-class CreateClassPayload(BaseModel):
-    teacher_id: str
-    name: str
-
-class RenameClassPayload(BaseModel):
-    name: str
-
-class ToolPolicy(BaseModel):
-    allow_calc: bool = True
-    allow_stats_tool: bool = True
-    allow_tables: bool = True
-    allow_popouts: bool = True
-    allow_tutor: bool = True
-    mastery_required_passes: Literal[1, 2, 3, 4] = 2
-    corrections_scope: Literal["missed_steps", "full_questions"] = "missed_steps"
-    default_test_guidance_mode: Literal["independent", "fading", "walkthrough"] = "independent"
-    default_test_submission_mode: Literal["whole_question", "step_by_step"] = "whole_question"
-    default_test_reveal_after_exhausted: bool = False
-    default_assignment_mode: Literal["all_hints", "scaffold", "no_hints", "mastery"] = "scaffold"
-    default_assignment_preset: Literal["guided_practice", "mastery", "practice", "practice_no_hints"] = "guided_practice"
-    default_guided_required_solo: int = Field(default=1, ge=1, le=50)
-    default_guided_credit_mode: Literal["percent", "equal_share", "none"] = "percent"
-    default_guided_credit_pct: int = Field(default=50, ge=0, le=100)
-    default_guided_on_solo_miss: Literal["auto_hints", "student_choice"] = "auto_hints"
-    default_guided_safety_net: Optional[int] = Field(default=2, ge=1, le=50)
-    default_guided_max_attempts: Optional[int] = Field(default=None, ge=1, le=100)
-    default_assignment_guidance_mode: Literal["walkthrough", "fading", "independent", "error_blueprint"] = "walkthrough"
-    default_setup_help_mode: Literal["off", "after_miss", "always"] = "off"
-    assignment_presets: Optional[Dict[str, Dict[str, Any]]] = None
-    student_setup_overrides: Optional[Dict[str, Literal["off", "after_miss", "always"]]] = None
-
-class ClassSettingsPayload(BaseModel):
-    default_notation: Optional[Literal["ab", "b0b1"]] = None
-    tool_policy: Optional[ToolPolicy] = None
-
-class JoinClassPayload(BaseModel):
-    student_id: str
-    join_code: str
+# Class and ToolPolicy payload models are defined in app.routes.classes and re-exported above.
 
 class AssessmentCreateRequest(BaseModel):
     class_id: str
@@ -545,6 +536,7 @@ class TeacherStepOverrideRequest(BaseModel):
     step_index: Optional[int] = Field(default=None, ge=1, le=50)
     earned_credit: bool
     question_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    teacher_comment: Optional[str] = Field(default=None, max_length=2000)
 
 class TestUnlockRequest(BaseModel):
     access_code: str = Field(max_length=200)
@@ -696,362 +688,7 @@ async def health_check():
         "has_key": bool(SUPABASE_KEY)
     }
 
-# --- ROSTER & CLASSROOM ENDPOINTS ---
-
-@app.post("/api/classes/create")
-def create_class(payload: CreateClassPayload, authorization: Optional[str] = Header(None)):
-    access = verify_teacher_access(authorization)
-    if payload.teacher_id != access["user"].id:
-        raise HTTPException(status_code=403, detail="Forbidden: Teacher ID mismatch")
-    db = access.get("db") or get_scoped_supabase(authorization)
-    code = generate_join_code()
-
-    res = db.table("classes").insert({
-        "teacher_id": payload.teacher_id,
-        "name": payload.name,
-        "join_code": code
-    }).execute()
-
-    if not res.data:
-        raise HTTPException(status_code=400, detail="Could not create class")
-    created = res.data[0]
-    if created.get("id"):
-        _warm_teacher_class_access_cache(payload.teacher_id, [created["id"]])
-    return created
-
-def _is_missing_class_archive_column_error(exc: Exception) -> bool:
-    msg = str(exc).lower()
-    return ("is_archived" in msg or "archived_at" in msg) and (
-        "does not exist" in msg or "schema cache" in msg or "42703" in msg or "pgrst204" in msg
-    )
-
-
-def _is_class_archived(row: Optional[Dict[str, Any]]) -> bool:
-    if not isinstance(row, dict):
-        return False
-    if "is_archived" in row and row["is_archived"] is not None:
-        return bool(row["is_archived"])
-    tp = row.get("tool_policy")
-    return bool(isinstance(tp, dict) and tp.get("_class_archived"))
-
-
-def _class_archived_at(row: Optional[Dict[str, Any]]) -> Optional[str]:
-    if not isinstance(row, dict):
-        return None
-    if row.get("archived_at"):
-        return row["archived_at"]
-    tp = row.get("tool_policy")
-    if isinstance(tp, dict) and tp.get("_class_archived_at"):
-        return tp["_class_archived_at"]
-    return None
-
-
-def _normalize_class_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    out = dict(row)
-    out["is_archived"] = _is_class_archived(row)
-    out["archived_at"] = _class_archived_at(row)
-    return out
-
-
-def _set_class_archive_state(db: Client, class_id: str, teacher_id: str, archived: bool) -> Dict[str, Any]:
-    now_iso = datetime.now(timezone.utc).isoformat() if archived else None
-    try:
-        res = (
-            db.table("classes")
-            .update({"is_archived": archived, "archived_at": now_iso})
-            .eq("id", class_id)
-            .eq("teacher_id", teacher_id)
-            .execute()
-        )
-        if not res.data:
-            raise HTTPException(status_code=404, detail="Class section not found")
-        return _normalize_class_row(res.data[0])
-    except HTTPException:
-        raise
-    except Exception as exc:
-        if not _is_missing_class_archive_column_error(exc):
-            raise HTTPException(status_code=400, detail=f"Could not update archive status: {exc}") from exc
-        # Fallback if the is_archived column migration has not been applied yet:
-        existing = db.table("classes").select("*").eq("id", class_id).eq("teacher_id", teacher_id).execute()
-        if not existing.data:
-            raise HTTPException(status_code=404, detail="Class section not found")
-        tp = dict(existing.data[0].get("tool_policy") or {})
-        tp["_class_archived"] = archived
-        if archived:
-            tp["_class_archived_at"] = now_iso
-        else:
-            tp.pop("_class_archived_at", None)
-        res = (
-            db.table("classes")
-            .update({"tool_policy": tp})
-            .eq("id", class_id)
-            .eq("teacher_id", teacher_id)
-            .execute()
-        )
-        if not res.data:
-            raise HTTPException(status_code=400, detail="Could not update archive status")
-        return _normalize_class_row(res.data[0])
-
-
-@app.post("/api/classes/join")
-def join_class(payload: JoinClassPayload, authorization: Optional[str] = Header(None)):
-    db = get_scoped_supabase(authorization)
-    clean_code = payload.join_code.strip().upper()
-
-    cls_query = db.table("classes").select("*").eq("join_code", clean_code).execute()
-    if not cls_query.data:
-        raise HTTPException(status_code=404, detail="Class code not found. Check code and retry.")
-
-    class_data = cls_query.data[0]
-    if _is_class_archived(class_data):
-        raise HTTPException(status_code=400, detail="This class has been archived and is no longer accepting new students.")
-    class_id = class_data["id"]
-
-    db.table("enrollments").upsert({
-        "class_id": class_id,
-        "student_id": payload.student_id
-    }, on_conflict="class_id,student_id").execute()
-
-    return {"message": f"Successfully enrolled in {class_data['name']}", "class_name": class_data["name"]}
-
-@app.get("/api/teacher/classes/{teacher_id}")
-def list_teacher_classes(
-    teacher_id: str,
-    include_archived: bool = False,
-    authorization: Optional[str] = Header(None),
-):
-    access = verify_teacher_access(authorization)
-    if teacher_id != access["user"].id:
-        raise HTTPException(status_code=403, detail="Forbidden: Teacher ID mismatch")
-    db = access.get("db") or get_scoped_supabase(authorization)
-    classes_res = db.table("classes").select("*").eq("teacher_id", teacher_id).order("created_at").execute()
-    rows = [_normalize_class_row(row) for row in (classes_res.data or [])]
-    _warm_teacher_class_access_cache(teacher_id, [row["id"] for row in rows if row.get("id")])
-    if not include_archived:
-        rows = [row for row in rows if not row["is_archived"]]
-    return rows
-
-@app.patch("/api/teacher/classes/{class_id}")
-def rename_teacher_class(
-    class_id: str,
-    payload: RenameClassPayload,
-    authorization: Optional[str] = Header(None)
-):
-    access = verify_teacher_access(authorization)
-    db = access.get("db") or get_scoped_supabase(authorization)
-    verify_teacher_class_access(db, class_id, access["user"].id)
-    name = payload.name.strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="Section name cannot be empty")
-
-    result = (
-        db.table("classes")
-        .update({"name": name})
-        .eq("id", class_id)
-        .eq("teacher_id", access["user"].id)
-        .execute()
-    )
-    if not result.data:
-        raise HTTPException(status_code=400, detail="Could not update section name")
-    return _normalize_class_row(result.data[0])
-
-@app.patch("/api/teacher/classes/{class_id}/settings")
-def update_teacher_class_settings(
-    class_id: str,
-    payload: ClassSettingsPayload,
-    authorization: Optional[str] = Header(None)
-):
-    access = verify_teacher_access(authorization)
-    db = access.get("db") or get_scoped_supabase(authorization)
-    verify_teacher_class_access(db, class_id, access["user"].id)
-    updates = {}
-    if payload.default_notation is not None:
-        updates["default_notation"] = payload.default_notation
-    if payload.tool_policy is not None:
-        dumped = payload.tool_policy.model_dump()
-        # Preserve fallback archive markers if stored inside tool_policy before SQL migration
-        try:
-            existing_tp_res = db.table("classes").select("tool_policy").eq("id", class_id).execute()
-            existing_tp = (existing_tp_res.data[0].get("tool_policy") or {}) if existing_tp_res.data else {}
-            if isinstance(existing_tp, dict) and "_class_archived" in existing_tp:
-                dumped["_class_archived"] = existing_tp["_class_archived"]
-                if "_class_archived_at" in existing_tp:
-                    dumped["_class_archived_at"] = existing_tp["_class_archived_at"]
-        except Exception:
-            pass
-        updates["tool_policy"] = dumped
-    if not updates:
-        raise HTTPException(status_code=400, detail="No class settings provided")
-    result = (
-        db.table("classes")
-        .update(updates)
-        .eq("id", class_id)
-        .eq("teacher_id", access["user"].id)
-        .execute()
-    )
-    if not result.data:
-        raise HTTPException(status_code=400, detail="Could not update class settings")
-    return _normalize_class_row(result.data[0])
-
-@app.post("/api/teacher/classes/{class_id}/join-code")
-def regenerate_teacher_class_join_code(
-    class_id: str,
-    authorization: Optional[str] = Header(None)
-):
-    access = verify_teacher_access(authorization)
-    db = access.get("db") or get_scoped_supabase(authorization)
-    verify_teacher_class_access(db, class_id, access["user"].id)
-    join_code = generate_join_code()
-    result = (
-        db.table("classes")
-        .update({"join_code": join_code})
-        .eq("id", class_id)
-        .eq("teacher_id", access["user"].id)
-        .execute()
-    )
-    if not result.data:
-        raise HTTPException(status_code=400, detail="Could not regenerate student join code")
-    return {"join_code": result.data[0]["join_code"]}
-
-@app.patch("/api/teacher/classes/{class_id}/archive")
-def archive_teacher_class(
-    class_id: str,
-    authorization: Optional[str] = Header(None),
-):
-    """Archives a class section so it leaves the active working list while remaining accessible later."""
-    access = verify_teacher_access(authorization)
-    db = access.get("db") or get_scoped_supabase(authorization)
-    verify_teacher_class_access(db, class_id, access["user"].id)
-    updated = _set_class_archive_state(db, class_id, access["user"].id, archived=True)
-    return {"status": "archived", "is_archived": True, "archived_at": updated.get("archived_at"), "class": updated}
-
-
-@app.patch("/api/teacher/classes/{class_id}/restore")
-def restore_teacher_class(
-    class_id: str,
-    authorization: Optional[str] = Header(None),
-):
-    """Unarchives a class section back into the teacher's active working classes."""
-    access = verify_teacher_access(authorization)
-    db = access.get("db") or get_scoped_supabase(authorization)
-    verify_teacher_class_access(db, class_id, access["user"].id)
-    updated = _set_class_archive_state(db, class_id, access["user"].id, archived=False)
-    return {"status": "restored", "is_archived": False, "archived_at": None, "class": updated}
-
-
-@app.delete("/api/teacher/classes/{class_id}")
-def delete_teacher_class(
-    class_id: str,
-    authorization: Optional[str] = Header(None)
-):
-    access = verify_teacher_access(authorization)
-    db = access.get("db") or get_scoped_supabase(authorization)
-    verify_teacher_class_access(db, class_id, access["user"].id)
-    db.table("classes").delete().eq("id", class_id).eq("teacher_id", access["user"].id).execute()
-    _invalidate_teacher_class_access_cache(access["user"].id, class_id)
-    return {"status": "deleted"}
-
-@app.get("/api/teacher/classes/{teacher_id}/tasks")
-def get_teacher_class_tasks(
-    teacher_id: str,
-    class_id: Optional[str] = None,
-    include_archived: bool = False,
-    authorization: Optional[str] = Header(None)
-):
-    """Fetches active assessments for one or all active classes owned by a teacher."""
-    access = verify_teacher_access(authorization)
-    if teacher_id != access["user"].id:
-        raise HTTPException(status_code=403, detail="Forbidden: Teacher ID mismatch")
-    db = access.get("db") or get_scoped_supabase(authorization)
-    classes_res = (
-        db.table("classes")
-        .select("*")
-        .eq("teacher_id", teacher_id)
-        .execute()
-    )
-    all_classes = [_normalize_class_row(item) for item in (classes_res.data or [])]
-    _warm_teacher_class_access_cache(teacher_id, [item["id"] for item in all_classes if item.get("id")])
-    all_ids = {item["id"] for item in all_classes}
-    if class_id and class_id not in all_ids:
-        raise HTTPException(status_code=403, detail="Forbidden: Class access denied")
-    teacher_classes = all_classes if (include_archived or class_id) else [c for c in all_classes if not c["is_archived"]]
-    class_ids = [item["id"] for item in teacher_classes]
-    if not teacher_classes:
-        return {"classes": [], "tasks": []}
-
-    class_map = {item["id"]: item for item in teacher_classes}
-    target_ids = [class_id] if class_id else class_ids
-    assessments_res = (
-        db.table("assessments")
-        .select("*")
-        .in_("class_id", target_ids)
-        .eq("is_active", True)
-        .order("created_at", desc=True)
-        .execute()
-    )
-
-    tasks = [
-        {
-            "assessment_id": assessment["id"],
-            "title": assessment["title"],
-            "type": assessment["type"],
-            "class_id": assessment["class_id"],
-            "class_name": class_map[assessment["class_id"]]["name"],
-            "default_notation": class_map[assessment["class_id"]].get("default_notation"),
-            "tool_policy": class_map[assessment["class_id"]].get("tool_policy"),
-            "due_date": assessment["due_date"],
-            "config": assessment["config"],
-            "parent_assessment_id": assessment.get("parent_assessment_id"),
-            "status": "preview",
-            "score": None
-        }
-        for assessment in (assessments_res.data or [])
-    ]
-    return {"classes": teacher_classes, "tasks": tasks}
-
-@app.get("/api/teacher/roster/{class_id}")
-def get_class_roster(class_id: str, authorization: Optional[str] = Header(None)):
-    access = verify_teacher_access(authorization)
-    db = access.get("db") or get_scoped_supabase(authorization)
-    verify_teacher_class_access(db, class_id, access["user"].id)
-
-    res = (
-        db.table("enrollments")
-        .select("student_id, profiles(id, full_name, email)")
-        .eq("class_id", class_id)
-        .execute()
-    )
-    roster_by_student: Dict[Any, Dict[str, Any]] = {}
-    for row in (res.data or []):
-        sid = row.get("student_id")
-        if not sid:
-            continue
-        prof = row.get("profiles") or {}
-        if sid not in roster_by_student:
-            roster_by_student[sid] = {
-                "id": sid,
-                "name": prof.get("full_name") or "Unknown Student",
-                "email": prof.get("email") or "",
-                "joined_at": "Enrolled"
-            }
-        elif roster_by_student[sid]["name"] == "Unknown Student" and prof.get("full_name"):
-            roster_by_student[sid]["name"] = prof.get("full_name")
-            if not roster_by_student[sid]["email"] and prof.get("email"):
-                roster_by_student[sid]["email"] = prof.get("email")
-    roster = sorted(roster_by_student.values(), key=lambda item: item["name"].lower())
-    return roster
-
-@app.delete("/api/teacher/classes/{class_id}/students/{student_id}")
-def remove_student_from_class(
-    class_id: str,
-    student_id: str,
-    authorization: Optional[str] = Header(None)
-):
-    access = verify_teacher_access(authorization)
-    db = access.get("db") or get_scoped_supabase(authorization)
-    verify_teacher_class_access(db, class_id, access["user"].id)
-    db.table("enrollments").delete().eq("class_id", class_id).eq("student_id", student_id).execute()
-    return {"status": "removed"}
+# --- ROSTER & CLASSROOM ENDPOINTS (moved to app/routes/classes.py and re-exported above) ---
 
 # --- ASSIGNMENT & ASSESSMENT ENDPOINTS ---
 
@@ -1852,8 +1489,10 @@ def get_assessment_submissions(assessment_id: str, authorization: Optional[str] 
         for profile in (prof_res.data or [])
     }
 
-    return [
-        {
+    result = []
+    for submission in submissions:
+        questions = _summarize_submission_questions(submission)
+        result.append({
             "submission_id": submission["id"],
             "student_id": submission["student_id"],
             "student_name": profile_names.get(submission["student_id"], "Unknown Student"),
@@ -1862,10 +1501,10 @@ def get_assessment_submissions(assessment_id: str, authorization: Optional[str] 
             "responses": submission.get("responses"),
             "details": submission.get("details"),
             "submitted_at": submission.get("submitted_at"),
-            "questions": _summarize_submission_questions(submission),
-        }
-        for submission in submissions
-    ]
+            "questions": questions,
+            "needs_grading_count": sum(1 for q in questions if q.get("pending_teacher_grade")),
+        })
+    return result
 
 @app.post("/api/student/submissions")
 def submit_student_assessment(
@@ -2086,6 +1725,7 @@ def _generate_problem_for_topic(
             "drill_proc_matched_pairs": lambda: generate_procedure_name_drill("matched_pairs"),
             "drill_proc_chi_square": lambda: generate_procedure_name_drill("chi_square"),
             "drill_proc_slope": lambda: generate_procedure_name_drill("regression_slope"),
+            "drill_proc_mixed": lambda: generate_procedure_name_drill("mixed"),
             "cond_check_prop": generate_condition_check_proportion,
             "drill_se_prop": generate_standard_error_drill_proportion,
             "drill_hypo_prop": generate_hypothesis_drill_proportion,
@@ -2855,6 +2495,10 @@ def _summarize_submission_questions(submission: Dict[str, Any]) -> List[Dict[str
                 for i, s in enumerate(snap.get("steps") or [])
                 if isinstance(s, dict)
             ]
+            frq_eval = snap.get("frq_evaluation") if isinstance(snap.get("frq_evaluation"), dict) else {}
+            is_override = bool(snap.get("teacher_override") or bd.get("teacher_override_score") is not None or bd.get("teacher_override_full_credit"))
+            pending_teacher_grade = bool(frq_eval.get("pending_teacher_grade")) and not is_override
+            teacher_comment = str(snap.get("teacher_comment") or bd.get("teacher_comment") or "").strip()
             out.append({
                 "q_num": q_num,
                 "topic": snap.get("topic") or bd.get("topic") or "",
@@ -2867,8 +2511,10 @@ def _summarize_submission_questions(submission: Dict[str, Any]) -> List[Dict[str
                 "completed": bool(snap.get("completed", True)),
                 "correct": correct,
                 "status": status,
-                "teacher_override": bool(snap.get("teacher_override") or bd.get("teacher_override_score") is not None or bd.get("teacher_override_full_credit")),
+                "teacher_override": is_override,
                 "teacher_override_score": snap.get("teacher_override_score"),
+                "pending_teacher_grade": pending_teacher_grade,
+                "teacher_comment": teacher_comment,
                 "steps": steps_summary,
             })
         return out
@@ -2919,6 +2565,10 @@ def _summarize_submission_questions(submission: Dict[str, Any]) -> List[Dict[str
                     "resolved": True,
                     "teacher_override": bool(bd.get("teacher_override_full_credit")),
                 })
+        is_override = bool(bd.get("teacher_override_score") is not None or bd.get("teacher_override_full_credit") or resp.get("teacher_override"))
+        frq_eval_fb = bd.get("frq_evaluation") if isinstance(bd.get("frq_evaluation"), dict) else {}
+        pending_teacher_grade_fb = bool(frq_eval_fb.get("pending_teacher_grade")) and not is_override
+        teacher_comment_fb = str(bd.get("teacher_comment") or resp.get("teacher_comment") or "").strip()
         out.append({
             "q_num": q_num,
             "topic": bd.get("topic") or resp.get("topic") or "",
@@ -2931,8 +2581,10 @@ def _summarize_submission_questions(submission: Dict[str, Any]) -> List[Dict[str
             "completed": True,
             "correct": correct,
             "status": status,
-            "teacher_override": bool(bd.get("teacher_override_score") is not None or bd.get("teacher_override_full_credit") or resp.get("teacher_override")),
+            "teacher_override": is_override,
             "teacher_override_score": bd.get("teacher_override_score"),
+            "pending_teacher_grade": pending_teacher_grade_fb,
+            "teacher_comment": teacher_comment_fb,
             "steps": steps_summary,
         })
     return out
@@ -4375,10 +4027,14 @@ def get_teacher_student_question_preview(
                     snap = deepcopy(cand)
                     break
         if snap is not None:
+            frq_eval = snap.get("frq_evaluation") if isinstance(snap.get("frq_evaluation"), dict) else {}
+            is_override = bool(snap.get("teacher_override"))
             snap["source"] = "submission"
             snap["has_snapshot"] = True
             snap["submission_score"] = sub.get("score")
             snap["submission_status"] = sub.get("status")
+            snap["teacher_comment"] = str(snap.get("teacher_comment") or "").strip()
+            snap["pending_teacher_grade"] = bool(frq_eval.get("pending_teacher_grade")) and not is_override
             snap.setdefault("task_type", task.get("type") or "assignment")
             snap.setdefault("is_current", False)
             return snap
@@ -4429,6 +4085,8 @@ def get_teacher_student_question_preview(
                     "student_values": [],
                     "expected": [],
                 })
+        is_override_fb = bool((bd_item or {}).get("teacher_override_score") is not None or (bd_item or {}).get("teacher_override_full_credit"))
+        frq_eval_fb = (bd_item or {}).get("frq_evaluation") if isinstance((bd_item or {}).get("frq_evaluation"), dict) else {}
         return {
             "q_num": question_index,
             "is_current": False,
@@ -4453,7 +4111,9 @@ def get_teacher_student_question_preview(
             "answer": str((resp_item or {}).get("answer") or "") if (resp_item or {}).get("answer") is not None else "",
             "extra_attempts": 0,
             "reset_count": 0,
-            "teacher_override": bool((bd_item or {}).get("teacher_override_score") is not None or (bd_item or {}).get("teacher_override_full_credit")),
+            "teacher_override": is_override_fb,
+            "teacher_comment": str((bd_item or {}).get("teacher_comment") or (resp_item or {}).get("teacher_comment") or "").strip(),
+            "pending_teacher_grade": bool(frq_eval_fb.get("pending_teacher_grade")) and not is_override_fb,
             "steps": steps_fb,
         }
 
@@ -4892,6 +4552,9 @@ def teacher_override_submission(
         snap["correct"] = q_correct
         snap["completed"] = True
         snap["teacher_override"] = True
+        if isinstance(snap.get("frq_evaluation"), dict):
+            snap["frq_evaluation"]["pending_teacher_grade"] = False
+            snap["frq_evaluation"]["teacher_graded"] = True
 
         topic = str(snap.get("topic") or (bd_dict or {}).get("topic") or "")
         missed_steps_list = []
@@ -4933,6 +4596,16 @@ def teacher_override_submission(
             if q_correct:
                 missed_steps_list = []
 
+    saved_comment: Optional[str] = None
+    if req.teacher_comment is not None:
+        saved_comment = str(req.teacher_comment).strip()[:2000]
+        if snap is not None:
+            snap["teacher_comment"] = saved_comment
+        if bd_dict is not None:
+            bd_dict["teacher_comment"] = saved_comment
+        if resp_item is not None:
+            resp_item["teacher_comment"] = saved_comment
+
     if bd_dict is not None:
         max_pts = float(bd_dict.get("max_points") or 1.0)
         bd_dict["points_earned"] = round(q_score * max_pts, 4)
@@ -4941,6 +4614,9 @@ def teacher_override_submission(
         bd_dict["teacher_override_score"] = round(q_score * max_pts, 4)
         bd_dict["teacher_override_full_credit"] = bool(q_score >= 1.0 - 1e-6)
         bd_dict["teacher_override_reviewed_at"] = now_iso
+        if isinstance(bd_dict.get("frq_evaluation"), dict):
+            bd_dict["frq_evaluation"]["pending_teacher_grade"] = False
+            bd_dict["frq_evaluation"]["teacher_graded"] = True
         if missed_steps_list is not None:
             bd_dict["missed_steps"] = deepcopy(missed_steps_list)
             bd_dict["exhausted_incorrect_steps"] = deepcopy(missed_steps_list)
@@ -5047,6 +4723,7 @@ def teacher_override_submission(
         "status": "updated",
         "score": new_score,
         "submission_id": sub.get("id"),
+        "teacher_comment": saved_comment,
         "questions": _summarize_submission_questions(updated_sub),
         "details": details,
     }

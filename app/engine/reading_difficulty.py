@@ -328,6 +328,16 @@ def _condense_challenge_steps(problem: Dict[str, Any]) -> None:
     problem["steps"] = condensed
 
 
+def _join_english_list(items: list[str]) -> str:
+    if not items:
+        return ""
+    if len(items) == 1:
+        return items[0]
+    if len(items) == 2:
+        return f"{items[0]} and {items[1]}"
+    return f"{', '.join(items[:-1])}, and {items[-1]}"
+
+
 def apply_reading_difficulty(
     problem: Dict[str, Any], reading_difficulty: str = "standard"
 ) -> Dict[str, Any]:
@@ -386,10 +396,10 @@ def apply_reading_difficulty(
             r"Population sizes for the groups are "
             r"(?P<sizes>\\\(N_\d+=\d+\\\)(?:, \\\(N_\d+=\d+\\\))*)\.",
             lambda match: "The respective group populations contain "
-            + ", ".join(
+            + _join_english_list([
                 f"{int(size):,}"
                 for size in re.findall(r"N_\d+=(\d+)", match.group("sizes"))
-            )
+            ])
             + " individuals.",
             prompt,
         )
@@ -420,9 +430,9 @@ def apply_reading_difficulty(
                 population_sizes = [int(population_size)]
             else:
                 population_sizes = [int(size) * 20 for size in sample_sizes]
-            formatted_population_sizes = ", ".join(
+            formatted_population_sizes = _join_english_list([
                 f"{size:,}" for size in population_sizes
-            )
+            ])
             if len(population_sizes) == 1:
                 prompt += (
                     f" The sampling frame contains {population_sizes[0]:,} eligible units."

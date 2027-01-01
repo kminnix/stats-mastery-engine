@@ -32,6 +32,10 @@ class CustomQuestionSaveRequest(BaseModel):
     definition: Dict[str, Any]
 
 
+class CustomQuestionImportRequest(BaseModel):
+    questions: List[CustomQuestionSaveRequest]
+
+
 class CustomQuestionArchiveRequest(BaseModel):
     is_archived: bool
 
@@ -196,6 +200,59 @@ def preview_custom_question_draft(
     with seeded_generation("same_prompt_same_numbers", prompt_seed=p_seed, number_seed=n_seed):
         problem = compile_custom_question({"id": "draft_preview", **normalized})
     return _build_preview_response(problem, problem["topic_id"], p_seed, n_seed)
+
+
+@router.post("/api/teacher/custom-questions/import")
+def import_custom_questions(
+    req: CustomQuestionImportRequest,
+    authorization: Optional[str] = Header(None),
+):
+    """Validate and batch-import up to 50 custom questions under the signed-in teacher."""
+    import main
+
+    access = main.verify_teacher_access(authorization)
+    db = access.get("db") or main.get_scoped_supabase(authorization)
+    if not req.questions:
+        raise HTTPException(status_code=422, detail="Import file contains no questions.")
+    if len(req.questions) > 50:
+        raise HTTPException(status_code=422, detail="You can import at most 50 questions at a time.")
+
+    normalized_items: List[Dict[str, Any]] = []
+    for idx, item in enumerate(req.questions):
+        try:
+            normalized_items.append(
+                normalize_custom_question_payload(
+                    item.title, item.category, item.question_type, item.definition
+                )
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Question {idx + 1} ({item.title or 'Untitled'}): {exc}",
+            ) from exc
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    created: List[Dict[str, Any]] = []
+    for normalized in normalized_items:
+        payload = {
+            "teacher_id": access["user"].id,
+            **normalized,
+            "is_archived": False,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+        try:
+            res = db.table("custom_questions").insert(payload).execute()
+        except Exception as exc:
+            if is_missing_custom_questions_table_error(exc):
+                raise HTTPException(
+                    status_code=503,
+                    detail="Custom questions table is not installed yet. Apply the custom_questions Supabase migration.",
+                ) from exc
+            raise HTTPException(status_code=400, detail=f"Could not import custom question: {exc}") from exc
+        if res.data:
+            created.append(res.data[0])
+    return {"status": "imported", "imported_count": len(created), "questions": created}
 
 
 @router.post("/api/teacher/custom-questions")

@@ -105,7 +105,120 @@
                 body: JSON.stringify(payload),
             });
         },
+        async importQuestions(questions, getAuthHeaders) {
+            return apiJson('/api/teacher/custom-questions/import', {
+                method: 'POST',
+                headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+                body: JSON.stringify({ questions }),
+            });
+        },
     };
+
+    const STARTER_TEMPLATES = [
+        {
+            id: 'param_prop',
+            label: '🎲 Parameterized Sample Proportion',
+            title: 'Sample Proportion Practice',
+            category: 'Confidence Intervals (Proportions)',
+            question_type: 'numeric',
+            definition: {
+                prompt: 'In a random sample of \\(n = {{n}}\\) students, \\(x = {{x}}\\) reported getting at least 8 hours of sleep. Compute the sample proportion \\(\\hat{p}\\). Round to four decimal places.',
+                variables: [
+                    { name: 'n', kind: 'choice', choices: [80, 100, 120, 150] },
+                    { name: 'x', kind: 'int', min: 24, max: 60, step: 2 },
+                ],
+                expected: '{{x / n}}',
+                tolerance: 0.002,
+                input_label: 'Sample proportion (p̂):',
+                input_mode: 'number',
+                hint: 'Divide successes (x) by the sample size (n).',
+                solution: 'Compute \\(\\hat{p} = \\frac{{{x}}}{{{n}}} = {{round(x / n, 4)}}\\).',
+            },
+        },
+        {
+            id: 'concept_mc',
+            label: '☑️ Conceptual Multiple Choice',
+            title: 'Interpreting a P-Value',
+            category: 'Hypothesis Testing (Proportions)',
+            question_type: 'multiple_choice',
+            definition: {
+                prompt: 'A hypothesis test yields a p-value of 0.023 at \\(\\alpha = 0.05\\). Which interpretation is correct?',
+                input_label: 'Select the best interpretation:',
+                options: [
+                    'Assuming the null hypothesis is true, there is a 2.3% chance of observing a sample statistic at least as extreme as the one obtained.',
+                    'There is a 2.3% probability that the null hypothesis is true.',
+                    'There is a 97.7% probability that the alternative hypothesis is true.',
+                    'The sample proportion is 2.3% lower than the claimed value.',
+                ],
+                correct_index: 0,
+                shuffle_options: true,
+                hint: 'A p-value always conditions on the null hypothesis being true.',
+                solution: 'A p-value measures how likely the observed result (or more extreme) would be if \\(H_0\\) were true.',
+            },
+        },
+        {
+            id: 'multi_step_inf',
+            label: '🧩 Multi-Step Inference Problem',
+            title: 'One-Sample Proportion Check',
+            category: 'Hypothesis Testing (Proportions)',
+            question_type: 'multi_step',
+            definition: {
+                prompt: 'A district claims \\(p = 0.60\\) of students bike or walk to school. In a random sample of {{n}} students, {{x}} say they do. Test at \\(\\alpha = 0.05\\).',
+                variables: [
+                    { name: 'n', kind: 'choice', choices: [100, 125, 150] },
+                    { name: 'x', kind: 'int', min: 45, max: 75, step: 3 },
+                ],
+                steps: [
+                    { label: 'Compute the sample proportion (p̂)', step_type: 'numeric', expected: '{{x / n}}', tolerance: 0.002, input_mode: 'number', hint: 'p̂ = x / n' },
+                    { label: 'Identify the correct null hypothesis', step_type: 'multiple_choice', options: ['p = 0.60', 'p̂ = 0.60', 'p ≠ 0.60'], correct_index: 0, hint: 'Hypotheses always refer to the population parameter.' },
+                    { label: 'Compute the standard error under H₀', step_type: 'numeric', expected: '{{sqrt(0.6 * 0.4 / n)}}', tolerance: 0.002, input_mode: 'math', hint: '√(p₀(1 − p₀) / n)' },
+                ],
+                solution: 'Sample proportion: {{round(x / n, 4)}}. Under \\(H_0: p = 0.60\\), \\(SE = \\sqrt{\\frac{0.6(0.4)}{{{n}}}} = {{round(sqrt(0.6 * 0.4 / n), 4)}}\\).',
+            },
+        },
+        {
+            id: 'frq_keyword',
+            label: '📝 AP-Style Free Response',
+            title: 'Confidence Interval Interpretation',
+            category: 'Confidence Intervals (Proportions)',
+            question_type: 'free_response',
+            definition: {
+                prompt: 'A 95% confidence interval for the proportion of local voters who favor a new park trail is (0.54, 0.66). Interpret this interval in context.',
+                grading_mode: 'rubric_keywords',
+                rubric_criteria: [
+                    { label: 'Confidence Level', keywords: ['95%', 'confident'], min_matches: 2 },
+                    { label: 'Parameter & Context', keywords: ['proportion', 'voters', 'park', 'trail'], min_matches: 2 },
+                    { label: 'Interval Bounds', keywords: ['0.54', '0.66'], min_matches: 2 },
+                ],
+                exemplar: 'We are 95% confident that the true proportion of local voters who favor a new park trail is between 0.54 and 0.66.',
+                hint: 'Include confidence level, population parameter in context, and both interval bounds.',
+                solution: 'A complete interpretation avoids saying "95% probability" and states confidence in capturing the true population proportion.',
+            },
+        },
+        {
+            id: 'data_viz',
+            label: '📊 Data Visualization (Boxplot)',
+            title: 'Comparing Test Score Spread',
+            category: 'Exploring One-Variable Data',
+            question_type: 'numeric',
+            definition: {
+                prompt: 'The boxplot below shows quiz scores (out of 100) for a sample of 11 students. Use the summary distribution to estimate the **median** score.',
+                chart_spec: {
+                    chart_type: 'boxplot',
+                    title: 'AP Statistics Quiz Scores',
+                    x_label: 'Score (points)',
+                    y_label: '',
+                    values: [62, 68, 71, 74, 77, 81, 83, 86, 89, 92, 96],
+                },
+                expected: '81',
+                tolerance: 0.5,
+                input_label: 'Median score:',
+                input_mode: 'number',
+                hint: 'Locate the center vertical line inside the box.',
+                solution: 'The ordered data has 11 values; the 6th value (center line of the box) is 81.',
+            },
+        },
+    ];
 
     function injectStylesOnce() {
         if (document.getElementById('cq-editor-styles')) return;
@@ -244,10 +357,89 @@
         }
     }
 
+    function formatChartDataForTextarea(chartSpec) {
+        if (!chartSpec || typeof chartSpec !== 'object') return '';
+        if (chartSpec.chart_type === 'scatterplot' && Array.isArray(chartSpec.points)) {
+            return chartSpec.points.map(p => (Array.isArray(p) ? `${p[0]}, ${p[1]}` : '')).filter(Boolean).join('\n');
+        }
+        if (Array.isArray(chartSpec.values)) {
+            return chartSpec.values.join(', ');
+        }
+        return '';
+    }
+
+    function parseChartSpecFromState(state) {
+        const ctype = String(state.chart_type || '').trim();
+        if (!ctype) return null;
+        const rawData = String(state.chart_data_text || '').trim();
+        if (ctype === 'scatterplot') {
+            const lines = rawData.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const points = lines.map(line => {
+                const parts = line.split(/[\t,\s]+/).filter(Boolean).map(Number);
+                return parts.length >= 2 ? [parts[0], parts[1]] : [NaN, NaN];
+            });
+            return {
+                chart_type: 'scatterplot',
+                title: String(state.chart_title || '').trim(),
+                x_label: String(state.chart_x_label || '').trim(),
+                y_label: String(state.chart_y_label || '').trim(),
+                points,
+            };
+        }
+        const values = rawData.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean).map(Number);
+        return {
+            chart_type: ctype,
+            title: String(state.chart_title || '').trim(),
+            x_label: String(state.chart_x_label || '').trim(),
+            y_label: String(state.chart_y_label || '').trim(),
+            values,
+        };
+    }
+
+    async function compressImageFileToDataUrl(file) {
+        if (!file || !/^image\/(png|jpeg|webp)$/i.test(file.type)) {
+            throw new Error('Please choose a PNG, JPEG, or WebP image.');
+        }
+        const originalUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('Could not read image file.'));
+            reader.readAsDataURL(file);
+        });
+        const img = await new Promise((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error('Could not decode image.'));
+            el.src = originalUrl;
+        });
+        const maxW = 1200;
+        const scale = img.naturalWidth > maxW ? (maxW / img.naturalWidth) : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        const targetMime = file.type === 'image/png' && file.size <= 350000 ? 'image/png' : 'image/jpeg';
+        let compressed = canvas.toDataURL(targetMime, 0.82);
+        const estBytes = url => Math.floor(((url.split(',')[1] || '').length) * 0.75);
+        if (estBytes(compressed) > 450000 && targetMime !== 'image/jpeg') {
+            compressed = canvas.toDataURL('image/jpeg', 0.82);
+        }
+        if (estBytes(compressed) > 450000) {
+            compressed = canvas.toDataURL('image/jpeg', 0.68);
+        }
+        if (estBytes(compressed) > 450000) {
+            throw new Error('Image is still over 450 KB after compression. Please crop or resize it first.');
+        }
+        return compressed;
+    }
+
     function createBlankState(question) {
         const def = question?.definition || {};
         const qType = question?.question_type || 'numeric';
         const tbl = formatTableForTextarea(def.table_data);
+        const cs = def.chart_spec && typeof def.chart_spec === 'object' ? def.chart_spec : null;
         return {
             id: question?.id || null,
             title: question?.title || '',
@@ -259,6 +451,13 @@
             variables: Array.isArray(def.variables) ? JSON.parse(JSON.stringify(def.variables)) : [],
             table_headers: tbl.headers,
             table_rows: tbl.rows,
+            image_data_url: def.image?.data_url || '',
+            image_alt: def.image?.alt || '',
+            chart_type: cs?.chart_type || '',
+            chart_title: cs?.title || '',
+            chart_x_label: cs?.x_label || '',
+            chart_y_label: cs?.y_label || '',
+            chart_data_text: formatChartDataForTextarea(cs),
             // Numeric
             num_expected: Array.isArray(def.expected) ? def.expected.join(', ') : (def.expected ?? ''),
             num_tolerance: def.tolerance !== undefined ? String(def.tolerance) : '0.005',
@@ -326,6 +525,16 @@
             solution: state.solution,
             hint: state.hint,
         };
+        if (state.image_data_url) {
+            def.image = {
+                data_url: state.image_data_url,
+                alt: String(state.image_alt || '').trim(),
+            };
+        }
+        const chartSpec = parseChartSpecFromState(state);
+        if (chartSpec) {
+            def.chart_spec = chartSpec;
+        }
 
         if (state.question_type === 'numeric') {
             def.expected = String(state.num_expected || '').trim();
@@ -489,8 +698,51 @@
                 });
             };
 
+            const applyImageFile = async file => {
+                showErr('');
+                try {
+                    const dataUrl = await compressImageFileToDataUrl(file);
+                    state.image_data_url = dataUrl;
+                    renderForm();
+                    runPreview(false);
+                } catch (err) {
+                    showErr(err.message || 'Could not process image.');
+                }
+            };
+
             const renderForm = () => {
                 formCol.replaceChildren();
+
+                if (!state.id) {
+                    const tplBar = document.createElement('div');
+                    tplBar.className = 'cq-details';
+                    tplBar.style.cssText = 'background:#eff6ff;border-color:#bfdbfe;';
+                    const tplHead = document.createElement('div');
+                    tplHead.style.cssText = 'font-size:0.8rem;font-weight:700;color:#1e40af;margin-bottom:6px;';
+                    tplHead.textContent = 'Start from a Template (Optional):';
+                    const tplRow = document.createElement('div');
+                    tplRow.className = 'cq-chip-row';
+                    STARTER_TEMPLATES.forEach(tpl => {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'cq-chip-btn';
+                        btn.style.cssText = 'font-family:inherit;background:#fff;border-color:#93c5fd;color:#1e3a8a;padding:4px 8px;';
+                        btn.textContent = tpl.label;
+                        btn.addEventListener('click', () => {
+                            Object.assign(state, createBlankState({
+                                title: tpl.title,
+                                category: tpl.category,
+                                question_type: tpl.question_type,
+                                definition: JSON.parse(JSON.stringify(tpl.definition)),
+                            }));
+                            renderForm();
+                            runPreview(false);
+                        });
+                        tplRow.appendChild(btn);
+                    });
+                    tplBar.append(tplHead, tplRow);
+                    formCol.appendChild(tplBar);
+                }
 
                 const metaRow = document.createElement('div');
                 metaRow.className = 'cq-grid-2';
@@ -676,6 +928,132 @@
                 trIn.value = state.table_rows;
                 trIn.addEventListener('input', () => { state.table_rows = trIn.value; });
                 formCol.appendChild(tblDetails);
+
+                // Optional Image (Upload or Ctrl+V Paste)
+                const imgDetails = document.createElement('details');
+                imgDetails.className = 'cq-details';
+                imgDetails.open = Boolean(state.image_data_url);
+                const imgSum = document.createElement('summary');
+                imgSum.textContent = state.image_data_url ? 'Image Attachment (Attached ✓)' : 'Image Attachment (Optional — Upload or Paste)';
+                const imgBody = document.createElement('div');
+                imgBody.className = 'cq-details-body';
+
+                const imgNote = document.createElement('div');
+                imgNote.style.cssText = 'font-size:0.78rem;color:#475569;';
+                imgNote.textContent = 'Upload a PNG/JPEG/WebP image or press Ctrl+V anywhere in this editor to paste a screenshot. Images are auto-resized (max 1200px wide, ≤ 450 KB).';
+                const imgControls = document.createElement('div');
+                imgControls.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+                const imgFileIn = document.createElement('input');
+                imgFileIn.type = 'file';
+                imgFileIn.id = 'cq-image-file-input';
+                imgFileIn.accept = 'image/png,image/jpeg,image/webp';
+                imgFileIn.style.fontSize = '0.82rem';
+                imgFileIn.addEventListener('change', () => {
+                    const f = imgFileIn.files?.[0];
+                    if (f) applyImageFile(f);
+                });
+                imgControls.appendChild(imgFileIn);
+                if (state.image_data_url) {
+                    const rmImgBtn = document.createElement('button');
+                    rmImgBtn.type = 'button';
+                    rmImgBtn.className = 'btn-secondary btn-sm';
+                    rmImgBtn.textContent = 'Remove Image';
+                    rmImgBtn.addEventListener('click', () => {
+                        state.image_data_url = '';
+                        state.image_alt = '';
+                        renderForm();
+                        runPreview(false);
+                    });
+                    imgControls.appendChild(rmImgBtn);
+                }
+                imgBody.append(imgNote, imgControls);
+                if (state.image_data_url) {
+                    const thumb = document.createElement('img');
+                    thumb.src = state.image_data_url;
+                    thumb.alt = state.image_alt || 'Attached image preview';
+                    thumb.style.cssText = 'max-width:100%;max-height:180px;object-fit:contain;border:1px solid #cbd5e1;border-radius:6px;background:#fff;padding:4px;';
+                    imgBody.appendChild(thumb);
+                }
+                const altWrap = document.createElement('div');
+                altWrap.className = 'cq-field';
+                altWrap.innerHTML = `<label for="cq-image-alt-input">Alt Text (accessibility description)</label><input type="text" id="cq-image-alt-input" maxlength="200" placeholder="e.g. Histogram showing right-skewed commute times">`;
+                const altIn = altWrap.querySelector('#cq-image-alt-input');
+                altIn.value = state.image_alt;
+                altIn.addEventListener('input', () => { state.image_alt = altIn.value; });
+                imgBody.appendChild(altWrap);
+                imgDetails.append(imgSum, imgBody);
+                formCol.appendChild(imgDetails);
+
+                // Optional Built-In Chart (SVG)
+                const chartDetails = document.createElement('details');
+                chartDetails.className = 'cq-details';
+                chartDetails.open = Boolean(state.chart_type);
+                const chartSum = document.createElement('summary');
+                chartSum.textContent = state.chart_type
+                    ? `Built-In Chart (SVG — ${state.chart_type})`
+                    : 'Built-In Chart (Optional SVG — Boxplot / Histogram / Dotplot / Scatterplot)';
+                const chartBody = document.createElement('div');
+                chartBody.className = 'cq-details-body';
+                chartBody.innerHTML = `
+                    <div class="cq-grid-2">
+                        <div class="cq-field">
+                            <label for="cq-chart-type">Chart Type</label>
+                            <select id="cq-chart-type">
+                                <option value="">None</option>
+                                <option value="boxplot">Boxplot</option>
+                                <option value="histogram">Histogram</option>
+                                <option value="dotplot">Dotplot</option>
+                                <option value="scatterplot">Scatterplot</option>
+                            </select>
+                        </div>
+                        <div class="cq-field">
+                            <label for="cq-chart-title">Chart Title</label>
+                            <input type="text" id="cq-chart-title" maxlength="120" placeholder="e.g. Quiz Score Distribution">
+                        </div>
+                    </div>
+                    <div class="cq-grid-2">
+                        <div class="cq-field">
+                            <label for="cq-chart-xlabel">X-Axis Label</label>
+                            <input type="text" id="cq-chart-xlabel" maxlength="80" placeholder="e.g. Score (points)">
+                        </div>
+                        <div class="cq-field">
+                            <label for="cq-chart-ylabel">Y-Axis Label (Histogram / Scatter)</label>
+                            <input type="text" id="cq-chart-ylabel" maxlength="80" placeholder="e.g. Frequency or Height">
+                        </div>
+                    </div>
+                    <div class="cq-field">
+                        <label id="cq-chart-data-lbl" for="cq-chart-data"></label>
+                        <textarea id="cq-chart-data" rows="3"></textarea>
+                    </div>
+                `;
+                const ctSel = chartBody.querySelector('#cq-chart-type');
+                ctSel.value = state.chart_type;
+                ctSel.addEventListener('change', () => {
+                    state.chart_type = ctSel.value;
+                    renderForm();
+                });
+                const cTitle = chartBody.querySelector('#cq-chart-title');
+                cTitle.value = state.chart_title;
+                cTitle.addEventListener('input', () => { state.chart_title = cTitle.value; });
+                const cX = chartBody.querySelector('#cq-chart-xlabel');
+                cX.value = state.chart_x_label;
+                cX.addEventListener('input', () => { state.chart_x_label = cX.value; });
+                const cY = chartBody.querySelector('#cq-chart-ylabel');
+                cY.value = state.chart_y_label;
+                cY.addEventListener('input', () => { state.chart_y_label = cY.value; });
+                const dataLbl = chartBody.querySelector('#cq-chart-data-lbl');
+                const dataTa = chartBody.querySelector('#cq-chart-data');
+                if (state.chart_type === 'scatterplot') {
+                    dataLbl.textContent = 'Points (one x, y pair per line, 3–100 points)';
+                    dataTa.placeholder = '1, 52\n2, 58\n3, 65\n4, 71';
+                } else {
+                    dataLbl.textContent = 'Numeric Values (comma or space separated, 3–100 values)';
+                    dataTa.placeholder = '62, 68, 71, 74, 77, 81, 83, 89';
+                }
+                dataTa.value = state.chart_data_text;
+                dataTa.addEventListener('input', () => { state.chart_data_text = dataTa.value; });
+                chartDetails.append(chartSum, chartBody);
+                formCol.appendChild(chartDetails);
 
                 // Type-specific answer config
                 const ansCard = document.createElement('div');
@@ -1054,6 +1432,21 @@
 
             dialog.querySelector('#cq-close-btn').onclick = closeDialog;
             dialog.querySelector('#cq-cancel-btn').onclick = closeDialog;
+            dialog.onpaste = event => {
+                const items = event?.clipboardData?.items;
+                if (!items) return;
+                for (let i = 0; i < items.length; i += 1) {
+                    const item = items[i];
+                    if (item && item.kind === 'file' && /^image\/(png|jpeg|webp)$/i.test(item.type)) {
+                        const file = item.getAsFile();
+                        if (file) {
+                            event.preventDefault();
+                            applyImageFile(file);
+                            break;
+                        }
+                    }
+                }
+            };
             refreshBtn.onclick = () => runPreview(false);
             rollBtn.onclick = () => runPreview(true);
             saveBtn.onclick = async () => {

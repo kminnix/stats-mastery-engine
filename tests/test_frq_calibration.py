@@ -13,7 +13,11 @@ SECTIONS = ("state", "plan", "do", "conclude")
 
 def test_golden_calibration(capsys):
     assert len(CASES) == 38
-    assert {case["topic"] for case in CASES} == set(FRQ_TOPICS) - {"frq_eda_graphs"}
+    assert {case["topic"] for case in CASES} == set(FRQ_TOPICS) - {
+        "frq_eda_graphs",
+        "frq_study_design",
+        "frq_probability",
+    }
     correct = {section: 0 for section in SECTIONS}
     failures = []
     perfect = 0

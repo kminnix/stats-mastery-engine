@@ -794,14 +794,28 @@ function renderTopicCatalog() {
             title.textContent = topic.title;
 
             const frqTopicId = FRQ_TOPIC_MAP[topic.id];
-            if (topic.id === 'frq_eda_graphs') {
+            const isStandaloneFrq = ['frq_eda_graphs', 'frq_study_design', 'frq_probability'].includes(topic.id);
+            if (isStandaloneFrq) {
                 const actions = document.createElement('div');
                 actions.className = 'catalog-level-actions';
-                [
-                    ['btn-secondary catalog-level-btn', 'FRQ Compute', 'Guided SOCS free-response prompt', 'standard'],
-                    ['btn-primary catalog-level-btn', 'FRQ Apply', 'Applied context free-response prompt', 'advanced'],
-                    ['btn-challenge catalog-level-btn', 'FRQ Challenge', 'AP exam comparative FRQ without SOCS checklist giveaway', 'challenge']
-                ].forEach(([className, label, tooltip, difficulty]) => {
+                const labels = topic.id === 'frq_study_design'
+                    ? [
+                        ['btn-secondary catalog-level-btn', 'FRQ Compute', 'Guided study design, bias & scope FRQ', 'standard'],
+                        ['btn-primary catalog-level-btn', 'FRQ Apply', 'Applied AP-style study design FRQ', 'advanced'],
+                        ['btn-challenge catalog-level-btn', 'FRQ Challenge', 'Unscaffolded AP exam paragraph FRQ', 'challenge']
+                    ]
+                    : topic.id === 'frq_probability'
+                    ? [
+                        ['btn-secondary catalog-level-btn', 'FRQ Compute', 'Guided two-way table probability & independence FRQ', 'standard'],
+                        ['btn-primary catalog-level-btn', 'FRQ Apply', 'Applied conditional probability & independence FRQ', 'advanced'],
+                        ['btn-challenge catalog-level-btn', 'FRQ Challenge', 'Unscaffolded AP exam probability FRQ', 'challenge']
+                    ]
+                    : [
+                        ['btn-secondary catalog-level-btn', 'FRQ Compute', 'Guided SOCS free-response prompt', 'standard'],
+                        ['btn-primary catalog-level-btn', 'FRQ Apply', 'Applied context free-response prompt', 'advanced'],
+                        ['btn-challenge catalog-level-btn', 'FRQ Challenge', 'AP exam comparative FRQ without SOCS checklist giveaway', 'challenge']
+                    ];
+                labels.forEach(([className, label, tooltip, difficulty]) => {
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.className = className;
@@ -897,7 +911,7 @@ function filterTopicCatalog() {
 }
 
 function getActivePracticeView() {
-    return ['practice', 'tasks', 'catalog'].find(viewName => {
+    return ['practice', 'tasks', 'progress', 'catalog'].find(viewName => {
         const view = document.getElementById(`${viewName}-view`);
         return view && view.style.display !== 'none';
     });
@@ -910,16 +924,17 @@ function switchPracticeView(targetView, skipHistoryPush = false, shouldPersist =
             : 'Exit or complete the assessment before returning to assigned tasks.', { type: 'warning' });
         return;
     }
-    if (activeTaskState.active && targetView === 'catalog' && !activeTaskState.examCompleted) return;
+    if (activeTaskState.active && (targetView === 'catalog' || targetView === 'progress') && !activeTaskState.examCompleted) return;
     const views = {
         practice: document.getElementById('practice-view'),
         tasks: document.getElementById('tasks-view'),
+        progress: document.getElementById('progress-view'),
         catalog: document.getElementById('catalog-view')
     };
     if (!views[targetView]) return;
 
     const currentActiveView = getActivePracticeView();
-    if (targetView === 'practice' && ['tasks', 'catalog'].includes(currentActiveView)) {
+    if (targetView === 'practice' && ['tasks', 'progress', 'catalog'].includes(currentActiveView)) {
         state.previousView = currentActiveView;
     }
 
@@ -931,6 +946,7 @@ function switchPracticeView(targetView, skipHistoryPush = false, shouldPersist =
 
     const buttons = {
         tasks: document.getElementById('nav-tasks-btn'),
+        progress: document.getElementById('nav-progress-btn'),
         catalog: document.getElementById('nav-topics-btn')
     };
 
@@ -945,6 +961,8 @@ function switchPracticeView(targetView, skipHistoryPush = false, shouldPersist =
     updateGuidanceControls();
     if (targetView === 'tasks' && !skipHistoryPush && typeof fetchStudentTasks === 'function') {
         fetchStudentTasks();
+    } else if (targetView === 'progress') {
+        window.loadStudentProgress?.();
     } else if (targetView === 'catalog') {
         renderTopicCatalog();
     }
@@ -954,14 +972,20 @@ function switchPracticeView(targetView, skipHistoryPush = false, shouldPersist =
 function handleBackNavigation() {
     const practiceView = document.getElementById('practice-view');
     const tasksView = document.getElementById('tasks-view');
+    const progressView = document.getElementById('progress-view');
     if (practiceView && practiceView.style.display !== 'none') {
         if (activeTaskState.active) {
             exitActiveTask();
             return;
         }
         clearActiveSession();
-        const dest = state.previousView === 'tasks' ? 'tasks' : 'catalog';
+        const dest = state.previousView === 'tasks'
+            ? 'tasks'
+            : (state.previousView === 'progress' ? 'progress' : 'catalog');
         switchPracticeView(dest, true, false);
+    } else if (progressView && progressView.style.display !== 'none') {
+        clearActiveSession();
+        switchPracticeView('tasks', true, false);
     } else if (tasksView && tasksView.style.display !== 'none') {
         clearActiveSession();
         switchPracticeView('catalog', true, false);
@@ -5660,6 +5684,10 @@ function renderFullFrqUI(container) {
             : '☀️ Komorebi: Write a clear, complete response in context and justify your reasoning.')
         : currentProblem.type === 'frq_eda_graphs'
         ? '☀️ Komorebi: Describe shape and unusual features, center, spread, and context.'
+        : currentProblem.type === 'frq_study_design'
+        ? '☀️ Komorebi: Identify the design, address bias/control, and justify both generalization (random sample) and causation (random assignment) in context.'
+        : currentProblem.type === 'frq_probability'
+        ? '☀️ Komorebi: Compute marginal, joint, and conditional probabilities, compare P(A|B) with P(A) to justify independence, and interpret in context.'
         : '☀️ Komorebi: State the parameter and question; plan the procedure and conditions; show calculations; conclude in context.';
     const frqAttempts = document.createElement('div');
     frqAttempts.id = 'frq-attempts-badge';
@@ -5939,6 +5967,16 @@ async function submitFullFrqResponse() {
             center: 'Center Comparison / Value',
             spread: 'Spread Comparison / Value',
             context: 'Contextual Integration'
+        } : currentProblem.type === 'frq_study_design' ? {
+            design: 'Study Type & Method',
+            bias_control: 'Bias / Confounding & Control',
+            generalization: 'Generalization to Population',
+            causation: 'Cause-and-Effect Scope'
+        } : currentProblem.type === 'frq_probability' ? {
+            marginal_joint: 'Marginal & Joint Probability',
+            conditional: 'Conditional Probability P(A | B)',
+            independence: 'Independence Justification',
+            context: 'Contextual Interpretation'
         } : {
             state: currentProblem.data?.is_test ? 'Parameter & Hypotheses' : 'Parameter & Confidence Level',
             plan: 'Procedure & Conditions',
@@ -5991,9 +6029,12 @@ async function submitFullFrqResponse() {
             exemplarHeading.textContent = currentProblem.type === 'custom_frq'
                 ? 'Model Response / Exemplar'
                 : currentProblem.type === 'frq_eda_graphs'
-                ? 'Exemplar: Describing Distributions' : 'Exemplar: State, Plan, Do, Conclude';
+                ? 'Exemplar: Describing Distributions'
+                : ['frq_study_design', 'frq_probability'].includes(currentProblem.type)
+                ? 'Model Response / Exemplar'
+                : 'Exemplar: State, Plan, Do, Conclude';
             exemplar.appendChild(exemplarHeading);
-            const exemplarSections = currentProblem.type === 'custom_frq'
+            const exemplarSections = currentProblem.type === 'custom_frq' || ['frq_study_design', 'frq_probability'].includes(currentProblem.type)
                 ? [['response', 'Model Response']]
                 : currentProblem.type === 'frq_eda_graphs'
                 ? [['response', 'SOCS in Context']]
@@ -8408,7 +8449,7 @@ async function initApp() {
         }
     } else {
         const tasks = await fetchStudentTasks();
-        const preferredView = ['tasks', 'catalog'].includes(savedSession?.view)
+        const preferredView = ['tasks', 'progress', 'catalog'].includes(savedSession?.view)
             ? savedSession.view
             : tasks && tasks.length > 0 ? 'tasks' : 'catalog';
         switchPracticeView(preferredView, true, false);
@@ -8498,6 +8539,20 @@ async function openStudentAssessmentReview(assessmentId, title = 'Assessment Rev
             qTitle.textContent = `Q${q.q_num}: ${q.title || q.topic || 'Question'}${pct}`;
             head.append(qTitle, _buildReviewStatusPill(q.status, Boolean(q.teacher_override)));
             card.appendChild(head);
+
+            if (q.teacher_comment && String(q.teacher_comment).trim()) {
+                const fbCard = document.createElement('div');
+                fbCard.className = 'review-teacher-feedback';
+                fbCard.style.cssText = 'border-left:3px solid #2563eb;background:#eff6ff;color:#1e3a8a;border-radius:6px;padding:10px 12px;margin-bottom:10px;font-size:0.88rem;line-height:1.5;';
+                const fbLabel = document.createElement('div');
+                fbLabel.style.cssText = 'font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:3px;color:#1d4ed8;';
+                fbLabel.textContent = 'Teacher Feedback';
+                const fbBody = document.createElement('div');
+                fbBody.style.whiteSpace = 'pre-wrap';
+                fbBody.textContent = String(q.teacher_comment).trim();
+                fbCard.append(fbLabel, fbBody);
+                card.appendChild(fbCard);
+            }
 
             if (q.has_snapshot === false) {
                 const note = document.createElement('p');

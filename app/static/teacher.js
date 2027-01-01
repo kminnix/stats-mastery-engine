@@ -3851,6 +3851,63 @@ async function deleteCustomQuestion(questionId) {
     }
 }
 
+async function exportCustomQuestionsJSON() {
+    if (!customQuestionsList.length) {
+        window.showToast?.('No custom questions to export.', { type: 'info' });
+        return;
+    }
+    const payload = {
+        format: 'qederam-custom-questions-v1',
+        exported_at: new Date().toISOString(),
+        questions: customQuestionsList.map(q => ({
+            title: q.title,
+            category: q.category || 'Teacher Created',
+            question_type: q.question_type,
+            definition: q.definition || {},
+        })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `custom-questions-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    window.showToast?.(`Exported ${payload.questions.length} question(s).`, { type: 'success' });
+}
+
+function triggerImportCustomQuestionsJSON() {
+    const input = document.getElementById('custom-questions-import-file');
+    if (!input) return;
+    input.value = '';
+    input.click();
+}
+
+async function importCustomQuestionsJSON(event) {
+    const file = event?.target?.files?.[0];
+    if (!file || !window.CustomQuestionBank) return;
+    try {
+        const raw = await file.text();
+        const parsed = JSON.parse(raw);
+        const questions = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.questions) ? parsed.questions : null);
+        if (!questions || !questions.length) {
+            throw new Error('JSON file must contain a non-empty "questions" array.');
+        }
+        if (questions.length > 50) {
+            throw new Error('Please import at most 50 questions per file.');
+        }
+        const result = await window.CustomQuestionBank.importQuestions(questions, getAuthHeaders);
+        window.showToast?.(`Imported ${result.imported_count || questions.length} question(s).`, { type: 'success' });
+        await loadCustomQuestions();
+    } catch (err) {
+        window.showToast?.(err.message || 'Could not import questions JSON.', { type: 'error' });
+    } finally {
+        if (event?.target) event.target.value = '';
+    }
+}
+
 function wireCustomQuestionFilters() {
     document.getElementById('custom-questions-search')?.addEventListener('input', renderCustomQuestionsTable);
     document.getElementById('custom-questions-type-filter')?.addEventListener('change', renderCustomQuestionsTable);

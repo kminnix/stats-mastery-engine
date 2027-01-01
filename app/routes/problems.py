@@ -231,6 +231,7 @@ async def get_inference_drill(
             "drill_proc_matched_pairs": lambda: generate_procedure_name_drill("matched_pairs"),
             "drill_proc_chi_square": lambda: generate_procedure_name_drill("chi_square"),
             "drill_proc_slope": lambda: generate_procedure_name_drill("regression_slope"),
+            "drill_proc_mixed": lambda: generate_procedure_name_drill("mixed"),
             "cond_check_prop": generate_condition_check_proportion,
             "drill_se_prop": generate_standard_error_drill_proportion,
             "drill_hypo_prop": generate_hypothesis_drill_proportion,

@@ -16,6 +16,10 @@ let openPreviewKeys = new Set();
 let autoRefreshTimer = null;
 let currentTimeLimitMinutes = null;
 let currentResultsReleaseMode = 'hidden';
+let gradeByQuestionMode = false;
+let gbqQuestionNum = null;
+let gbqStudentId = null;
+let gbqOnlyUngraded = false;
 const AUTO_REFRESH_MS = 15000;
 
 function updateFocusedStudentBanner() {
@@ -93,6 +97,8 @@ function updateAutoRefreshIndicator() {
     if (!label || !toggle) return;
     if (!toggle.checked) {
         label.textContent = 'Auto-refresh (off)';
+    } else if (gradeByQuestionMode) {
+        label.textContent = 'Auto-refresh (paused — grading)';
     } else if (openPreviewKeys.size > 0) {
         label.textContent = 'Auto-refresh (paused — preview open)';
     } else {
@@ -646,6 +652,32 @@ function renderSubmittedTable() {
     document.getElementById('results-average-score').textContent = average === null ? '—' : `${average}%`;
     document.getElementById('results-submission-count').textContent = String(cachedSubmissions.length);
 
+    let firstPendingTarget = null;
+    const totalNeedsGrading = cachedSubmissions.reduce((sum, s) => {
+        const qs = Array.isArray(s.questions) ? s.questions : [];
+        const pendingQs = qs.filter(q => q.pending_teacher_grade);
+        if (!firstPendingTarget && pendingQs.length > 0 && s.student_id) {
+            firstPendingTarget = { qNum: pendingQs[0].q_num, studentId: s.student_id };
+        }
+        const count = Number.isFinite(Number(s.needs_grading_count))
+            ? Number(s.needs_grading_count)
+            : pendingQs.length;
+        return sum + count;
+    }, 0);
+    const needsPill = document.getElementById('results-needs-grading-pill');
+    const needsCountEl = document.getElementById('results-needs-grading-count');
+    if (needsCountEl) needsCountEl.textContent = String(totalNeedsGrading);
+    if (needsPill) {
+        needsPill.style.display = totalNeedsGrading > 0 ? 'inline-flex' : 'none';
+        needsPill.style.cursor = totalNeedsGrading > 0 ? 'pointer' : 'default';
+        needsPill.title = totalNeedsGrading > 0 ? 'Click to jump to the first ungraded FRQ in Grade by Question mode' : '';
+        needsPill.onclick = () => {
+            if (firstPendingTarget) {
+                openGradeByQuestion(firstPendingTarget.qNum, firstPendingTarget.studentId, true);
+            }
+        };
+    }
+
     const prevOpenSubPreviews = new Set(
         Array.from(openPreviewKeys).filter(k => k.startsWith('submission:'))
     );
@@ -683,6 +715,23 @@ function renderSubmittedTable() {
             <td><strong>${escapeHtml(scoreText)}</strong></td>
             <td>${escapeHtml(dateText)}</td>
         `;
+        const subQs = Array.isArray(submission.questions) ? submission.questions : [];
+        const pendingQs = subQs.filter(q => q.pending_teacher_grade);
+        const rowNeeds = Number.isFinite(Number(submission.needs_grading_count))
+            ? Number(submission.needs_grading_count)
+            : pendingQs.length;
+        if (rowNeeds > 0 && submission.student_id) {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'badge-needs-grading badge-needs-grading-btn';
+            chip.style.marginLeft = '8px';
+            chip.style.fontSize = '0.74rem';
+            chip.textContent = `📝 ${rowNeeds} to grade`;
+            chip.title = `Open Grade by Question for ${submission.student_name || 'this student'}`;
+            const targetQ = pendingQs.length ? pendingQs[0].q_num : (subQs[0]?.q_num || 1);
+            chip.addEventListener('click', () => openGradeByQuestion(targetQ, submission.student_id, true));
+            row.children[0].appendChild(chip);
+        }
 
         const sid = String(submission.student_id || '');
         const drawer = document.createElement('tr');
@@ -1362,13 +1411,450 @@ async function loadSubmitted() {
     renderSubmittedTable();
 }
 
+let gbqSelectedScoreFrac = null;
+
+function getGbqQuestionList() {
+    const map = new Map();
+    cachedSubmissions.forEach(sub => {
+        (Array.isArray(sub.questions) ? sub.questions : []).forEach(q => {
+            const qNum = Number(q.q_num);
+            if (!Number.isInteger(qNum) || qNum < 1) return;
+            if (!map.has(qNum)) {
+                map.set(qNum, {
+                    q_num: qNum,
+                    title: q.title || q.topic || `Question ${qNum}`,
+                    pendingCount: 0,
+                    totalCount: 0,
+                });
+            }
+            const entry = map.get(qNum);
+            entry.totalCount += 1;
+            if (q.pending_teacher_grade) entry.pendingCount += 1;
+        });
+    });
+    return Array.from(map.values()).sort((a, b) => a.q_num - b.q_num);
+}
+
+function getGbqStudentsForQuestion(qNum) {
+    const list = [];
+    cachedSubmissions.forEach(sub => {
+        const qs = Array.isArray(sub.questions) ? sub.questions : [];
+        const q = qs.find(item => Number(item.q_num) === Number(qNum));
+        if (!q) return;
+        if (gbqOnlyUngraded && !q.pending_teacher_grade) return;
+        list.push({
+            student_id: sub.student_id,
+            student_name: sub.student_name || 'Student',
+            score: q.score,
+            pending: Boolean(q.pending_teacher_grade),
+            teacher_override: Boolean(q.teacher_override),
+        });
+    });
+    return list.sort((a, b) => a.student_name.localeCompare(b.student_name));
+}
+
+function toggleGradeByQuestionMode() {
+    gradeByQuestionMode = !gradeByQuestionMode;
+    const panel = document.getElementById('grade-by-question-panel');
+    const liveSec = document.getElementById('results-live-section');
+    const subSec = document.getElementById('results-submitted-section');
+    const btn = document.getElementById('live-grade-by-q-btn');
+    if (panel) panel.style.display = gradeByQuestionMode ? 'block' : 'none';
+    if (liveSec) liveSec.style.display = gradeByQuestionMode ? 'none' : '';
+    if (subSec) subSec.style.display = gradeByQuestionMode ? 'none' : '';
+    if (btn) {
+        btn.textContent = gradeByQuestionMode ? '← Back to Live Table' : '⚡ Grade by Question';
+    }
+    updateAutoRefreshIndicator();
+    if (gradeByQuestionMode) {
+        renderGradeByQuestionControls();
+        loadGradeByQuestionItem();
+    }
+}
+
+function openGradeByQuestion(qNum = null, studentId = null, onlyUngraded = false) {
+    gbqQuestionNum = qNum != null ? Number(qNum) : gbqQuestionNum;
+    gbqStudentId = studentId != null ? String(studentId) : gbqStudentId;
+    gbqOnlyUngraded = Boolean(onlyUngraded);
+    const onlyChk = document.getElementById('gbq-only-ungraded');
+    if (onlyChk) onlyChk.checked = gbqOnlyUngraded;
+    if (!gradeByQuestionMode) {
+        gradeByQuestionMode = true;
+        const panel = document.getElementById('grade-by-question-panel');
+        const liveSec = document.getElementById('results-live-section');
+        const subSec = document.getElementById('results-submitted-section');
+        const btn = document.getElementById('live-grade-by-q-btn');
+        if (panel) panel.style.display = 'block';
+        if (liveSec) liveSec.style.display = 'none';
+        if (subSec) subSec.style.display = 'none';
+        if (btn) btn.textContent = '← Back to Live Table';
+        updateAutoRefreshIndicator();
+    }
+    renderGradeByQuestionControls();
+    loadGradeByQuestionItem();
+}
+
+function renderGradeByQuestionControls() {
+    const qSel = document.getElementById('gbq-question-select');
+    const sSel = document.getElementById('gbq-student-select');
+    const progLbl = document.getElementById('gbq-progress-label');
+    const prevBtn = document.getElementById('gbq-prev-btn');
+    const nextBtn = document.getElementById('gbq-next-btn');
+    if (!qSel || !sSel) return;
+
+    const qList = getGbqQuestionList();
+    qSel.replaceChildren();
+    if (!qList.length) {
+        qSel.add(new Option('No submitted questions yet', ''));
+        sSel.replaceChildren();
+        sSel.add(new Option('—', ''));
+        if (progLbl) progLbl.textContent = '';
+        if (prevBtn) prevBtn.disabled = true;
+        if (nextBtn) nextBtn.disabled = true;
+        return;
+    }
+
+    if (!qList.some(q => q.q_num === gbqQuestionNum)) {
+        const firstPending = qList.find(q => q.pendingCount > 0);
+        gbqQuestionNum = (firstPending || qList[0]).q_num;
+    }
+    qList.forEach(q => {
+        const suffix = q.pendingCount > 0 ? ` (${q.pendingCount} ungraded)` : '';
+        qSel.add(new Option(`Q${q.q_num}: ${q.title}${suffix}`, String(q.q_num)));
+    });
+    qSel.value = String(gbqQuestionNum);
+
+    const students = getGbqStudentsForQuestion(gbqQuestionNum);
+    sSel.replaceChildren();
+    if (!students.length) {
+        sSel.add(new Option(gbqOnlyUngraded ? 'All students graded' : 'No submissions', ''));
+        gbqStudentId = null;
+        if (progLbl) progLbl.textContent = gbqOnlyUngraded ? '0 ungraded' : '0 students';
+        if (prevBtn) prevBtn.disabled = true;
+        if (nextBtn) nextBtn.disabled = true;
+        return;
+    }
+
+    if (!students.some(s => String(s.student_id) === String(gbqStudentId))) {
+        gbqStudentId = String(students[0].student_id);
+    }
+    students.forEach(s => {
+        const pct = Number.isFinite(Number(s.score)) ? `${Math.round(Number(s.score) * 100)}%` : '—';
+        const flag = s.pending ? ' [Needs grading]' : ` (${pct})`;
+        sSel.add(new Option(`${s.student_name}${flag}`, String(s.student_id)));
+    });
+    sSel.value = String(gbqStudentId);
+
+    const idx = students.findIndex(s => String(s.student_id) === String(gbqStudentId));
+    if (progLbl) progLbl.textContent = `${idx + 1} of ${students.length}`;
+    if (prevBtn) prevBtn.disabled = idx <= 0;
+    if (nextBtn) nextBtn.disabled = idx < 0 || idx >= students.length - 1;
+}
+
+async function loadGradeByQuestionItem() {
+    const workspace = document.getElementById('gbq-workspace');
+    if (!workspace) return;
+    if (!gbqQuestionNum || !gbqStudentId) {
+        workspace.innerHTML = gbqOnlyUngraded
+            ? '<p style="color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px;margin:0;">All caught up — no ungraded submissions remain for this question.</p>'
+            : '<p style="color:#64748b;margin:0;">No submitted responses to grade yet.</p>';
+        return;
+    }
+    workspace.innerHTML = '<p style="color:#64748b;margin:0;">Loading response…</p>';
+    try {
+        const res = await fetch(
+            `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/students/${encodeURIComponent(gbqStudentId)}/questions/${encodeURIComponent(gbqQuestionNum)}?source=submission`,
+            { headers: getAuthHeaders() }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Could not load Q${gbqQuestionNum} (${res.status}).`);
+
+        const students = getGbqStudentsForQuestion(gbqQuestionNum);
+        const studentMeta = students.find(s => String(s.student_id) === String(gbqStudentId));
+        const studentName = studentMeta?.student_name || 'Student';
+        const curScore = Number.isFinite(Number(data.score)) ? Number(data.score) : 0;
+        gbqSelectedScoreFrac = Math.max(0, Math.min(1, curScore));
+
+        const wrap = document.createElement('div');
+        const head = document.createElement('div');
+        head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
+        const titleEl = document.createElement('div');
+        titleEl.style.cssText = 'font-weight:700;font-size:1rem;color:#0f172a;';
+        titleEl.textContent = `${studentName} — Q${data.q_num}: ${data.title || data.topic || 'Question'}`;
+        const statusPill = document.createElement('span');
+        statusPill.className = data.pending_teacher_grade ? 'badge-needs-grading' : 'badge-status';
+        statusPill.textContent = data.pending_teacher_grade
+            ? 'Needs Teacher Grade'
+            : `Recorded: ${Math.round(gbqSelectedScoreFrac * 100)}%`;
+        head.append(titleEl, statusPill);
+        wrap.appendChild(head);
+
+        if (data.prompt) {
+            const pBox = document.createElement('div');
+            pBox.className = 'problem-text';
+            pBox.style.cssText = 'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin-bottom:10px;line-height:1.55;overflow-x:auto;';
+            pBox.innerHTML = data.prompt;
+            wrap.appendChild(pBox);
+        }
+
+        if (data.table_data && Array.isArray(data.table_data.headers) && Array.isArray(data.table_data.rows)) {
+            const tbl = document.createElement('table');
+            tbl.style.cssText = 'border-collapse:collapse;margin:0 0 10px;font-size:0.84rem;background:#ffffff;';
+            const thead = document.createElement('thead');
+            const hRow = document.createElement('tr');
+            data.table_data.headers.forEach(h => {
+                const th = document.createElement('th');
+                th.style.cssText = 'border:1px solid #cbd5e1;padding:5px 10px;background:#f1f5f9;text-align:left;';
+                th.textContent = String(h);
+                hRow.appendChild(th);
+            });
+            thead.appendChild(hRow);
+            tbl.appendChild(thead);
+            const tb = document.createElement('tbody');
+            data.table_data.rows.forEach(r => {
+                const tr = document.createElement('tr');
+                (Array.isArray(r) ? r : [r]).forEach(cellVal => {
+                    const td = document.createElement('td');
+                    td.style.cssText = 'border:1px solid #cbd5e1;padding:5px 10px;';
+                    td.textContent = String(cellVal);
+                    tr.appendChild(td);
+                });
+                tb.appendChild(tr);
+            });
+            tbl.appendChild(tb);
+            wrap.appendChild(tbl);
+        }
+
+        const grid = document.createElement('div');
+        grid.className = 'preview-compare-grid';
+        const stuCol = document.createElement('div');
+        stuCol.className = 'preview-student-col';
+        let studentWorkText = '';
+        if (data.frq_response_text || data.answer) {
+            studentWorkText = String(data.frq_response_text || data.answer);
+        } else if (Array.isArray(data.steps) && data.steps.length) {
+            studentWorkText = data.steps.map(s => {
+                const vals = Array.isArray(s.student_values) ? s.student_values.filter(v => String(v ?? '') !== '') : [];
+                return `Step ${s.step_num} (${s.label || ''}): ${vals.length ? vals.join(', ') : 'No answer'}`;
+            }).join('\n');
+        }
+        stuCol.innerHTML = `<div class="preview-col-label">Student Work</div><div class="preview-col-val" style="white-space:pre-wrap;">${
+            studentWorkText ? escapeHtml(studentWorkText) : '<em>No answer entered</em>'
+        }</div>`;
+        if (data.frq_evaluation?.sections) {
+            const secWrap = document.createElement('div');
+            secWrap.style.cssText = 'margin-top:8px;display:flex;flex-direction:column;gap:4px;font-size:0.8rem;';
+            Object.entries(data.frq_evaluation.sections).forEach(([secName, sec]) => {
+                const item = document.createElement('div');
+                item.innerHTML = `<strong>${escapeHtml(secName.toUpperCase())} (${escapeHtml(sec.score_code || '')}):</strong> ${escapeHtml(sec.feedback || '')}`;
+                secWrap.appendChild(item);
+            });
+            stuCol.appendChild(secWrap);
+        }
+
+        const keyCol = document.createElement('div');
+        keyCol.className = 'preview-key-col';
+        let keyText = '';
+        if (data.expected_answer) {
+            keyText = String(data.expected_answer);
+        } else if (Array.isArray(data.steps) && data.steps.length) {
+            keyText = data.steps.map(s => {
+                const exp = Array.isArray(s.expected) ? s.expected.filter(Boolean) : [];
+                return `Step ${s.step_num}: ${exp.length ? exp.join(' | ') : 'See worked solution'}`;
+            }).join('\n');
+        }
+        keyCol.innerHTML = `<div class="preview-col-label">Teacher Answer Key</div><div class="preview-col-val" style="white-space:pre-wrap;">${
+            keyText ? escapeHtml(keyText) : '<em>See worked solution below</em>'
+        }</div>`;
+        grid.append(stuCol, keyCol);
+        wrap.appendChild(grid);
+
+        if (data.solution) {
+            const solDetails = document.createElement('details');
+            solDetails.style.cssText = 'margin-top:10px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:8px 12px;';
+            const solSummary = document.createElement('summary');
+            solSummary.style.cssText = 'cursor:pointer;font-weight:700;color:#92400e;font-size:0.84rem;';
+            solSummary.textContent = '🔑 Teacher Answer Key & Worked Solution (click to expand)';
+            const solBox = document.createElement('div');
+            solBox.style.cssText = 'margin-top:8px;font-size:0.84rem;background:#ffffff;border:1px solid #fde68a;border-radius:5px;padding:10px 12px;line-height:1.55;';
+            solBox.innerHTML = data.solution;
+            solDetails.append(solSummary, solBox);
+            wrap.appendChild(solDetails);
+        }
+
+        // Quick 0-4 / % scoring + teacher comment bar
+        const scoreBar = document.createElement('div');
+        scoreBar.className = 'gbq-score-bar';
+        const scoreLabel = document.createElement('span');
+        scoreLabel.style.cssText = 'font-weight:700;font-size:0.84rem;color:#334155;margin-right:4px;';
+        scoreLabel.textContent = 'Score:';
+        scoreBar.appendChild(scoreLabel);
+
+        const pctInput = document.createElement('input');
+        pctInput.type = 'number';
+        pctInput.id = 'gbq-custom-pct';
+        pctInput.min = '0';
+        pctInput.max = '100';
+        pctInput.step = '1';
+        pctInput.value = String(Math.round(gbqSelectedScoreFrac * 100));
+        pctInput.style.cssText = 'width:70px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.84rem;';
+        pctInput.setAttribute('aria-label', 'Custom percentage score');
+
+        const quickButtons = [];
+        const syncActiveButtons = frac => {
+            quickButtons.forEach(({ btn, val }) => {
+                btn.classList.toggle('is-active', Math.abs(val - frac) < 0.005);
+            });
+        };
+
+        [0, 1, 2, 3, 4].forEach(pts => {
+            const frac = pts / 4;
+            const qb = document.createElement('button');
+            qb.type = 'button';
+            qb.className = 'gbq-quick-btn';
+            qb.textContent = `${pts}/4 (${Math.round(frac * 100)}%)`;
+            qb.addEventListener('click', () => {
+                gbqSelectedScoreFrac = frac;
+                pctInput.value = String(Math.round(frac * 100));
+                syncActiveButtons(frac);
+            });
+            quickButtons.push({ btn: qb, val: frac });
+            scoreBar.appendChild(qb);
+        });
+        syncActiveButtons(gbqSelectedScoreFrac);
+
+        const pctWrap = document.createElement('label');
+        pctWrap.style.cssText = 'display:inline-flex;align-items:center;gap:4px;font-size:0.82rem;color:#475569;margin-left:6px;';
+        pctInput.addEventListener('input', () => {
+            const parsed = Number(pctInput.value);
+            if (Number.isFinite(parsed)) {
+                gbqSelectedScoreFrac = Math.max(0, Math.min(100, parsed)) / 100;
+                syncActiveButtons(gbqSelectedScoreFrac);
+            }
+        });
+        pctWrap.append(pctInput, document.createTextNode('%'));
+        scoreBar.appendChild(pctWrap);
+        wrap.appendChild(scoreBar);
+
+        const commentWrap = document.createElement('div');
+        commentWrap.style.cssText = 'margin-top:10px;display:flex;flex-direction:column;gap:5px;';
+        const commentLbl = document.createElement('label');
+        commentLbl.htmlFor = 'gbq-comment-input';
+        commentLbl.style.cssText = 'font-size:0.84rem;font-weight:600;color:#334155;';
+        commentLbl.textContent = 'Teacher Comment (Optional — visible to students when review is released)';
+        const commentTa = document.createElement('textarea');
+        commentTa.id = 'gbq-comment-input';
+        commentTa.rows = 3;
+        commentTa.maxLength = 2000;
+        commentTa.placeholder = 'Optional feedback explaining credit earned or next steps…';
+        commentTa.value = data.teacher_comment || '';
+        commentTa.style.cssText = 'width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;font-size:0.86rem;resize:vertical;';
+        commentWrap.append(commentLbl, commentTa);
+        wrap.appendChild(commentWrap);
+
+        const actionsRow = document.createElement('div');
+        actionsRow.style.cssText = 'margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn-secondary';
+        saveBtn.textContent = '💾 Save Score';
+        saveBtn.addEventListener('click', () => saveGradeByQuestionScore(false, saveBtn));
+        const saveNextBtn = document.createElement('button');
+        saveNextBtn.type = 'button';
+        saveNextBtn.className = 'btn-primary';
+        saveNextBtn.textContent = '💾 Save & Next →';
+        saveNextBtn.addEventListener('click', () => saveGradeByQuestionScore(true, saveNextBtn));
+        actionsRow.append(saveBtn, saveNextBtn);
+        wrap.appendChild(actionsRow);
+
+        workspace.replaceChildren(wrap);
+        if (window.renderMathInElement) {
+            window.renderMathInElement(wrap, {
+                delimiters: [
+                    { left: '$$', right: '$$', display: true },
+                    { left: '\\[', right: '\\]', display: true },
+                    { left: '\\(', right: '\\)', display: false },
+                    { left: '$', right: '$', display: false }
+                ],
+                throwOnError: false
+            });
+        }
+    } catch (err) {
+        workspace.innerHTML = `<p style="color:#dc2626;margin:0;">${escapeHtml(err.message || 'Could not load student response.')}</p>`;
+    }
+}
+
+async function saveGradeByQuestionScore(advanceNext, buttonEl) {
+    if (!gbqQuestionNum || !gbqStudentId) return;
+    const prevStudents = getGbqStudentsForQuestion(gbqQuestionNum);
+    const prevIdx = prevStudents.findIndex(s => String(s.student_id) === String(gbqStudentId));
+    const curStudentName = prevStudents[prevIdx]?.student_name || 'Student';
+    const pctInput = document.getElementById('gbq-custom-pct');
+    const parsedPct = pctInput ? Number(pctInput.value) : (gbqSelectedScoreFrac * 100);
+    if (!Number.isFinite(parsedPct) || parsedPct < 0 || parsedPct > 100) {
+        setLiveManageStatus('Enter a score between 0% and 100%.', true);
+        return;
+    }
+    const frac = Math.round(parsedPct * 10000) / 1000000;
+    const comment = (document.getElementById('gbq-comment-input')?.value || '').trim();
+    const origText = buttonEl ? buttonEl.textContent : '';
+    if (buttonEl) {
+        buttonEl.disabled = true;
+        buttonEl.textContent = 'Saving…';
+    }
+    setLiveManageStatus('');
+    try {
+        const res = await fetch(
+            `/api/teacher/assessments/${encodeURIComponent(ASSESSMENT_ID)}/students/${encodeURIComponent(gbqStudentId)}/submission-override`,
+            {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify({
+                    question_index: gbqQuestionNum,
+                    earned_credit: frac >= 1 - 1e-6,
+                    question_score: frac,
+                    teacher_comment: comment,
+                }),
+            }
+        );
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(result.detail || `Could not save score (${res.status}).`);
+        await loadSubmitted();
+        setLiveManageStatus(`Saved Q${gbqQuestionNum} score (${Math.round(frac * 100)}%) for ${curStudentName}. Updated assessment score: ${result.score ?? '—'}%.`);
+
+        const nextStudents = getGbqStudentsForQuestion(gbqQuestionNum);
+        if (advanceNext) {
+            if (!nextStudents.length) {
+                gbqStudentId = null;
+            } else if (gbqOnlyUngraded) {
+                gbqStudentId = String(nextStudents[Math.min(Math.max(0, prevIdx), nextStudents.length - 1)].student_id);
+            } else if (prevIdx >= 0 && prevIdx + 1 < nextStudents.length) {
+                gbqStudentId = String(nextStudents[prevIdx + 1].student_id);
+            }
+        }
+        renderGradeByQuestionControls();
+        await loadGradeByQuestionItem();
+    } catch (err) {
+        setLiveManageStatus(err.message || 'Could not save score.', true);
+    } finally {
+        if (buttonEl) {
+            buttonEl.disabled = false;
+            buttonEl.textContent = origText;
+        }
+    }
+}
+
 async function refreshAll(manual = false) {
     if (!currentSession?.access_token) return;
-    if (!manual && openPreviewKeys.size > 0) return;
+    if (!manual && (openPreviewKeys.size > 0 || gradeByQuestionMode)) return;
     try {
         await Promise.all([loadInProgress(), loadSubmitted()]);
         const updatedEl = document.getElementById('live-last-updated');
         if (updatedEl) updatedEl.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+        if (gradeByQuestionMode) {
+            renderGradeByQuestionControls();
+            await loadGradeByQuestionItem();
+        }
     } catch (error) {
         setLiveManageStatus(error.message || 'Could not refresh live data.', true);
     }
@@ -1380,7 +1866,7 @@ function startAutoRefresh() {
         const toggle = document.getElementById('live-auto-refresh-toggle');
         if (!toggle?.checked) return;
         if (document.visibilityState !== 'visible') return;
-        if (openPreviewKeys.size > 0) return;
+        if (openPreviewKeys.size > 0 || gradeByQuestionMode) return;
         refreshAll(false);
     }, AUTO_REFRESH_MS);
 }
@@ -1398,6 +1884,41 @@ async function initLivePage() {
         renderSubmittedTable();
     });
     document.getElementById('live-auto-refresh-toggle')?.addEventListener('change', updateAutoRefreshIndicator);
+
+    document.getElementById('gbq-question-select')?.addEventListener('change', e => {
+        gbqQuestionNum = Number(e.target.value) || null;
+        gbqStudentId = null;
+        renderGradeByQuestionControls();
+        loadGradeByQuestionItem();
+    });
+    document.getElementById('gbq-only-ungraded')?.addEventListener('change', e => {
+        gbqOnlyUngraded = Boolean(e.target.checked);
+        renderGradeByQuestionControls();
+        loadGradeByQuestionItem();
+    });
+    document.getElementById('gbq-student-select')?.addEventListener('change', e => {
+        gbqStudentId = e.target.value || null;
+        renderGradeByQuestionControls();
+        loadGradeByQuestionItem();
+    });
+    document.getElementById('gbq-prev-btn')?.addEventListener('click', () => {
+        const students = getGbqStudentsForQuestion(gbqQuestionNum);
+        const idx = students.findIndex(s => String(s.student_id) === String(gbqStudentId));
+        if (idx > 0) {
+            gbqStudentId = String(students[idx - 1].student_id);
+            renderGradeByQuestionControls();
+            loadGradeByQuestionItem();
+        }
+    });
+    document.getElementById('gbq-next-btn')?.addEventListener('click', () => {
+        const students = getGbqStudentsForQuestion(gbqQuestionNum);
+        const idx = students.findIndex(s => String(s.student_id) === String(gbqStudentId));
+        if (idx >= 0 && idx + 1 < students.length) {
+            gbqStudentId = String(students[idx + 1].student_id);
+            renderGradeByQuestionControls();
+            loadGradeByQuestionItem();
+        }
+    });
 
     if (!window.supabase || !SUPABASE_URL || !SUPABASE_KEY) {
         showAuthError('Supabase configuration is missing.');

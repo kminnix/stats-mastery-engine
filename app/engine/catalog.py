@@ -55,6 +55,7 @@ TOPIC_CATALOG: List[Dict[str, Any]] = [
     {"id": "prob_discrete_rv_missing", "title": "Discrete-RV Missing Probability", "topic": "Probability & Random Variables", "notation": "P(X = x)"},
     {"id": "prob_discrete_rv_mean", "title": "Discrete-RV Expected Value", "topic": "Probability & Random Variables", "notation": "E(X)"},
     {"id": "prob_discrete_rv_sd", "title": "Discrete-RV Standard Deviation", "topic": "Probability & Random Variables", "notation": r"\sigma_X"},
+    {"id": "frq_probability", "title": "FRQ: Probability, Conditional Events & Independence", "topic": "Probability & Random Variables", "notation": r"P(A \mid B), \text{Independence}"},
     {"id": "random", "title": "All Normal Types (Mixed)", "topic": "Normal Distributions", "notation": r"\mathcal{N}(\mu, \sigma)"},
     {"id": "between", "title": "Between Bounds P(a < X < b)", "topic": "Normal Distributions", "notation": "P(a < X < b)"},
     {"id": "left_tail", "title": "Left Tail Cumulative Area", "topic": "Normal Distributions", "notation": "P(X < b)"},
@@ -64,6 +65,7 @@ TOPIC_CATALOG: List[Dict[str, Any]] = [
     {"id": "study_design_full", "title": "Sampling Methods, Bias & Experimental Design (Full)", "topic": "Sampling, Experiments & Sampling Distributions", "notation": "Sampling, Random Assignment"},
     {"id": "study_design_type", "title": "Identifying Sampling & Experimental Designs", "topic": "Sampling, Experiments & Sampling Distributions", "notation": "Sampling, Design"},
     {"id": "study_scope_inference", "title": "Scope of Inference (Generalization vs. Causation)", "topic": "Sampling, Experiments & Sampling Distributions", "notation": "Inference"},
+    {"id": "frq_study_design", "title": "FRQ: Study Design, Bias & Scope of Inference", "topic": "Sampling, Experiments & Sampling Distributions", "notation": "Sampling, Assignment, Scope"},
     {"id": "sampling_dist", "title": "Sampling Distributions for x̄ and p̂", "topic": "Sampling, Experiments & Sampling Distributions", "notation": r"\bar{x}, \hat{p}"},
     {"id": "drill_proc_ci_prop", "title": "Naming the Procedure (Intervals for p)", "topic": "Confidence Intervals for Proportions (p)", "notation": "z-Interval"},
     {"id": "cond_check_prop", "title": "Checking Conditions for Proportions", "topic": "Confidence Intervals for Proportions (p)", "notation": "Random, 10%, Large Counts"},
@@ -132,6 +134,7 @@ TOPIC_CATALOG: List[Dict[str, Any]] = [
     {"id": "reg_step_pred_res", "title": "Calculating Predicted Value & Residual", "topic": "Linear Regression Analysis", "notation": r"\hat{y}, e"},
     {"id": "reg_step_slope_stat", "title": "Slope Hypotheses & t-Statistic", "topic": "Linear Regression Analysis", "notation": "H_0, t"},
     {"id": "reg_step_slope_conc", "title": "Slope CI Bounds & Test Conclusion", "topic": "Linear Regression Analysis", "notation": r"P, \alpha"},
+    {"id": "drill_proc_mixed", "title": "Capstone: Choose the Inference Procedure (All 15 Families)", "topic": "AP / MTH 245 Capstone & Mixed Review", "notation": r"z, t, \chi^2, \beta_1"},
 ]
 
 ADVANCED_SUPPORTED_TOPICS: List[str] = [
@@ -144,7 +147,7 @@ ADVANCED_SUPPORTED_TOPICS: List[str] = [
     "rv_transform_combine", "rv_transform", "rv_combine",
     "prob_binom_geom", "sampling_dist", "prob_tree", "prob_tree_joint", "prob_tree_bayes",
     "reg_correlation_influence", "reg_corr_estimate", "reg_influence_line", "reg_influence_fit",
-    "random", "between", "left_tail", "right_tail", "inverse",
+    "random", "between", "left_tail", "right_tail", "inverse", "drill_proc_mixed",
 ]
 
 TARGETED_STEP_LABELS: Dict[str, List[str]] = {
@@ -180,6 +183,8 @@ TOPIC_TITLE_BY_ID: Dict[str, str] = {item["id"]: item["title"] for item in TOPIC
 
 FRQ_TOPIC_TITLES: Dict[str, str] = {
     "frq_eda_graphs": "FRQ: Describing & Comparing Distributions (SOCS)",
+    "frq_study_design": "FRQ: Study Design, Bias & Scope of Inference",
+    "frq_probability": "FRQ: Probability, Conditional Events & Independence",
     "frq_ci_prop_1samp": "Full FRQ: 1-Sample z-Interval for Proportion (p)",
     "frq_ci_prop_2samp": "Full FRQ: 2-Sample z-Interval for Proportions (p₁ - p₂)",
     "frq_ci_mean_1samp": "Full FRQ: 1-Sample t-Interval for Mean (μ)",

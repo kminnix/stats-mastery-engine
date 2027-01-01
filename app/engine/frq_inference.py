@@ -20,6 +20,8 @@ from .semantic_rubric import get_semantic_rubric_scorer, has_accept_null_misconc
 
 FRQ_TOPICS = {
     "frq_eda_graphs": ("eda_graphs", "FRQ: Describing & Comparing Distributions (SOCS)"),
+    "frq_study_design": ("study_design_frq", "FRQ: Study Design, Bias & Scope of Inference"),
+    "frq_probability": ("probability_frq", "FRQ: Probability, Conditional Events & Independence"),
     "frq_ci_prop_1samp": ("prop_z", "Full FRQ: 1-Sample z-Interval for Proportion (p)"),
     "frq_ci_prop_2samp": ("prop_z_2samp", "Full FRQ: 2-Sample z-Interval for Proportions (p₁ - p₂)"),
     "frq_ci_mean_1samp": ("mean_t", "Full FRQ: 1-Sample t-Interval for Mean (μ)"),
@@ -445,6 +447,10 @@ def generate_frq_problem(topic: str, reading_difficulty: str = "standard") -> Di
         if reading_difficulty == "challenge":
             result["reading_difficulty"] = "challenge"
         return result
+    if source_topic == "study_design_frq":
+        return _generate_study_design_frq(topic, title, reading_difficulty)
+    if source_topic == "probability_frq":
+        return _generate_probability_frq(topic, title, reading_difficulty)
     with no_condition_violations():
         if source_topic.startswith("chi_"):
             problem = generate_chi_problem(source_topic)
@@ -1063,6 +1069,470 @@ def _feedback(code: str, good: str, needs_work: str, incorrect: str) -> str:
 
 def _score_label(code: str) -> str:
     return {"E": "Full Credit", "P": "Partial Credit", "I": "Needs Revision"}[code]
+
+
+def _frq_section_result(label: str, code: str, feedback: str) -> Dict[str, str]:
+    return {
+        "label": label,
+        "score_code": code,
+        "score_label": _score_label(code),
+        "feedback": feedback,
+    }
+
+
+def _study_design_frq_scenarios() -> List[Dict[str, Any]]:
+    return [
+        {
+            "id": "srs_nonresponse",
+            "study_type": "observational",
+            "prompt": (
+                "A school district wants to estimate the proportion of high school students who work part-time jobs. "
+                "Using the complete enrollment roster, researchers select a simple random sample of 200 students and email "
+                "a survey link. Only 74 students reply, and seniors respond at a much lower rate than freshmen."
+            ),
+            "method_keywords": ["simple random", "srs", "random sample", "random-number", "enrollment roster"],
+            "bias_keywords": ["nonresponse", "response rate", "did not respond", "no response", "bias", "unrepresentative"],
+            "can_generalize": False,
+            "can_cause": False,
+            "context_keywords": ["student", "part-time", "job", "district", "senior", "freshmen", "survey"],
+            "exemplar": (
+                "This is an observational study that attempted a simple random sample (SRS) from the enrollment roster. "
+                "However, severe nonresponse bias is a major concern because only 74 of 200 students replied and seniors "
+                "responded at a much lower rate; students who work long hours may be less likely to answer, skewing the estimate. "
+                "Because of this high, differential nonresponse, the results cannot reliably be generalized to all high school students in the district. "
+                "In addition, because there was no random assignment to treatments, the study cannot establish a cause-and-effect relationship."
+            ),
+        },
+        {
+            "id": "stratified_obs",
+            "study_type": "observational",
+            "prompt": (
+                "A university wants to compare average weekly sleep hours among undergraduates. The registrar splits the "
+                "complete student list into four class years (freshman, sophomore, junior, senior), then randomly selects "
+                "40 students from each class year to complete a sleep diary."
+            ),
+            "method_keywords": ["stratified", "strata", "class year", "within each", "random sample"],
+            "bias_keywords": ["representation", "every class", "all class", "variability", "reduce", "self-report", "diary"],
+            "can_generalize": True,
+            "can_cause": False,
+            "context_keywords": ["sleep", "undergraduate", "student", "university", "class year", "hours"],
+            "exemplar": (
+                "This is an observational study using a stratified random sample with class year as the strata. "
+                "Stratifying ensures representation from every class year and helps reduce sampling variability compared to an SRS "
+                "(though self-reported sleep diaries could still introduce minor response bias). "
+                "Because students were randomly selected from the complete undergraduate list, results can be generalized to all undergraduates at the university. "
+                "Because there was no random assignment to sleep schedules or treatments, cause-and-effect conclusions cannot be drawn."
+            ),
+        },
+        {
+            "id": "voluntary_obs",
+            "study_type": "observational",
+            "prompt": (
+                "A city transit agency posts an optional online poll on its homepage asking riders whether bus routes are reliable. "
+                "Over one week, 480 riders choose to submit responses, with most complaining about late evening buses."
+            ),
+            "method_keywords": ["voluntary", "self-select", "open poll", "optional", "choose to submit", "convenience"],
+            "bias_keywords": ["voluntary response", "strong opinion", "bias", "dissatisfied", "undercoverage", "not random"],
+            "can_generalize": False,
+            "can_cause": False,
+            "context_keywords": ["transit", "bus", "rider", "route", "reliable", "poll", "city"],
+            "exemplar": (
+                "This is an observational study using a voluntary response sample. "
+                "It suffers from voluntary response bias because riders with strong negative opinions—especially frustrated commuters—are "
+                "much more likely to opt in, overestimating unreliability; it also excludes riders who do not visit the website. "
+                "Because the sample was not randomly selected, the results cannot be generalized to all city bus riders. "
+                "And because there was no random assignment of treatments, this study cannot establish cause-and-effect."
+            ),
+        },
+        {
+            "id": "crd_volunteers_exp",
+            "study_type": "experiment",
+            "prompt": (
+                "A sports lab recruits 60 adult volunteer runners from a local running club to test a new stretching routine. "
+                "Using a random-number generator, researchers assign 30 runners to the new routine and 30 to the standard routine, "
+                "then measure sprint times after four weeks. Runners are aware of which routine they perform."
+            ),
+            "method_keywords": ["completely randomized", "random assignment", "randomly assign", "control group", "two treatments"],
+            "bias_keywords": ["confounding", "balance", "blind", "placebo", "volunteer", "expectation", "control"],
+            "can_generalize": False,
+            "can_cause": True,
+            "context_keywords": ["runner", "stretch", "routine", "sprint", "volunteer", "club", "time"],
+            "exemplar": (
+                "This is a completely randomized experiment because researchers randomly assigned 60 volunteers to two treatments "
+                "(new stretching routine vs. standard routine). Random assignment helps balance confounding variables across groups, "
+                "though lack of blinding could introduce expectation effects since runners know their routine. "
+                "Because the runners were volunteers rather than a random sample, the results cannot be generalized to all adult runners. "
+                "However, because treatments were randomly assigned, the experiment can establish a cause-and-effect relationship for runners like those in the study."
+            ),
+        },
+        {
+            "id": "block_rand_sample_exp",
+            "study_type": "experiment",
+            "prompt": (
+                "An agricultural agency selects a random sample of 80 tomato plots from a large regional farm network. "
+                "Because soil moisture varies sharply across fields, researchers first group the plots into dry-soil and wet-soil "
+                "blocks. Within each block, half the plots are randomly assigned a new drip fertilizer and half receive standard fertilizer."
+            ),
+            "method_keywords": ["randomized block", "block", "random assignment", "randomly assigned", "random sample"],
+            "bias_keywords": ["soil moisture", "variability", "confounding", "block", "control", "balance", "precision"],
+            "can_generalize": True,
+            "can_cause": True,
+            "context_keywords": ["tomato", "plot", "soil", "moisture", "fertilizer", "farm", "drip"],
+            "exemplar": (
+                "This is a randomized block experiment conducted on a random sample of tomato plots. "
+                "Blocking by soil moisture (dry vs. wet) controls for a major source of variability in yield, reducing unexplained variation "
+                "and making it easier to detect a fertilizer effect; random assignment within blocks balances other confounders. "
+                "Because the 80 plots were randomly selected from the regional farm network, results can be generalized to that network. "
+                "Because fertilizers were randomly assigned within blocks, the study can also establish a cause-and-effect relationship."
+            ),
+        },
+        {
+            "id": "cluster_obs",
+            "study_type": "observational",
+            "prompt": (
+                "A state education office studies library usage across all 90 elementary schools in a region. "
+                "Researchers randomly choose 9 schools from the complete list of schools and survey every student in those 9 schools."
+            ),
+            "method_keywords": ["cluster", "intact group", "every student", "all students in", "random sample"],
+            "bias_keywords": ["cluster", "similarity", "homogeneous", "variability", "school", "nonresponse", "represent"],
+            "can_generalize": True,
+            "can_cause": False,
+            "context_keywords": ["library", "school", "elementary", "student", "state", "region"],
+            "exemplar": (
+                "This is an observational study using a cluster random sample, where schools are the intact clusters. "
+                "Randomly choosing clusters from a complete list is practical, though cluster sampling can have higher sampling variability "
+                "if students within the same school share similar library habits. "
+                "Because the 9 schools were selected at random from all 90 schools, the findings can be generalized to students across the region. "
+                "Because there was no random assignment to treatments, no cause-and-effect claim can be supported."
+            ),
+        },
+    ]
+
+
+def _generate_study_design_frq(topic: str, title: str, reading_difficulty: str) -> Dict[str, Any]:
+    scenario = dict(random.choice(_study_design_frq_scenarios()))
+    if reading_difficulty == "challenge":
+        suffix = (
+            "<p>Write a complete statistical paragraph evaluating the study design, potential bias or "
+            "experimental control, and scope of inference (both generalization and causation) in context.</p>"
+        )
+    else:
+        suffix = (
+            "<p>(a) Identify the study type (observational study or experiment) and the sampling or "
+            "experimental design method used.<br>"
+            "(b) Explain one key source of bias or one way the design controls variability/confounding in context.<br>"
+            "(c) State whether the results can be generalized to the population and justify why.<br>"
+            "(d) State whether a cause-and-effect conclusion can be established and justify why.</p>"
+        )
+    data = {
+        "topic": "study_design_frq",
+        "frq_kind": "study_design_frq",
+        "scenario_id": scenario["id"],
+        "study_type": scenario["study_type"],
+        "method_keywords": scenario["method_keywords"],
+        "bias_keywords": scenario["bias_keywords"],
+        "can_generalize": scenario["can_generalize"],
+        "can_cause": scenario["can_cause"],
+        "context_keywords": scenario["context_keywords"],
+        "exemplar_text": scenario["exemplar"],
+    }
+    result: Dict[str, Any] = {
+        "type": topic,
+        "title": title,
+        "problem_mode": "full_frq",
+        "prompt": f"<p>{scenario['prompt']}</p>{suffix}",
+        "data": data,
+        "exemplar": {"response": scenario["exemplar"]},
+    }
+    if reading_difficulty == "challenge":
+        result["reading_difficulty"] = "challenge"
+    return result
+
+
+def _generate_probability_frq(topic: str, title: str, reading_difficulty: str) -> Dict[str, Any]:
+    contexts = [
+        ("Commuter Mode & Arrival", "Bus", "Car", "On Time", "Late", "commuters", "arriving on time", "taking the bus"),
+        ("Streaming Plan & Renewal", "Ad-Free", "Basic", "Renewed", "Canceled", "subscribers", "renewing", "having the Ad-Free plan"),
+        ("Study Group & Exam Outcome", "Joined Group", "Studied Alone", "Passed", "Did Not Pass", "students", "passing the exam", "joining a study group"),
+        ("Coffee Preference & Order", "Iced", "Hot", "Dark Roast", "Light Roast", "customers", "ordering dark roast", "ordering an iced drink"),
+    ]
+    ctx_title, row1, row2, col1, col2, units, event_a_desc, event_b_desc = random.choice(contexts)
+    is_independent = random.choice([True, False])
+    if is_independent:
+        c1 = random.randint(12, 28)
+        c2 = random.randint(12, 28)
+        s1 = random.randint(2, 4)
+        s2 = random.randint(2, 4)
+        a, b, c, d = s1 * c1, s1 * c2, s2 * c1, s2 * c2
+    else:
+        while True:
+            b_total = random.randint(60, 110)
+            nb_total = random.randint(60, 110)
+            p1 = random.uniform(0.55, 0.82)
+            p2 = random.uniform(0.20, 0.45)
+            if random.choice([True, False]):
+                p1, p2 = p2, p1
+            a = max(5, round(b_total * p1))
+            b = b_total - a
+            c = max(5, round(nb_total * p2))
+            d = nb_total - c
+            tot = a + b + c + d
+            if abs((a / b_total) - ((a + c) / tot)) >= 0.12:
+                break
+
+    row1_tot = a + b
+    row2_tot = c + d
+    col1_tot = a + c
+    col2_tot = b + d
+    total = row1_tot + row2_tot
+    p_a = col1_tot / total
+    p_b = row1_tot / total
+    p_a_and_b = a / total
+    p_a_given_b = a / row1_tot
+
+    table_html = (
+        '<table class="data-table" style="margin:10px 0;border-collapse:collapse;font-size:0.9rem;">'
+        f"<thead><tr><th>{ctx_title}</th><th>{col1} (A)</th><th>{col2}</th><th>Total</th></tr></thead>"
+        "<tbody>"
+        f"<tr><td><strong>{row1} (B)</strong></td><td>{a}</td><td>{b}</td><td><strong>{row1_tot}</strong></td></tr>"
+        f"<tr><td><strong>{row2}</strong></td><td>{c}</td><td>{d}</td><td><strong>{row2_tot}</strong></td></tr>"
+        f"<tr><td><strong>Total</strong></td><td><strong>{col1_tot}</strong></td><td><strong>{col2_tot}</strong></td><td><strong>{total}</strong></td></tr>"
+        "</tbody></table>"
+    )
+    intro = (
+        f"<p>A random sample of {total} {units} was cross-classified as shown in the table below. "
+        f"Let event <strong>A</strong> be {event_a_desc} and event <strong>B</strong> be {event_b_desc}.</p>"
+        f"{table_html}"
+    )
+    if reading_difficulty == "challenge":
+        suffix = (
+            "<p>Find \\(P(A)\\), \\(P(A \\cap B)\\), and \\(P(A \\mid B)\\) (rounded to three or four decimals), "
+            "justify statistically whether events A and B are independent, and interpret \\(P(A \\mid B)\\) in context.</p>"
+        )
+    else:
+        suffix = (
+            "<p>(a) Compute \\(P(A)\\) and \\(P(A \\cap B)\\).<br>"
+            "(b) Compute \\(P(A \\mid B)\\).<br>"
+            "(c) Are events A and B independent? Justify your answer using probabilities from (a) and (b).<br>"
+            "(d) Interpret \\(P(A \\mid B)\\) in the context of this study.</p>"
+        )
+
+    indep_word = "are independent" if is_independent else "are not independent"
+    cmp_sym = "=" if is_independent else "≠"
+    exemplar = (
+        f"P(A) = {col1_tot}/{total} = {p_a:.4f} and P(A ∩ B) = {a}/{total} = {p_a_and_b:.4f}. "
+        f"P(A | B) = {a}/{row1_tot} = {p_a_given_b:.4f}. "
+        f"Since P(A | B) = {p_a_given_b:.4f} {cmp_sym} {p_a:.4f} = P(A), events A and B {indep_word}. "
+        f"In context, among {units} {event_b_desc}, about {p_a_given_b * 100:.1f}% are {event_a_desc}."
+    )
+    context_keywords = [
+        w.lower()
+        for w in [units, row1, row2, col1, col2, *event_a_desc.split(), *event_b_desc.split()]
+        if len(w) >= 3
+    ]
+    data = {
+        "topic": "probability_frq",
+        "frq_kind": "probability_frq",
+        "total": total,
+        "row1_tot": row1_tot,
+        "col1_tot": col1_tot,
+        "joint_ab": a,
+        "p_a": round(p_a, 6),
+        "p_b": round(p_b, 6),
+        "p_a_and_b": round(p_a_and_b, 6),
+        "p_a_given_b": round(p_a_given_b, 6),
+        "is_independent": is_independent,
+        "context_keywords": list(dict.fromkeys(context_keywords)),
+        "exemplar_text": exemplar,
+    }
+    result: Dict[str, Any] = {
+        "type": topic,
+        "title": title,
+        "problem_mode": "full_frq",
+        "prompt": intro + suffix,
+        "data": data,
+        "exemplar": {"response": exemplar},
+    }
+    if reading_difficulty == "challenge":
+        result["reading_difficulty"] = "challenge"
+    return result
+
+
+def _contains_prob_value(raw_text: str, target: float, tol: float = 0.006) -> bool:
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)", raw_text):
+        num, den = float(m.group(1)), float(m.group(2))
+        if den > 0 and abs((num / den) - target) <= tol:
+            return True
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*%", raw_text):
+        if abs((float(m.group(1)) / 100.0) - target) <= tol:
+            return True
+    for m in re.finditer(r"(?<![\w/.])(?:\d+\.\d+|\.\d+|\d+)(?![\w/.%])", raw_text):
+        try:
+            val = float(m.group(0))
+        except ValueError:
+            continue
+        if abs(val - target) <= tol:
+            return True
+    return False
+
+
+def _evaluate_study_design_frq(payload: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
+    raw_text = str(payload.get("response_text") or "")
+    text = _clean(raw_text)
+    if not text:
+        raise ValueError("Enter a response before submitting.")
+
+    study_type = str(data.get("study_type") or "observational")
+    has_type = (
+        bool(re.search(r"\bobservational\b", text))
+        if study_type == "observational"
+        else bool(re.search(r"\bexperiment(?:al)?\b", text))
+    )
+    has_method = any(_clean(kw) in text for kw in (data.get("method_keywords") or []))
+    if has_type and has_method:
+        design_code, design_fb = "E", "Correctly identified both the study type and sampling/assignment method."
+    elif has_type or has_method:
+        design_code, design_fb = "P", "Identify both the study type (observational study vs. experiment) and the specific design method."
+    else:
+        design_code, design_fb = "I", "State whether this is an observational study or an experiment and name the sampling/assignment design."
+
+    has_bias_kw = any(_clean(kw) in text for kw in (data.get("bias_keywords") or []))
+    has_ctx = any(_clean(kw) in text for kw in (data.get("context_keywords") or []))
+    if has_bias_kw and has_ctx:
+        bias_code, bias_fb = "E", "Clearly addressed bias/control in the context of the study."
+    elif has_bias_kw:
+        bias_code, bias_fb = "P", "Tie your bias or experimental-control point directly to the scenario context."
+    else:
+        bias_code, bias_fb = "I", "Explain the main source of bias or how randomization/blocking controls variability."
+
+    can_gen = bool(data.get("can_generalize"))
+    neg_gen = bool(re.search(
+        r"\b(?:cannot|can't|not(?:\s+\w+){0,2}|no|unlikely\s+to|fail(?:s)?\s+to|unable\s+to)\s+(?:\w+\s+){0,3}(?:generaliz|extend)"
+        r"|\b(?:generaliz\w*|extend\w*)\b(?:\s+\w+){0,3}\s+(?:cannot|can't|not|unable|inappropriate|unreliable|invalid)\b",
+        text,
+    ))
+    pos_gen = bool(re.search(r"\b(?:can|able\s+to|valid(?:ly)?|support(?:s)?|appropriate\s+to)\s+(?:\w+\s+){0,2}(?:generaliz|extend)", text)) and not neg_gen
+    gen_decision_ok = (pos_gen and not neg_gen) if can_gen else neg_gen
+    gen_reason = bool(re.search(r"\brandom\s+samp|\brandomly\s+(?:select|chos)|\bnonresponse|\bvoluntary|\bvolunteer|\bnot\s+(?:a\s+)?random|\bstratified|\bcluster", text))
+    if gen_decision_ok and gen_reason:
+        gen_code, gen_fb = "E", "Correct generalization conclusion supported by the sampling method."
+    elif gen_decision_ok:
+        gen_code, gen_fb = "P", "Justify your generalization statement using random sampling (or lack thereof / nonresponse)."
+    else:
+        gen_code, gen_fb = "I", "State correctly whether results generalize to the population and justify with the sampling method."
+
+    can_cause = bool(data.get("can_cause"))
+    neg_cause = bool(re.search(
+        r"\b(?:cannot|can't|not(?:\s+\w+){0,2}|no|unable\s+to|does\s+not\s+allow|insufficient\s+to)\s+(?:be\s+)?(?:establish|show|prove|conclude|claim|support)?\s*(?:\w+\s+){0,2}(?:caus|cause[- ]and[- ]effect)"
+        r"|\bcause[- ]and[- ]effect\b(?:\s+\w+){0,3}\s+(?:cannot|can't|unable|insufficient|may\s+not|should\s+not|is\s+not|are\s+not)\b"
+        r"|\bno\s+cause[- ]and[- ]effect\b",
+        text,
+    ))
+    pos_cause = bool(re.search(r"\b(?:can|able\s+to|allow(?:s)?|establish(?:es)?|support(?:s)?)\s+(?:\w+\s+){0,2}(?:caus|cause[- ]and[- ]effect)", text)) and not neg_cause
+    cause_decision_ok = (pos_cause and not neg_cause) if can_cause else neg_cause
+    cause_reason = bool(re.search(r"\brandom\s+assign|\brandomly\s+assign|\bno\s+random\s+assign|\bobservational|\bconfound|\bexperiment", text))
+    if cause_decision_ok and cause_reason:
+        cause_code, cause_fb = "E", "Correct cause-and-effect conclusion tied to random assignment."
+    elif cause_decision_ok:
+        cause_code, cause_fb = "P", "Justify your causation conclusion using whether treatments were randomly assigned."
+    else:
+        cause_code, cause_fb = "I", "State correctly whether cause-and-effect can be established and justify with random assignment."
+
+    sections = {
+        "design": _frq_section_result("Study Type & Method", design_code, design_fb),
+        "bias_control": _frq_section_result("Bias / Confounding & Control", bias_code, bias_fb),
+        "generalization": _frq_section_result("Generalization to Population", gen_code, gen_fb),
+        "causation": _frq_section_result("Cause-and-Effect Scope", cause_code, cause_fb),
+    }
+    pts_map = {"E": 1.0, "P": 0.5, "I": 0.0}
+    score = round(sum(pts_map[s["score_code"]] for s in sections.values()) / 4.0, 4)
+    score_code = "E" if score >= 0.875 else ("P" if score >= 0.5 else "I")
+    return {
+        "sections": sections,
+        "score": score,
+        "score_code": score_code,
+        "score_label": _score_label(score_code),
+        "passed": score >= 0.75,
+        "exemplar": {"response": data.get("exemplar_text", "")},
+    }
+
+
+def _evaluate_probability_frq(payload: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
+    raw_text = str(payload.get("response_text") or "")
+    text = _clean(raw_text)
+    if not text:
+        raise ValueError("Enter a response before submitting.")
+
+    p_a = float(data["p_a"])
+    p_a_and_b = float(data["p_a_and_b"])
+    p_a_given_b = float(data["p_a_given_b"])
+    is_indep = bool(data["is_independent"])
+
+    has_pa = _contains_prob_value(raw_text, p_a)
+    has_joint = _contains_prob_value(raw_text, p_a_and_b)
+    if has_pa and has_joint:
+        mj_code, mj_fb = "E", "Both P(A) and P(A ∩ B) are correct."
+    elif has_pa or has_joint:
+        mj_code, mj_fb = "P", "One of P(A) or P(A ∩ B) is missing or inaccurate; check both numerators over the grand total."
+    else:
+        mj_code, mj_fb = "I", "Compute both P(A) = (row/col total) / N and P(A ∩ B) = cell count / N."
+
+    has_cond = _contains_prob_value(raw_text, p_a_given_b)
+    mentions_row_denom = str(data.get("row1_tot", "")) in raw_text or "/" in raw_text
+    if has_cond:
+        cond_code, cond_fb = "E", "Correct conditional probability P(A | B)."
+    elif mentions_row_denom and re.search(r"p\s*\(\s*a\s*\|\s*b\s*\)|given", text):
+        cond_code, cond_fb = "P", "Check the division for P(A | B) = P(A ∩ B) / P(B)."
+    else:
+        cond_code, cond_fb = "I", "Compute P(A | B) using only row B as the denominator."
+
+    says_not_indep = bool(re.search(
+        r"\b(?:not|no|neither|fail(?:s)?\s+to\s+be)\s+(?:\w+\s+)?independent\b|\bdependent\b|\bassociated\b|\brelated\b|\bnot\s+equal\b|!=|≠",
+        text,
+    ))
+    says_indep = bool(re.search(r"\bindependent\b", text)) and not bool(re.search(
+        r"\b(?:not|no|neither|fail(?:s)?\s+to\s+be)\s+(?:\w+\s+)?independent\b",
+        text,
+    ))
+    indep_conclusion_ok = says_indep if is_indep else says_not_indep
+    has_comparison = (has_cond and has_pa) or bool(
+        re.search(r"p\s*\(\s*a\s*\|\s*b\s*\).{0,25}(?:=|!=|≠|not equal|different|equal|same).{0,25}p\s*\(\s*a\s*\)", text)
+    ) or bool(
+        re.search(r"p\s*\(\s*a\s*[∩&n]\s*b\s*\).{0,25}(?:=|!=|≠|not equal|equal).{0,25}p\s*\(\s*a\s*\)", text)
+    )
+    if indep_conclusion_ok and has_comparison:
+        ind_code, ind_fb = "E", "Correct independence conclusion justified with a valid probability comparison."
+    elif indep_conclusion_ok:
+        ind_code, ind_fb = "P", "Explicitly compare P(A | B) with P(A) (or P(A ∩ B) with P(A)·P(B)) numerically."
+    else:
+        ind_code, ind_fb = "I", "State whether A and B are independent and justify by comparing P(A | B) and P(A)."
+
+    has_ctx = any(_clean(kw) in text for kw in (data.get("context_keywords") or []))
+    has_cond_lang = bool(re.search(r"\b(?:given|among|if|of\s+those|knowing|who)\b", text))
+    if has_ctx and has_cond_lang and (has_cond or re.search(r"%|chance|probability|likely", text)):
+        ctx_code, ctx_fb = "E", "Clear contextual interpretation of the conditional probability."
+    elif has_ctx or has_cond_lang:
+        ctx_code, ctx_fb = "P", "Interpret P(A | B) in context by conditioning on group B ('among ...')."
+    else:
+        ctx_code, ctx_fb = "I", "Interpret P(A | B) as a probability of event A among individuals in event B."
+
+    sections = {
+        "marginal_joint": _frq_section_result("Marginal & Joint Probability", mj_code, mj_fb),
+        "conditional": _frq_section_result("Conditional Probability P(A | B)", cond_code, cond_fb),
+        "independence": _frq_section_result("Independence Justification", ind_code, ind_fb),
+        "context": _frq_section_result("Contextual Interpretation", ctx_code, ctx_fb),
+    }
+    pts_map = {"E": 1.0, "P": 0.5, "I": 0.0}
+    score = round(sum(pts_map[s["score_code"]] for s in sections.values()) / 4.0, 4)
+    score_code = "E" if score >= 0.875 else ("P" if score >= 0.5 else "I")
+    return {
+        "sections": sections,
+        "score": score,
+        "score_code": score_code,
+        "score_label": _score_label(score_code),
+        "passed": score >= 0.75,
+        "exemplar": {"response": data.get("exemplar_text", "")},
+    }
 
 
 def _eda_graphs_exemplar(data: Dict[str, Any]) -> str:
@@ -1895,6 +2365,10 @@ def evaluate_full_frq(payload: Dict[str, Any], use_ai_grading: bool = False) -> 
     topic = data.get("topic") or payload.get("topic")
     if topic == "eda_graphs" and data.get("frq_kind") == "eda_graphs":
         return _evaluate_eda_graphs_frq(payload, data)
+    if topic == "study_design_frq" and data.get("frq_kind") == "study_design_frq":
+        return _evaluate_study_design_frq(payload, data)
+    if topic == "probability_frq" and data.get("frq_kind") == "probability_frq":
+        return _evaluate_probability_frq(payload, data)
     if topic not in PARAMETER_SYMBOLS:
         raise ValueError("A supported FRQ problem payload is required.")
     sections = payload.get("sections") if isinstance(payload.get("sections"), dict) else payload

@@ -377,3 +377,172 @@ assert.strictEqual(plainPrevented, false);
     result = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert result.returncode == 0, f"Clipboard test failed:\n{result.stdout}\n{result.stderr}"
 
+
+def test_chi2_and_f_distribution_calculators():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to execute stats_distributions.js")
+
+    import scipy.stats as scipy_stats
+
+    client = TestClient(main.app)
+    stats_tool_html = client.get("/stats-tool").text
+    assert 'value="chi2"' in stats_tool_html
+    assert 'value="f"' in stats_tool_html
+    assert 'value="anova_one_way"' in stats_tool_html
+
+    js_source = client.get("/static/stats_distributions.js").text
+    expected = {
+        "chi2_right": round(float(1 - scipy_stats.chi2.cdf(9.488, 4)), 4),
+        "chi2_left": round(float(scipy_stats.chi2.cdf(9.488, 4)), 4),
+        "chi2_between": round(float(scipy_stats.chi2.cdf(9.488, 4) - scipy_stats.chi2.cdf(1.0, 4)), 4),
+        "chi2_inv_right": float(scipy_stats.chi2.ppf(0.95, 4)),
+        "chi2_inv_left": float(scipy_stats.chi2.ppf(0.05, 4)),
+        "f_right": round(float(1 - scipy_stats.f.cdf(3.0984, 3, 20)), 4),
+        "f_left": round(float(scipy_stats.f.cdf(3.0984, 3, 20)), 4),
+        "f_between": round(float(scipy_stats.f.cdf(3.0984, 3, 20) - scipy_stats.f.cdf(0.5, 3, 20)), 4),
+        "f_inv_right": float(scipy_stats.f.ppf(0.95, 3, 20)),
+        "f_inv_left": float(scipy_stats.f.ppf(0.05, 3, 20)),
+    }
+
+    import json
+    script = f"""
+const assert = require('assert');
+const fs = require('fs');
+const expected = {json.dumps(expected)};
+
+class Element {{
+    constructor(tag) {{
+        this.tag = tag;
+        this.id = '';
+        this.className = '';
+        this.type = '';
+        this.inputMode = '';
+        this.value = '';
+        this.placeholder = '';
+        this.title = '';
+        this.hidden = false;
+        this.selected = false;
+        this.textContent = '';
+        this.children = [];
+        this.attributes = {{}};
+        this.listeners = {{}};
+    }}
+    setAttribute(name, value) {{ this.attributes[name] = String(value); }}
+    getAttribute(name) {{ return this.attributes[name] ?? null; }}
+    appendChild(child) {{ this.children.push(child); return child; }}
+    append(...children) {{ children.forEach(child => this.appendChild(child)); }}
+    replaceChildren(...children) {{ this.children = []; children.forEach(child => this.appendChild(child)); }}
+    addEventListener(name, fn) {{ (this.listeners[name] ||= []).push(fn); }}
+    dispatch(name) {{ (this.listeners[name] || []).forEach(fn => fn()); }}
+    find(predicate) {{
+        if (predicate(this)) return this;
+        for (const child of this.children) {{
+            const match = child.find(predicate);
+            if (match) return match;
+        }}
+        return null;
+    }}
+}}
+
+const root = new Element('div');
+const byId = new Map();
+function register(id, tag = 'div') {{
+    const el = new Element(tag);
+    el.id = id;
+    byId.set(id, el);
+    root.appendChild(el);
+    return el;
+}}
+
+const kindSelect = register('dist-kind', 'select');
+kindSelect.value = 'chi2';
+register('dist-inputs', 'div');
+register('dist-curve-wrap', 'div');
+register('dist-curve', 'svg');
+const errorEl = register('dist-error', 'div');
+const resultsEl = register('dist-results', 'div');
+
+const docListeners = {{}};
+global.document = {{
+    getElementById(id) {{ return byId.get(id) || root.find(el => el.id === id); }},
+    createElement(tag) {{ return new Element(tag); }},
+    createElementNS(_, tag) {{ return new Element(tag); }},
+    addEventListener(name, fn) {{ (docListeners[name] ||= []).push(fn); }},
+}};
+
+eval(fs.readFileSync(0, 'utf8'));
+(docListeners.DOMContentLoaded || []).forEach(fn => fn());
+
+const getCards = () => resultsEl.children.map(c => [c.children[0].textContent, c.children[1].textContent]);
+const findCard = prefix => getCards().find(([label]) => label.startsWith(prefix));
+
+// --- Chi-square CDF (default df=4, x=9.488, right tail) ---
+assert.equal(errorEl.textContent, '');
+assert.equal(Number(findCard('P(χ² ≥ 9.488')[1]).toFixed(4), expected.chi2_right.toFixed(4));
+assert.equal(Number(findCard('μ = df')[1]), 4);
+
+const chi2Tail = global.document.getElementById('dist-chi2-tail');
+chi2Tail.value = 'left';
+chi2Tail.dispatch('change');
+assert.equal(Number(findCard('P(χ² ≤ 9.488')[1]).toFixed(4), expected.chi2_left.toFixed(4));
+
+global.document.getElementById('dist-chi2-tail').value = 'between';
+global.document.getElementById('dist-chi2-tail').dispatch('change');
+assert.equal(Number(findCard('P(1 ≤ χ² ≤ 9.488')[1]).toFixed(4), expected.chi2_between.toFixed(4));
+
+// Chi-square inverse (right tail 0.05, df=4)
+const chi2Op = global.document.getElementById('dist-chi2-operation');
+chi2Op.value = 'inv';
+chi2Op.dispatch('change');
+const chi2InvRight = Number(findCard('χ²*')[1]);
+assert(Math.abs(chi2InvRight - expected.chi2_inv_right) < 0.002, `chi2 inv right got ${{chi2InvRight}} vs ${{expected.chi2_inv_right}}`);
+
+const chi2InvTail = global.document.getElementById('dist-chi2-inv-tail');
+chi2InvTail.value = 'left';
+chi2InvTail.dispatch('change');
+const chi2InvLeft = Number(findCard('χ²*')[1]);
+assert(Math.abs(chi2InvLeft - expected.chi2_inv_left) < 0.002, `chi2 inv left got ${{chi2InvLeft}} vs ${{expected.chi2_inv_left}}`);
+
+// --- F distribution CDF ---
+kindSelect.value = 'f';
+kindSelect.dispatch('change');
+assert.equal(errorEl.textContent, '');
+global.document.getElementById('dist-f-df1').value = '3';
+global.document.getElementById('dist-f-df2').value = '20';
+global.document.getElementById('dist-f-x').value = '3.0984';
+global.document.getElementById('dist-f-x').dispatch('input');
+assert.equal(Number(findCard('P(F ≥ 3.0984')[1]).toFixed(4), expected.f_right.toFixed(4));
+
+global.document.getElementById('dist-f-tail').value = 'left';
+global.document.getElementById('dist-f-tail').dispatch('change');
+assert.equal(Number(findCard('P(F ≤ 3.0984')[1]).toFixed(4), expected.f_left.toFixed(4));
+
+global.document.getElementById('dist-f-tail').value = 'between';
+global.document.getElementById('dist-f-tail').dispatch('change');
+global.document.getElementById('dist-f-lower').value = '0.5';
+global.document.getElementById('dist-f-upper').value = '3.0984';
+global.document.getElementById('dist-f-upper').dispatch('input');
+assert.equal(Number(findCard('P(0.5 ≤ F ≤ 3.0984')[1]).toFixed(4), expected.f_between.toFixed(4));
+
+// F inverse (right tail 0.05, df1=3, df2=20)
+global.document.getElementById('dist-f-operation').value = 'inv';
+global.document.getElementById('dist-f-operation').dispatch('change');
+global.document.getElementById('dist-f-area').value = '0.05';
+global.document.getElementById('dist-f-area').dispatch('input');
+const fInvRight = Number(findCard('F*')[1]);
+assert(Math.abs(fInvRight - expected.f_inv_right) < 0.002, `f inv right got ${{fInvRight}} vs ${{expected.f_inv_right}}`);
+
+global.document.getElementById('dist-f-inv-tail').value = 'left';
+global.document.getElementById('dist-f-inv-tail').dispatch('change');
+const fInvLeft = Number(findCard('F*')[1]);
+assert(Math.abs(fInvLeft - expected.f_inv_left) < 0.002, `f inv left got ${{fInvLeft}} vs ${{expected.f_inv_left}}`);
+"""
+    result = subprocess.run(
+        [node, "-e", script],
+        input=js_source,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"chi2/F test failed:\n{result.stdout}\n{result.stderr}"

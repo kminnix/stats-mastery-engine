@@ -746,8 +746,8 @@ def generate_two_sample_prop_z_interval():
         "parameter_description": scenario["parameter"],
         "context_keywords": scenario["keywords"],
         "prompt": (
-            f"In independent random samples, {x1} of {n1} from {scenario['group1']} and "
-            f"{x2} of {n2} from {scenario['group2']} {scenario['success']}. Construct a "
+            f"In independent random samples, {x1} of {n1} {scenario['group1']} and "
+            f"{x2} of {n2} {scenario['group2']} {scenario['success']}. Construct a "
             f"<strong>{conf_level}%</strong> confidence interval for \\(p_1 - p_2\\), "
             f"{scenario['parameter']}. Round the point estimate, margin of error, and bounds to four decimals."
         ),

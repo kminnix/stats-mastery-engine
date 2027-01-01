@@ -1,13 +1,26 @@
+"""Seeded statistical realism and rendering-hygiene regression tests for core generators."""
+
+from __future__ import annotations
+
+import math
 import random
 import re
+from typing import Any, Dict, List
+
+import pytest
 
 from app.engine.chi_square import (
+    generate_chi_problem,
     generate_chi_square_gof,
     generate_chi_square_homogeneity,
     generate_chi_square_independence,
 )
-from app.engine.confidence_intervals import generate_proportion_z_interval
+from app.engine.confidence_intervals import (
+    generate_ci_problem,
+    generate_proportion_z_interval,
+)
 from app.engine.hypothesis_testing import (
+    generate_ht_problem,
     generate_matched_pairs_t_test,
     generate_one_sample_mean_t_test,
     generate_one_sample_prop_z_test,
@@ -16,11 +29,182 @@ from app.engine.hypothesis_testing import (
 )
 from app.engine.linear_regression import (
     _influence_scatter_svg,
+    _slope_table,
     generate_lsrl_equation_problem,
     generate_prediction_residual_problem,
     generate_reg_corr_estimate_problem,
+    generate_regression_problem,
     generate_slope_significance_test,
 )
+from app.engine.reading_difficulty import _join_english_list
+from app.engine.seeded_rng import seeded_generation
+
+DIFFICULTIES = ("standard", "advanced", "challenge")
+CI_TOPICS = ("mean_t", "prop_z", "mean_t_2samp", "prop_z_2samp", "matched_pairs_t")
+HT_TOPICS = ("ht_prop_z", "ht_mean_t", "ht_mean_t_2samp", "ht_prop_z_2samp", "ht_matched_pairs_t")
+CHI_TOPICS = ("chi_gof", "chi_independence", "chi_homogeneity")
+REG_TOPICS = ("reg_comp_output", "reg_raw_data", "reg_slope_ci", "reg_slope_test")
+
+_BAD_TOKEN_RE = re.compile(r"\b(?:None|NaN|nan|inf|-inf)\b")
+_VAGUE_RANDOM_RE = re.compile(r"\brandom\s+(?:has|have)\b", re.IGNORECASE)
+_OF_N_FROM_RE = re.compile(r"\bof\s+\d+\s+from\s+(?!(?:a|the)\s+population\b)", re.IGNORECASE)
+_SVG_TAG_RE = re.compile(r"<svg\b[^>]*viewBox=[\"']([^\"']+)[\"'][^>]*>(.*?)</svg>", re.DOTALL | re.IGNORECASE)
+_CIRCLE_RE = re.compile(r"<circle\b([^>]*)>", re.IGNORECASE)
+_ATTR_RE = re.compile(r"\b(cx|cy|r)=[\"']([-+]?\d*\.?\d+)[\"']")
+
+
+def _collect_steps(problem: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [s for s in (problem.get("steps") or []) if isinstance(s, dict)]
+
+
+def _check_common_hygiene(problem: Dict[str, Any], label: str) -> None:
+    prompt = str(problem.get("prompt") or "")
+    solution = str(problem.get("solution") or "")
+    combined = f"{prompt}\n{solution}"
+
+    assert not _BAD_TOKEN_RE.search(combined), f"{label}: found bad numeric/null token in {combined!r}"
+    assert not _VAGUE_RANDOM_RE.search(prompt), f"{label}: vague 'random has/have' in {prompt!r}"
+    assert not _OF_N_FROM_RE.search(prompt), f"{label}: awkward 'of <n> from' wording in {prompt!r}"
+
+    # Check balanced inline LaTeX delimiters
+    assert prompt.count(r"\(") == prompt.count(r"\)"), f"{label}: unbalanced \\( \\) in prompt"
+    assert solution.count(r"\(") == solution.count(r"\)"), f"{label}: unbalanced \\( \\) in solution"
+
+    # Check p-value metadata bounds when present
+    meta = problem.get("metadata") or {}
+    for p_key in ("p_value", "pvalue", "slope_p"):
+        if p_key in meta and meta[p_key] is not None:
+            pv = float(meta[p_key])
+            assert math.isfinite(pv) and 0.0 <= pv <= 1.0, f"{label}: invalid {p_key}={pv}"
+
+    # Check steps: finite expected values and no duplicate dropdown options
+    for step in _collect_steps(problem):
+        expected = step.get("expected")
+        if isinstance(expected, list):
+            for val in expected:
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    assert math.isfinite(float(val)), f"{label}: non-finite expected value {val}"
+        options = step.get("options")
+        if isinstance(options, list) and options:
+            opt_vals = [str(o.get("value") if isinstance(o, dict) else o) for o in options]
+            assert len(opt_vals) == len(set(opt_vals)), f"{label}: duplicate dropdown options {opt_vals}"
+        for comp in step.get("components") or []:
+            if isinstance(comp, dict) and isinstance(comp.get("options"), list) and comp["options"]:
+                c_vals = [str(o.get("value") if isinstance(o, dict) else o) for o in comp["options"]]
+                assert len(c_vals) == len(set(c_vals)), f"{label}: duplicate cloze options {c_vals}"
+
+    # Check SVG circle coordinates stay within viewBox
+    for vb_match in _SVG_TAG_RE.finditer(combined):
+        vb_parts = [float(x) for x in vb_match.group(1).replace(",", " ").split()]
+        if len(vb_parts) != 4:
+            continue
+        vb_x, vb_y, vb_w, vb_h = vb_parts
+        svg_inner = vb_match.group(2)
+        for c_match in _CIRCLE_RE.finditer(svg_inner):
+            attrs = {k: float(v) for k, v in _ATTR_RE.findall(c_match.group(1))}
+            if "cx" in attrs and "cy" in attrs:
+                assert vb_x - 2 <= attrs["cx"] <= vb_x + vb_w + 2, f"{label}: circle cx out of bounds: {attrs}"
+                assert vb_y - 2 <= attrs["cy"] <= vb_y + vb_h + 2, f"{label}: circle cy out of bounds: {attrs}"
+
+
+def test_join_english_list_helper():
+    assert _join_english_list([]) == ""
+    assert _join_english_list(["1,200"]) == "1,200"
+    assert _join_english_list(["1,740", "1,660"]) == "1,740 and 1,660"
+    assert _join_english_list(["1,000", "2,000", "3,000"]) == "1,000, 2,000, and 3,000"
+
+
+def test_slope_table_vehicle_price_unit_label():
+    tbl = _slope_table("vehicle mileage", "vehicle price", [10.0, 20.0], [45.0, 38.0])
+    assert tbl["headers"] == ["Vehicle mileage (1,000 miles)", "Vehicle price (thousands of dollars)"]
+
+
+@pytest.mark.parametrize("topic", CI_TOPICS)
+@pytest.mark.parametrize("difficulty", DIFFICULTIES)
+def test_confidence_intervals_realism(topic: str, difficulty: str):
+    for seed in range(2000, 2008):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+            prob = generate_ci_problem(topic, reading_difficulty=difficulty)
+        _check_common_hygiene(prob, f"CI:{topic}:{difficulty}:{seed}")
+        prompt = str(prob.get("prompt") or "")
+        if topic == "prop_z_2samp":
+            assert "<strong>" in prompt and "  <strong>" not in prompt and "</strong>  " not in prompt
+        if topic in ("mean_t_2samp", "prop_z_2samp") and difficulty in ("advanced", "challenge"):
+            if "respective source populations contain" in prompt:
+                assert " and " in prompt
+
+
+@pytest.mark.parametrize("topic", HT_TOPICS)
+@pytest.mark.parametrize("difficulty", DIFFICULTIES)
+def test_hypothesis_testing_realism(topic: str, difficulty: str):
+    for seed in range(3000, 3008):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+            prob = generate_ht_problem(topic, reading_difficulty=difficulty)
+        _check_common_hygiene(prob, f"HT:{topic}:{difficulty}:{seed}")
+
+
+@pytest.mark.parametrize("topic", CHI_TOPICS)
+@pytest.mark.parametrize("difficulty", DIFFICULTIES)
+def test_chi_square_realism(topic: str, difficulty: str):
+    for seed in range(4000, 4008):
+        with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+            prob = generate_chi_problem(topic, reading_difficulty=difficulty)
+        _check_common_hygiene(prob, f"CHI:{topic}:{difficulty}:{seed}")
+        prompt = str(prob.get("prompt") or "")
+        if "respective group populations contain" in prompt:
+            assert " and " in prompt
+
+
+@pytest.mark.parametrize("difficulty", DIFFICULTIES)
+def test_linear_regression_signs_and_bounds(difficulty: str):
+    expected_sign_by_key = {
+        "practice hours": 1,
+        "study time": 1,
+        "vehicle age": -1,
+        "car weight": -1,
+        "temperature": 1,
+        "work experience": 1,
+        "years of experience": 1,
+    }
+    for topic in REG_TOPICS:
+        for seed in range(5000, 5025):
+            with seeded_generation("same_prompt_same_numbers", prompt_seed=seed, number_seed=seed):
+                prob = generate_regression_problem(topic, notation="ab", reading_difficulty=difficulty)
+            _check_common_hygiene(prob, f"REG:{topic}:{difficulty}:{seed}")
+            prompt_and_sol = f"{prob.get('prompt') or ''} {prob.get('solution') or ''}".lower()
+
+            if topic == "reg_comp_output":
+                m = re.search(r"<td>(weekly practice hours|vehicle age \(years\)|daily temperature \(°c\)|work experience \(years\))</td><td>([-+]?\d+\.\d+)</td>", prompt_and_sol)
+                assert m is not None, f"Missing predictor row in {topic}:{seed}"
+                pred, coef = m.group(1), float(m.group(2))
+                for key, expected_sign in expected_sign_by_key.items():
+                    if key in pred:
+                        assert (coef > 0) == (expected_sign > 0), f"{topic}:{seed}: unrealistic slope {coef} for {pred}"
+
+            elif topic == "reg_raw_data":
+                m_slope = re.search(r"b=r\\frac\{s_y\}\{s_x\}=([-+]?\d+\.\d+)", str(prob.get("solution") or ""))
+                assert m_slope is not None, f"Missing slope in raw data solution {seed}"
+                slope = float(m_slope.group(1))
+                for key, expected_sign in expected_sign_by_key.items():
+                    if key in prompt_and_sol:
+                        assert (slope > 0) == (expected_sign > 0), f"{topic}:{seed}: unrealistic slope {slope} for {key}"
+                        break
+                if "fuel economy (mpg)" in prompt_and_sol:
+                    vals = [
+                        float(v)
+                        for v in re.findall(r"<tr><td>[-+]?\d+(?:\.\d+)?</td><td>([-+]?\d+(?:\.\d+)?)</td></tr>", str(prob.get("prompt") or ""))
+                    ]
+                    assert vals, f"Expected mpg table rows in {seed}"
+                    assert all(10.0 <= v <= 55.0 for v in vals), f"Unrealistic mpg values {vals} in {seed}"
+
+            elif topic == "reg_slope_ci":
+                m_b = re.search(r"\bb=([-+]?\d+\.\d+)\b", str(prob.get("solution") or ""))
+                if m_b:
+                    slope = float(m_b.group(1))
+                    for key, expected_sign in expected_sign_by_key.items():
+                        if key in prompt_and_sol:
+                            assert (slope > 0) == (expected_sign > 0), f"{topic}:{seed}: unrealistic slope CI b={slope} for {key}"
+                            break
 
 
 def _extract_decision(problem):

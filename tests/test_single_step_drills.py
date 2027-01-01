@@ -517,7 +517,7 @@ class SingleStepDrillTests(unittest.TestCase):
             self.assertAlmostEqual(minimum_count(ci, 0), min(x, n - x))
             ci = generate_ci_problem("prop_z_2samp")
             x1, n1, x2, n2 = map(int, re.search(
-                r"samples, (\d+) of (\d+) from .*? and (\d+) of (\d+) from ", ci["prompt"]
+                r"samples, (\d+) of (\d+) (?:from )?.*? and (\d+) of (\d+) ", ci["prompt"]
             ).groups())
             self.assertAlmostEqual(minimum_count(ci, 0), min(x1, n1 - x1, x2, n2 - x2))
             test = generate_ht_problem("ht_prop_z")

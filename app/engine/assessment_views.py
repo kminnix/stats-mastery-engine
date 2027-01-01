@@ -93,6 +93,8 @@ def build_student_submission_review(
         resp = resp_by_q.get(q_num)
 
         if snap is not None:
+            frq_eval = snap.get("frq_evaluation") if isinstance(snap.get("frq_evaluation"), dict) else {}
+            is_override = bool(snap.get("teacher_override") or (bd or {}).get("teacher_override_score") is not None or (bd or {}).get("teacher_override_full_credit"))
             entry: Dict[str, Any] = {
                 "q_num": q_num,
                 "has_snapshot": True,
@@ -109,6 +111,8 @@ def build_student_submission_review(
                 "frq_response_text": snap.get("frq_response_text") or "",
                 "frq_evaluation": snap.get("frq_evaluation"),
                 "teacher_override": bool(snap.get("teacher_override")),
+                "teacher_comment": str(snap.get("teacher_comment") or (bd or {}).get("teacher_comment") or "").strip(),
+                "pending_teacher_grade": bool(frq_eval.get("pending_teacher_grade")) and not is_override,
                 "steps": snap.get("steps") if isinstance(snap.get("steps"), list) else [],
             }
         else:
@@ -149,6 +153,8 @@ def build_student_submission_review(
                 "frq_response_text": "",
                 "frq_evaluation": None,
                 "teacher_override": False,
+                "teacher_comment": str((bd or {}).get("teacher_comment") or (resp or {}).get("teacher_comment") or "").strip(),
+                "pending_teacher_grade": False,
                 "steps": steps_fb,
             }
 

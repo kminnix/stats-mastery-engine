@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import base64
+import binascii
 import html
 import math
 import re
@@ -16,11 +18,14 @@ random = make_module_rng()
 
 CUSTOM_TOPIC_PREFIX = "custom_"
 VALID_CUSTOM_QUESTION_TYPES = ("numeric", "multiple_choice", "multi_step", "free_response")
+VALID_CHART_TYPES = ("boxplot", "histogram", "dotplot", "scatterplot")
+MAX_IMAGE_BYTES = 450_000
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,80}$")
 _VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,19}$")
 _TEMPLATE_EXPR_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _BOLD_RE = re.compile(r"\*\*([^*\n]+?)\*\*")
+_IMAGE_DATA_URL_RE = re.compile(r"^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
 
 def _safe_round(value: float, ndigits: Optional[float] = None) -> float:
     if ndigits is None:
@@ -390,6 +395,248 @@ def _normalize_short_text_expected(raw_expected: Any, context: str = "Short text
     return items
 
 
+def _normalize_image(raw_image: Any) -> Optional[Dict[str, str]]:
+    if raw_image in (None, "", False):
+        return None
+    if not isinstance(raw_image, dict):
+        raise ValueError("Image must be an object with data_url and optional alt text.")
+    data_url = str(raw_image.get("data_url") or "").strip()
+    if not data_url:
+        return None
+    match = _IMAGE_DATA_URL_RE.fullmatch(data_url)
+    if not match:
+        raise ValueError("Image must be a base64-encoded PNG, JPEG, or WebP data URL.")
+    fmt = match.group(1).lower()
+    raw_b64 = re.sub(r"\s+", "", match.group(2))
+    try:
+        decoded = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("Image base64 data is invalid.") from exc
+    if not decoded:
+        raise ValueError("Image data cannot be empty.")
+    if len(decoded) > MAX_IMAGE_BYTES:
+        raise ValueError(
+            f"Image is too large ({len(decoded) // 1024} KB). Maximum size is {MAX_IMAGE_BYTES // 1000} KB after compression."
+        )
+    alt = str(raw_image.get("alt") or "").strip()[:200]
+    return {"data_url": f"data:image/{fmt};base64,{raw_b64}", "alt": alt}
+
+
+def _normalize_chart_spec(raw_spec: Any) -> Optional[Dict[str, Any]]:
+    if raw_spec in (None, "", False):
+        return None
+    if not isinstance(raw_spec, dict):
+        raise ValueError("Chart specification must be an object.")
+    chart_type = str(raw_spec.get("chart_type") or "").strip().lower()
+    if not chart_type:
+        return None
+    if chart_type not in VALID_CHART_TYPES:
+        raise ValueError(f"Chart type must be one of: {', '.join(VALID_CHART_TYPES)}.")
+    title = str(raw_spec.get("title") or "").strip()[:120]
+    x_label = str(raw_spec.get("x_label") or "").strip()[:80]
+    y_label = str(raw_spec.get("y_label") or "").strip()[:80]
+
+    if chart_type == "scatterplot":
+        raw_pts = raw_spec.get("points")
+        if raw_pts is None:
+            raw_pts = raw_spec.get("values")
+        if not isinstance(raw_pts, list) or not (3 <= len(raw_pts) <= 100):
+            raise ValueError("Scatterplot requires between 3 and 100 (x, y) coordinate pairs.")
+        points: List[List[float]] = []
+        for idx, pt in enumerate(raw_pts):
+            if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                raise ValueError(f"Scatterplot point {idx + 1} must have [x, y] values.")
+            try:
+                xv = float(pt[0])
+                yv = float(pt[1])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Scatterplot point {idx + 1} must be numeric.") from exc
+            if isinstance(pt[0], bool) or isinstance(pt[1], bool) or not (math.isfinite(xv) and math.isfinite(yv)):
+                raise ValueError(f"Scatterplot point {idx + 1} must contain finite numbers.")
+            points.append([xv, yv])
+        return {
+            "chart_type": "scatterplot",
+            "title": title,
+            "x_label": x_label,
+            "y_label": y_label,
+            "points": points,
+        }
+
+    raw_vals = raw_spec.get("values")
+    if not isinstance(raw_vals, list) or not (3 <= len(raw_vals) <= 100):
+        raise ValueError(f"{chart_type.title()} requires between 3 and 100 numeric values.")
+    values: List[float] = []
+    for idx, v in enumerate(raw_vals):
+        if isinstance(v, bool):
+            raise ValueError(f"Chart value {idx + 1} must be numeric.")
+        try:
+            fv = float(v)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Chart value {idx + 1} must be numeric.") from exc
+        if not math.isfinite(fv):
+            raise ValueError(f"Chart value {idx + 1} must be finite.")
+        values.append(fv)
+    return {
+        "chart_type": chart_type,
+        "title": title,
+        "x_label": x_label,
+        "y_label": y_label,
+        "values": values,
+    }
+
+
+def _quantile(sorted_vals: List[float], q: float) -> float:
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    pos = (len(sorted_vals) - 1) * q
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return sorted_vals[lo]
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo)
+
+
+def _fmt_tick(val: float) -> str:
+    if abs(val - round(val)) < 1e-9:
+        return str(int(round(val)))
+    return f"{val:.2f}".rstrip("0").rstrip(".")
+
+
+def _render_custom_chart_svg(chart_spec: Dict[str, Any]) -> str:
+    w, h = 520, 260
+    ml, mr, mt, mb = 58, 24, 34, 46
+    pw = w - ml - mr
+    ph = h - mt - mb
+    ctype = str(chart_spec.get("chart_type") or "")
+    title = html.escape(str(chart_spec.get("title") or ""))
+    x_label = html.escape(str(chart_spec.get("x_label") or ""))
+    y_label = html.escape(str(chart_spec.get("y_label") or ""))
+    aria_label = html.escape(
+        f"{ctype.title()} chart" + (f": {chart_spec.get('title')}" if chart_spec.get("title") else "")
+    )
+    parts: List[str] = [
+        f'<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="{aria_label}" '
+        f'style="max-width:100%;height:auto;display:block;background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;font-family:system-ui,-apple-system,sans-serif;">'
+    ]
+    if title:
+        parts.append(
+            f'<text x="{w / 2:.1f}" y="20" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">{title}</text>'
+        )
+
+    if ctype == "scatterplot":
+        pts = chart_spec.get("points") or []
+        xs = [float(p[0]) for p in pts]
+        ys = [float(p[1]) for p in pts]
+        x_min, x_max = min(xs), max(xs)
+        y_min, y_max = min(ys), max(ys)
+        x_span = x_max - x_min if x_max > x_min else 2.0
+        y_span = y_max - y_min if y_max > y_min else 2.0
+        x_lo, x_hi = x_min - 0.08 * x_span, x_max + 0.08 * x_span
+        y_lo, y_hi = y_min - 0.08 * y_span, y_max + 0.08 * y_span
+
+        def sx(val: float) -> float:
+            return ml + ((val - x_lo) / (x_hi - x_lo)) * pw
+
+        def sy(val: float) -> float:
+            return mt + ph - ((val - y_lo) / (y_hi - y_lo)) * ph
+
+        # Axes
+        parts.append(f'<line x1="{ml}" y1="{mt + ph}" x2="{ml + pw}" y2="{mt + ph}" stroke="#334155" stroke-width="1.5"/>')
+        parts.append(f'<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{mt + ph}" stroke="#334155" stroke-width="1.5"/>')
+        for i in range(5):
+            xv = x_lo + (x_hi - x_lo) * (i / 4.0)
+            yv = y_lo + (y_hi - y_lo) * (i / 4.0)
+            xp, yp = sx(xv), sy(yv)
+            parts.append(f'<line x1="{xp:.1f}" y1="{mt + ph}" x2="{xp:.1f}" y2="{mt + ph + 5}" stroke="#334155"/>')
+            parts.append(f'<text x="{xp:.1f}" y="{mt + ph + 18}" text-anchor="middle" font-size="10.5" fill="#475569">{_fmt_tick(xv)}</text>')
+            parts.append(f'<line x1="{ml - 5}" y1="{yp:.1f}" x2="{ml}" y2="{yp:.1f}" stroke="#334155"/>')
+            parts.append(f'<text x="{ml - 8}" y="{yp + 3.5:.1f}" text-anchor="end" font-size="10.5" fill="#475569">{_fmt_tick(yv)}</text>')
+        for xv, yv in pts:
+            parts.append(f'<circle cx="{sx(float(xv)):.1f}" cy="{sy(float(yv)):.1f}" r="4.5" fill="#2563eb" fill-opacity="0.85" stroke="#1e40af" stroke-width="1"/>')
+        if x_label:
+            parts.append(f'<text x="{ml + pw / 2:.1f}" y="{h - 8}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">{x_label}</text>')
+        if y_label:
+            parts.append(f'<text transform="rotate(-90 16 {mt + ph / 2:.1f})" x="16" y="{mt + ph / 2:.1f}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">{y_label}</text>')
+    else:
+        vals = sorted(float(v) for v in (chart_spec.get("values") or []))
+        v_min, v_max = vals[0], vals[-1]
+        span = v_max - v_min if v_max > v_min else 2.0
+        lo = v_min - 0.08 * span
+        hi = v_max + 0.08 * span
+
+        def sx(val: float) -> float:
+            return ml + ((val - lo) / (hi - lo)) * pw
+
+        parts.append(f'<line x1="{ml}" y1="{mt + ph}" x2="{ml + pw}" y2="{mt + ph}" stroke="#334155" stroke-width="1.5"/>')
+        for i in range(6):
+            tv = lo + (hi - lo) * (i / 5.0)
+            xp = sx(tv)
+            parts.append(f'<line x1="{xp:.1f}" y1="{mt + ph}" x2="{xp:.1f}" y2="{mt + ph + 5}" stroke="#334155"/>')
+            parts.append(f'<text x="{xp:.1f}" y="{mt + ph + 18}" text-anchor="middle" font-size="10.5" fill="#475569">{_fmt_tick(tv)}</text>')
+
+        if ctype == "boxplot":
+            q1 = _quantile(vals, 0.25)
+            med = _quantile(vals, 0.5)
+            q3 = _quantile(vals, 0.75)
+            cy = mt + ph * 0.48
+            bh = 56.0
+            parts.append(f'<line x1="{sx(v_min):.1f}" y1="{cy:.1f}" x2="{sx(q1):.1f}" y2="{cy:.1f}" stroke="#1e293b" stroke-width="2"/>')
+            parts.append(f'<line x1="{sx(q3):.1f}" y1="{cy:.1f}" x2="{sx(v_max):.1f}" y2="{cy:.1f}" stroke="#1e293b" stroke-width="2"/>')
+            parts.append(f'<line x1="{sx(v_min):.1f}" y1="{cy - 14:.1f}" x2="{sx(v_min):.1f}" y2="{cy + 14:.1f}" stroke="#1e293b" stroke-width="2"/>')
+            parts.append(f'<line x1="{sx(v_max):.1f}" y1="{cy - 14:.1f}" x2="{sx(v_max):.1f}" y2="{cy + 14:.1f}" stroke="#1e293b" stroke-width="2"/>')
+            bx = sx(q1)
+            bw = max(2.0, sx(q3) - bx)
+            parts.append(f'<rect x="{bx:.1f}" y="{cy - bh / 2:.1f}" width="{bw:.1f}" height="{bh:.1f}" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2" rx="3"/>')
+            parts.append(f'<line x1="{sx(med):.1f}" y1="{cy - bh / 2:.1f}" x2="{sx(med):.1f}" y2="{cy + bh / 2:.1f}" stroke="#1e3a8a" stroke-width="2.5"/>')
+            for lbl, val_x in (("Min", v_min), ("Q1", q1), ("Med", med), ("Q3", q3), ("Max", v_max)):
+                parts.append(f'<text x="{sx(val_x):.1f}" y="{cy - bh / 2 - 8:.1f}" text-anchor="middle" font-size="9.5" fill="#475569">{lbl}</text>')
+        elif ctype == "histogram":
+            bins = max(4, min(10, int(round(math.sqrt(len(vals)))) or 4))
+            b_lo = v_min
+            b_hi = v_max if v_max > v_min else v_min + 1.0
+            b_w = (b_hi - b_lo) / bins
+            counts = [0] * bins
+            for v in vals:
+                b_idx = min(bins - 1, max(0, int((v - b_lo) / b_w)))
+                counts[b_idx] += 1
+            max_c = max(counts) or 1
+            parts.append(f'<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{mt + ph}" stroke="#334155" stroke-width="1.5"/>')
+            for c_tick in sorted({0, max(1, max_c // 2), max_c}):
+                yp = mt + ph - (c_tick / max_c) * ph
+                parts.append(f'<line x1="{ml - 5}" y1="{yp:.1f}" x2="{ml}" y2="{yp:.1f}" stroke="#334155"/>')
+                parts.append(f'<text x="{ml - 8}" y="{yp + 3.5:.1f}" text-anchor="end" font-size="10.5" fill="#475569">{c_tick}</text>')
+            for b_idx, cnt in enumerate(counts):
+                x0 = sx(b_lo + b_idx * b_w)
+                x1 = sx(b_lo + (b_idx + 1) * b_w)
+                bar_h = (cnt / max_c) * ph
+                parts.append(
+                    f'<rect x="{x0:.1f}" y="{mt + ph - bar_h:.1f}" width="{max(1.0, x1 - x0 - 1):.1f}" height="{bar_h:.1f}" fill="#3b82f6" fill-opacity="0.82" stroke="#1e40af" stroke-width="1"/>'
+                )
+            y_lbl_txt = y_label or "Frequency"
+            parts.append(f'<text transform="rotate(-90 16 {mt + ph / 2:.1f})" x="16" y="{mt + ph / 2:.1f}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">{y_lbl_txt}</text>')
+        elif ctype == "dotplot":
+            # Bucket nearly-equal values into 28 visual columns so dots never overflow viewBox
+            bucket_w = (hi - lo) / 28.0
+            stacks: Dict[int, List[float]] = {}
+            for v in vals:
+                b = min(27, max(0, int((v - lo) / bucket_w)))
+                stacks.setdefault(b, []).append(v)
+            max_stack = max((len(s) for s in stacks.values()), default=1)
+            dot_step = min(13.0, max(5.0, (ph - 16.0) / max_stack))
+            radius = min(5.0, max(2.4, dot_step * 0.42))
+            for b, b_vals in stacks.items():
+                cx = ml + (b + 0.5) * (pw / 28.0)
+                for level in range(len(b_vals)):
+                    cy = mt + ph - 8.0 - level * dot_step
+                    parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{radius:.1f}" fill="#2563eb" stroke="#1e40af" stroke-width="0.8"/>')
+
+        if x_label:
+            parts.append(f'<text x="{ml + pw / 2:.1f}" y="{h - 8}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">{x_label}</text>')
+
+    parts.append("</svg>")
+    return "".join(parts)
+
+
 def normalize_custom_question_payload(
     title: str,
     category: str,
@@ -420,6 +667,8 @@ def normalize_custom_question_payload(
 
     variables = _normalize_variables(definition.get("variables"))
     table_data = _normalize_table_data(definition.get("table_data"))
+    image = _normalize_image(definition.get("image"))
+    chart_spec = _normalize_chart_spec(definition.get("chart_spec"))
     solution = str(definition.get("solution") or "").strip()
     if len(solution) > 8000:
         raise ValueError("Worked solution must be at most 8000 characters.")
@@ -434,6 +683,10 @@ def normalize_custom_question_payload(
         "solution": solution,
         "hint": hint,
     }
+    if image is not None:
+        normalized_def["image"] = image
+    if chart_spec is not None:
+        normalized_def["chart_spec"] = chart_spec
 
     if q_type == "numeric":
         expected = _normalize_numeric_expected(definition.get("expected"), "Numeric answer")
@@ -604,6 +857,25 @@ def compile_custom_question(row: Dict[str, Any]) -> Dict[str, Any]:
     env = _sample_variables(variables)
 
     prompt_html = _format_safe_html(_interpolate_text(defn.get("prompt") or "", env))
+    figure_parts: List[str] = []
+    raw_image = defn.get("image")
+    if isinstance(raw_image, dict) and raw_image.get("data_url"):
+        img_url = str(raw_image.get("data_url") or "")
+        if _IMAGE_DATA_URL_RE.fullmatch(img_url):
+            alt_text = html.escape(str(raw_image.get("alt") or "Question diagram"))
+            figure_parts.append(
+                f'<img src="{html.escape(img_url, quote=True)}" alt="{alt_text}" '
+                f'style="max-width:100%;height:auto;border-radius:6px;border:1px solid #cbd5e1;display:block;">'
+            )
+    raw_chart = defn.get("chart_spec")
+    if isinstance(raw_chart, dict) and raw_chart.get("chart_type") in VALID_CHART_TYPES:
+        figure_parts.append(_render_custom_chart_svg(raw_chart))
+    if figure_parts:
+        prompt_html += (
+            '<figure class="custom-question-figure" style="margin:12px 0;display:flex;flex-direction:column;gap:8px;">'
+            + "".join(figure_parts)
+            + "</figure>"
+        )
     solution_raw = _interpolate_text(defn.get("solution") or "", env).strip()
     solution_html = _format_safe_html(solution_raw) if solution_raw else ""
 

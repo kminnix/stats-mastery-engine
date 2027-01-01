@@ -793,6 +793,9 @@
                         <button id="filter-active-questions-btn" type="button" class="btn-pill active" onclick="setCustomQuestionsArchiveFilter(false)">Active</button>
                         <button id="filter-archived-questions-btn" type="button" class="btn-pill" onclick="setCustomQuestionsArchiveFilter(true)">📦 Archived</button>
                     </div>
+                    <button type="button" class="btn-secondary" onclick="exportCustomQuestionsJSON()" style="padding: 8px 12px;">📥 Export JSON</button>
+                    <button type="button" class="btn-secondary" onclick="triggerImportCustomQuestionsJSON()" style="padding: 8px 12px;">📤 Import JSON</button>
+                    <input id="custom-questions-import-file" type="file" accept=".json,application/json" hidden onchange="importCustomQuestionsJSON(event)">
                     <button type="button" class="btn-primary" onclick="openNewCustomQuestion()" style="padding: 8px 16px;">+ Create Custom Question</button>
                 </div>
             </div>

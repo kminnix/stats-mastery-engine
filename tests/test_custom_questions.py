@@ -602,3 +602,238 @@ def test_custom_questions_migration_and_frontend_wiring():
     assert "/static/custom_questions.js" in builder_html
     assert "topic.startsWith('custom_')" in app_js
     assert "/api/problem/custom" in app_js
+    assert "exportCustomQuestionsJSON" in teacher_html
+    assert "importCustomQuestionsJSON" in teacher_html
+    assert "review-teacher-feedback" in app_js
+
+    live_html = (REPO_ROOT / "app" / "templates" / "teacher_live.html").read_text(encoding="utf-8")
+    assert "grade-by-question-panel" in live_html
+    assert "results-needs-grading-pill" in live_html
+
+
+def test_custom_question_image_validation_and_rendering():
+    import base64
+
+    tiny_png = base64.b64encode(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    ).decode("ascii")
+    valid_url = f"data:image/png;base64,{tiny_png}"
+
+    norm = normalize_custom_question_payload(
+        "Image Q",
+        "Visuals",
+        "numeric",
+        {
+            "prompt": "Read the attached diagram.",
+            "expected": [5],
+            "image": {"data_url": valid_url, "alt": "Plot <script>alert(1)</script>"},
+        },
+    )
+    compiled = compile_custom_question({"id": "q_img_1", **norm})
+    assert '<figure class="custom-question-figure"' in compiled["prompt"]
+    assert f'<img src="{valid_url}"' in compiled["prompt"]
+    assert "&lt;script&gt;" in compiled["prompt"]
+    assert "<script>" not in compiled["prompt"]
+
+    # Reject disallowed MIME, bad base64, and oversized data URL
+    oversized = "data:image/png;base64," + base64.b64encode(b"\x00" * 451_000).decode("ascii")
+    for bad_url in [
+        "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+        "https://evil.example/a.png",
+        "data:image/png;base64,!!!not-base64!!!",
+        oversized,
+    ]:
+        with pytest.raises(ValueError):
+            normalize_custom_question_payload(
+                "Bad Image",
+                "Visuals",
+                "numeric",
+                {"prompt": "Test", "expected": [1], "image": {"data_url": bad_url}},
+            )
+
+
+@pytest.mark.parametrize(
+    "chart_spec",
+    [
+        {"chart_type": "boxplot", "title": "Scores <script>", "x_label": "Pts & %", "y_label": "", "values": [60, 65, 70, 75, 80, 90]},
+        {"chart_type": "histogram", "title": "Dist", "x_label": "X", "y_label": "Freq", "values": [1, 2, 2, 3, 4, 4, 4, 5]},
+        {"chart_type": "dotplot", "title": "Dots", "x_label": "Count", "y_label": "", "values": [1, 1, 2, 3, 3, 3, 4]},
+        {"chart_type": "scatterplot", "title": "XY", "x_label": "Hours", "y_label": "Score", "points": [[1, 50], [2, 60], [3, 72], [4, 80]]},
+    ],
+)
+def test_custom_question_svg_charts_and_escaping(chart_spec):
+    norm = normalize_custom_question_payload(
+        "Chart Q",
+        "Data",
+        "numeric",
+        {"prompt": "Use the chart.", "expected": [1], "chart_spec": chart_spec},
+    )
+    compiled = compile_custom_question({"id": "q_svg_1", **norm})
+    assert '<svg viewBox="0 0 520 260"' in compiled["prompt"]
+    assert 'role="img"' in compiled["prompt"]
+    assert "<script>" not in compiled["prompt"]
+    if "<script>" in chart_spec["title"]:
+        assert "&lt;script&gt;" in compiled["prompt"]
+    if "&" in chart_spec["x_label"]:
+        assert "&amp;" in compiled["prompt"]
+
+
+def test_custom_question_chart_validation_errors():
+    for bad_spec in [
+        {"chart_type": "pie", "values": [1, 2, 3]},
+        {"chart_type": "boxplot", "values": [1, 2]},
+        {"chart_type": "histogram", "values": [1, float("nan"), 3]},
+        {"chart_type": "scatterplot", "points": [[1, 2], [3, 4]]},
+    ]:
+        with pytest.raises(ValueError):
+            normalize_custom_question_payload(
+                "Bad Chart",
+                "Data",
+                "numeric",
+                {"prompt": "Bad chart", "expected": [1], "chart_spec": bad_spec},
+            )
+
+
+def test_custom_questions_batch_import_endpoint(monkeypatch):
+    db = _FakeCustomDB()
+    _wire_fake_auth(monkeypatch, db)
+    client = TestClient(main.app)
+    th = {"Authorization": "Bearer teacher-1"}
+
+    good_items = [
+        {"title": "Import 1", "category": "Props", "question_type": "numeric", "definition": _numeric_def()},
+        {"title": "Import 2", "category": "Inference", "question_type": "multiple_choice", "definition": _mc_def()},
+    ]
+    res = client.post("/api/teacher/custom-questions/import", json={"questions": good_items}, headers=th)
+    assert res.status_code == 200
+    assert res.json()["imported_count"] == 2
+    assert len(db.tables["custom_questions"]) == 2
+    assert all(r["teacher_id"] == "teacher-1" for r in db.tables["custom_questions"])
+
+    # Invalid item stops entire batch with 422
+    bad_items = [
+        {"title": "Good", "category": "Props", "question_type": "numeric", "definition": _numeric_def()},
+        {"title": "Broken", "category": "Props", "question_type": "numeric", "definition": {"prompt": "", "expected": [1]}},
+    ]
+    bad_res = client.post("/api/teacher/custom-questions/import", json={"questions": bad_items}, headers=th)
+    assert bad_res.status_code == 422
+    assert "Question 2" in bad_res.json()["detail"]
+    assert len(db.tables["custom_questions"]) == 2
+
+    # Missing table -> 503
+    db_missing = _FakeCustomDB(missing_custom=True)
+    _wire_fake_auth(monkeypatch, db_missing)
+    m_res = client.post("/api/teacher/custom-questions/import", json={"questions": good_items}, headers=th)
+    assert m_res.status_code == 503
+
+
+def test_teacher_override_comment_needs_grading_and_review(monkeypatch):
+    from app.engine.assessment_views import build_student_submission_review
+
+    db = _FakeCustomDB()
+    _wire_fake_auth(monkeypatch, db)
+    db.tables["profiles"] = [{"id": "student-1", "full_name": "Ada Lovelace", "email": "ada@example.com"}]
+    task = {
+        "id": "exam-frq",
+        "class_id": "cls-1",
+        "title": "FRQ Exam",
+        "type": "test",
+        "is_active": True,
+        "config": {"results_release_mode": "full_review", "blocks": []},
+    }
+    db.tables["assessments"].append(task)
+    db.tables["assessment_submissions"].append({
+        "id": "sub-1",
+        "assessment_id": "exam-frq",
+        "student_id": "student-1",
+        "status": "submitted",
+        "score": 0,
+        "responses": [{"questionIndex": 1, "correct": False, "score": 0.0, "answer": "My FRQ work."}],
+        "details": {
+            "server_total_questions": 1,
+            "question_breakdown": [
+                {"q_num": 1, "topic": "frq_prop", "title": "Prop FRQ", "points_earned": 0.0, "max_points": 1.0, "final_correct": False}
+            ],
+            "question_snapshots": {
+                "1": {
+                    "q_num": 1,
+                    "topic": "frq_prop",
+                    "title": "Prop FRQ",
+                    "problem_mode": "full_frq",
+                    "prompt": "Interpret the test.",
+                    "score": 0.0,
+                    "correct": False,
+                    "completed": True,
+                    "frq_response_text": "My FRQ work.",
+                    "frq_evaluation": {"pending_teacher_grade": True, "score": 0.0},
+                    "steps": [],
+                }
+            },
+        },
+        "submitted_at": "2026-12-31T00:00:00Z",
+    })
+
+    # Patch _FakeTable to support in_ for profiles lookup
+    orig_eq = _FakeTable.eq
+
+    def _in_(self, key, values):
+        val_set = {str(v) for v in values}
+        self._filters.append(("__in__", (key, val_set)))
+        return self
+
+    def _matches(self, row):
+        for k, v in self._filters:
+            if k == "__in__":
+                if str(row.get(v[0])) not in v[1]:
+                    return False
+            elif str(row.get(k)) != str(v):
+                return False
+        return True
+
+    monkeypatch.setattr(_FakeTable, "in_", _in_, raising=False)
+    monkeypatch.setattr(_FakeTable, "_matches", _matches)
+    monkeypatch.setattr(main, "verify_teacher_class_access", lambda *_args, **_kwargs: None)
+
+    client = TestClient(main.app)
+    th = {"Authorization": "Bearer teacher-1"}
+
+    # Initially 1 item needs grading
+    res_before = client.get("/api/teacher/assessments/exam-frq/results", headers=th)
+    assert res_before.status_code == 200
+    assert res_before.json()[0]["needs_grading_count"] == 1
+    assert res_before.json()[0]["questions"][0]["pending_teacher_grade"] is True
+
+    # Override with score 3/4 and comment
+    ov = client.post(
+        "/api/teacher/assessments/exam-frq/students/student-1/submission-override",
+        json={
+            "question_index": 1,
+            "earned_credit": False,
+            "question_score": 0.75,
+            "teacher_comment": "Great context; missing 10% check.",
+        },
+        headers=th,
+    )
+    assert ov.status_code == 200
+    assert ov.json()["score"] == 75
+    assert ov.json()["teacher_comment"] == "Great context; missing 10% check."
+    assert ov.json()["questions"][0]["pending_teacher_grade"] is False
+
+    # After override, needs_grading_count drops to 0
+    res_after = client.get("/api/teacher/assessments/exam-frq/results", headers=th)
+    assert res_after.status_code == 200
+    assert res_after.json()[0]["needs_grading_count"] == 0
+    assert res_after.json()[0]["questions"][0]["teacher_comment"] == "Great context; missing 10% check."
+
+    # Question preview returns comment & pending=False
+    prev = client.get("/api/teacher/assessments/exam-frq/students/student-1/questions/1?source=submission", headers=th)
+    assert prev.status_code == 200
+    assert prev.json()["teacher_comment"] == "Great context; missing 10% check."
+    assert prev.json()["pending_teacher_grade"] is False
+
+    # Student exam review payload includes teacher comment
+    review = build_student_submission_review(task, db.tables["assessment_submissions"][0])
+    assert review["questions"][0]["teacher_comment"] == "Great context; missing 10% check."
+    assert review["questions"][0]["pending_teacher_grade"] is False
+    _ = orig_eq
+

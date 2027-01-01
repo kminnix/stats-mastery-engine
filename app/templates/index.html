@@ -18,6 +18,7 @@
     <script defer src="/static/dock_manager.js?v={{ v }}"></script>
     <script defer src="/static/stats_grapher.js?v={{ v }}"></script>
     <script defer src="/static/stats_distributions.js?v={{ v }}"></script>
+    <script defer src="/static/student_progress.js?v={{ static_version }}"></script>
 
     <!-- Supabase Environment Injection -->
     <script>
@@ -215,6 +216,7 @@
         <!-- Student View Switcher Subnav -->
         <div class="student-subnav view-nav">
             <button id="nav-tasks-btn" class="view-nav-btn active" onclick="switchPracticeView('tasks')">📋 Assigned Tasks <span id="tasks-count-badge" style="display: none; background: #ef4444; color: white; border-radius: 9999px; font-size: 0.75rem; padding: 1px 6px; margin-left: 4px;">0</span></button>
+            <button id="nav-progress-btn" class="view-nav-btn" title="View your mastery and past scores" onclick="switchPracticeView('progress')">📈 My Progress</button>
             <button id="nav-topics-btn" class="view-nav-btn" title="Browse the topic library" onclick="switchPracticeView('catalog')">📚 Topic Library</button>
         </div>
 
@@ -233,6 +235,17 @@
             </div>
             <div id="tasks-list">
                 <p style="color: #64748b;">Sign in and join a class to access assigned homework, tests, and corrections.</p>
+            </div>
+        </div>
+
+        <!-- 1b. Student Progress & Mastery View -->
+        <div id="progress-view" class="task-card-container" style="display: none;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+                <h2 style="margin: 0; font-size: 1.25rem; color: #1e293b;">My Progress &amp; Mastery</h2>
+                <button class="btn-secondary" type="button" onclick="window.loadStudentProgress?.(true)" style="font-size: 0.85rem; padding: 6px 12px;">↻ Refresh</button>
+            </div>
+            <div id="student-progress-content">
+                <p style="color: #64748b; margin: 0;">Open this tab after signing in to see your unit mastery and past submitted scores.</p>
             </div>
         </div>
 
